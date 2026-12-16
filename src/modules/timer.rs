@@ -121,3 +121,33 @@ impl TimerState {
         (1.0 - (self.remaining_secs / total)).clamp(0.0, 1.0) as f32
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pomodoro_cycles_focus_break_focus() {
+        let mut t = TimerState::default();
+        t.configure(25, 5);
+        assert!(!t.is_break);
+        t.running = true;
+        t.remaining_secs = 0.0;
+        assert!(t.tick());
+        assert!(t.is_break && !t.running);
+        assert_eq!(t.total_secs, 5 * 60);
+        let round = t.round;
+        t.running = true;
+        t.remaining_secs = 0.0;
+        assert!(t.tick());
+        assert!(!t.is_break);
+        assert_eq!(t.total_secs, 25 * 60);
+        assert!(t.round == round + 1 || t.round == 1);
+    }
+
+    #[test]
+    fn idle_timer_does_not_fire() {
+        let mut t = TimerState::default();
+        assert!(!t.tick());
+    }
+}
