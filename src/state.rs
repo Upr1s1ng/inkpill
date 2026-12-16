@@ -428,6 +428,14 @@ impl NotchStateMachine {
         self.collapse_deadline = Some(Instant::now() + grace);
     }
 
+    /// Restarts the hover-to-open timer: called while the pointer is still moving
+    /// fast, so a quick pass across the top edge doesn't pop the panel open.
+    pub fn restart_hover_dwell(&mut self) {
+        if self.state == NotchState::Collapsed && self.hover_since.is_some() {
+            self.hover_since = Some(Instant::now());
+        }
+    }
+
     pub fn update_cursor_look(&mut self, cursor_x: f32, notch_center_x: f32) {
         let diff = ((cursor_x - notch_center_x) / 90.0).clamp(-1.0, 1.0);
         self.look_x += (diff - self.look_x) * 0.35;

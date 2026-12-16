@@ -1480,6 +1480,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             w.sm.update_cursor_look(px, cw * 0.5);
             let prev = w.hits.mouse;
             w.hits.mouse = Some((px, py));
+            // Dwell, not drive-by: only a resting pointer opens the island.
+            if let Some((ox, oy)) = prev {
+                if (px - ox).abs() + (py - oy).abs() > 5.0 {
+                    w.sm.restart_hover_dwell();
+                }
+            }
             if !w.sm.hover_active {
                 let cfg = w.cfg.clone();
                 w.sm.on_hover_change(true, &cfg);
