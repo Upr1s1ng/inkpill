@@ -9,6 +9,7 @@ use crate::modules::brightness::BrightnessState;
 use crate::modules::clipboard::ClipEntry;
 use crate::modules::discord::DiscordVoiceState;
 use crate::modules::lyrics::{active_line_index, LyricsResult};
+use crate::modules::privacy::SensorUse;
 use crate::modules::media::MediaSnapshot;
 use crate::modules::shelf::ShelfItem;
 use crate::modules::shortcuts::AppShortcut;
@@ -207,6 +208,8 @@ pub struct ShellData<'a> {
     pub scroll: usize,
     /// Files are being dragged over the island.
     pub drag_active: bool,
+    /// Microphone / camera currently in use by some app.
+    pub sensors: SensorUse,
 }
 
 impl ShellData<'_> {
@@ -561,7 +564,21 @@ pub fn draw_shell(
             if p < 0.45 {
                 let q = p / 0.45;
                 let layered = d2d.push_opacity(1.0 - q * q);
-                draw_collapsed(d2d, sm, cfg, data, x, y, w, h.min(ch + 4.0), hits);
+                // Privacy dots take a slot at the right end, iOS-style.
+                let dots = data.sensors.mic as u8 + data.sensors.camera as u8;
+                let dot_w = if dots > 0 { 6.0 + 9.0 * dots as f32 } else { 0.0 };
+                draw_collapsed(d2d, sm, cfg, data, x, y, w - dot_w, h.min(ch + 4.0), hits);
+                if dots > 0 {
+                    let cy = y + h.min(ch + 4.0) * 0.5;
+                    let mut dx = x + w - 14.0;
+                    if data.sensors.camera {
+                        d2d.fill_circle(dx, cy, 3.4, EMERALD);
+                        dx -= 9.0;
+                    }
+                    if data.sensors.mic {
+                        d2d.fill_circle(dx, cy, 3.4, rgba(255, 159, 10, 1.0));
+                    }
+                }
                 if layered {
                     d2d.pop_layer();
                 }
@@ -809,6 +826,8 @@ fn draw_peek(
                 PeekKind::Task => (EMERALD, draw_icon_check),
                 PeekKind::Timer => (SKY, draw_icon_timer_dial),
                 PeekKind::Layout => (VIOLET, draw_icon_keyboard),
+                PeekKind::AudioDevice(true) => (VIOLET, |d, x, y, r, c| draw_icon_headphones(d, x, y, r, c, false)),
+                PeekKind::AudioDevice(false) => (SKY, |d, x, y, r, c| draw_icon_speaker(d, x, y, r, c, false)),
                 _ => (SKY, draw_icon_widgets),
             };
             d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(col, 0.16));

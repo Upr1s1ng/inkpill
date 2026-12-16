@@ -129,6 +129,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             autostart: true,
             scroll: 0,
             drag_active: name.contains("drag"),
+            sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },
         };
         let mut hits = UiHitMap::default();
         d2d.begin_draw();
@@ -189,6 +190,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_media", PeekKind::Media, "Midnight City Lights", "The Wanderers"),
         ("peek_charging", PeekKind::Charging { pct: 78, plugged: true }, "Charging", "Power adapter connected"),
         ("peek_water", PeekKind::Water, "Time to drink", "1250 of 2500 ml today"),
+        ("peek_device", PeekKind::AudioDevice(true), "Headphones", "AirPods Pro"),
         ("peek_timer", PeekKind::Timer, "Focus session done", "Nice work — take a short break"),
     ];
     for (name, kind, t, s) in peeks {

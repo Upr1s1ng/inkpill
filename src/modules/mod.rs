@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod discord;
 pub mod lyrics;
 pub mod media;
+pub mod privacy;
 pub mod search;
 pub mod shelf;
 pub mod shortcuts;

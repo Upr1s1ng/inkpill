@@ -125,6 +125,8 @@ pub enum PeekKind {
     Water,
     Task,
     Timer,
+    /// Default audio output changed; true when it looks like headphones.
+    AudioDevice(bool),
 }
 
 impl PeekKind {

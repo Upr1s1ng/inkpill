@@ -44,15 +44,15 @@ impl AudioController {
     }
 
     /// Re-resolves the default output device; cheap, call every second or two.
-    pub fn refresh_device(&self) {
-        let Some(en) = &self.enumerator else {
-            return;
-        };
+    /// Returns the new device's friendly name when the default output changed
+    /// (not on the first resolution), e.g. headphones connecting.
+    pub fn refresh_device(&self) -> Option<String> {
+        let en = self.enumerator.as_ref()?;
         unsafe {
             let Ok(dev) = en.GetDefaultAudioEndpoint(eRender, eConsole) else {
                 *self.endpoint.borrow_mut() = None;
                 self.device_id.borrow_mut().clear();
-                return;
+                return None;
             };
             let id = dev
                 .GetId()
@@ -64,11 +64,18 @@ impl AudioController {
                 })
                 .unwrap_or_default();
             if id != *self.device_id.borrow() || self.endpoint.borrow().is_none() {
+                let had_device = !self.device_id.borrow().is_empty();
+                let changed = had_device && id != *self.device_id.borrow();
                 *self.endpoint.borrow_mut() = dev.Activate(CLSCTX_ALL, None).ok();
                 *self.device_id.borrow_mut() = id;
+                if changed {
+                    return Some(device_name(&dev).unwrap_or_else(|| "Audio output".into()));
+                }
             }
         }
+        None
     }
+
 
     fn session_manager(&self) -> Option<IAudioSessionManager2> {
         unsafe {
@@ -269,4 +276,26 @@ fn snapshot_process_names() -> Vec<(u32, String)> {
         let _ = windows::Win32::Foundation::CloseHandle(snap);
     }
     out
+}
+
+fn device_name(dev: &windows::Win32::Media::Audio::IMMDevice) -> Option<String> {
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
+    use windows::Win32::System::Com::STGM_READ;
+    unsafe {
+        let store = dev.OpenPropertyStore(STGM_READ).ok()?;
+        let v = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
+        let p = PropVariantToStringAlloc(&v).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s.filter(|s| !s.is_empty())
+    }
+}
+
+/// Heuristic: does this output look like headphones/earbuds?
+pub fn looks_like_headphones(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["head", "buds", "airpods", "earphone", "hands-free", "wh-", "wf-", "bluetooth"]
+        .iter()
+        .any(|k| n.contains(k))
 }

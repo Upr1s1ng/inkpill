@@ -62,7 +62,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 use crate::config::AppConfig;
-use crate::modules::audio::{AppAudioSession, AudioController};
+use crate::modules::audio::{looks_like_headphones, AppAudioSession, AudioController};
+use crate::modules::privacy::{sensors_in_use, SensorUse};
 use crate::modules::brightness::{BrightnessState, BrightnessWorker};
 use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
 use crate::modules::discord::DiscordController;
@@ -130,6 +131,7 @@ struct WindowInner {
     ambient_ms: u32,
     focused_input: Option<u8>,
     drag_active: bool,
+    sensors: SensorUse,
     tracking_mouse: bool,
     tray_added: bool,
     tray_icon: HICON,
@@ -281,6 +283,7 @@ impl NotchWindow {
             ambient_ms: 33,
             focused_input: None,
             drag_active: false,
+            sensors: SensorUse::default(),
             tracking_mouse: false,
             tray_added: false,
             tray_icon,
@@ -448,6 +451,13 @@ impl WindowInner {
         } else {
             None
         };
+        // Room for the privacy dots.
+        let dots = self.sensors.mic as u8 + self.sensors.camera as u8;
+        let w = if dots > 0 {
+            Some(w.unwrap_or(self.cfg.collapsed_width) + 6.0 + 9.0 * dots as f32)
+        } else {
+            w
+        };
         let cfg = self.cfg.clone();
         self.sm.set_live_width(w, &cfg);
     }
@@ -580,6 +590,7 @@ impl WindowInner {
             autostart: self.autostart,
             scroll: self.scroll,
             drag_active: self.drag_active,
+            sensors: self.sensors,
         };
         self.d2d.begin_draw();
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, cw, &mut self.hits);
@@ -932,7 +943,20 @@ impl WindowInner {
         let cfg = self.cfg.clone();
         self.check_fullscreen();
         if self.slow_ticks.is_multiple_of(2) {
-            self.audio.refresh_device();
+            if let Some(name) = self.audio.refresh_device() {
+                let hp = looks_like_headphones(&name);
+                if cfg.hud_enabled {
+                    self.sm.show_peek(PeekKind::AudioDevice(hp), if hp { "Headphones" } else { "Audio output" }, name, &cfg);
+                }
+                let (v, m) = self.audio.get_master_volume();
+                self.master_vol = v;
+                self.master_muted = m;
+            }
+            let sensors = sensors_in_use();
+            if sensors != self.sensors {
+                self.sensors = sensors;
+                self.update_live_width();
+            }
         }
         if self.visible && self.slow_ticks.is_multiple_of(5) {
             unsafe {
