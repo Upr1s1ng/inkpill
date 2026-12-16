@@ -11,6 +11,7 @@ pub enum SysEvent {
     Layout(String),
     Charger { plugged: bool, pct: u8 },
     LowBattery(u8),
+    FullyCharged,
 }
 
 pub struct SystemEventMonitor {
@@ -18,6 +19,8 @@ pub struct SystemEventMonitor {
     last_langid: u16,
     last_ac_line: u8,
     low_bat_warned: bool,
+    /// Battery % at the previous poll (255 = unknown), for the "fully charged" edge.
+    last_pct: u8,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -94,6 +97,7 @@ impl SystemEventMonitor {
             last_langid: foreground_langid(),
             last_ac_line: ac,
             low_bat_warned: false,
+            last_pct: 255,
         }
     }
 
@@ -135,6 +139,11 @@ impl SystemEventMonitor {
             }
             if p.ac || p.pct > 20 {
                 self.low_bat_warned = false;
+            }
+            // Edge-triggered: only when we saw it below 100% while plugged in.
+            let prev = std::mem::replace(&mut self.last_pct, p.pct);
+            if p.has_battery && p.ac && p.pct >= 100 && prev != 255 && prev < 100 {
+                return Some(SysEvent::FullyCharged);
             }
         }
         None

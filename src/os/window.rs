@@ -1017,6 +1017,7 @@ impl WindowInner {
                     &cfg,
                 ),
                 SysEvent::LowBattery(pct) => self.sm.show_peek(PeekKind::LowBattery(pct), "Low battery", format!("{pct}% remaining — plug in soon"), &cfg),
+                SysEvent::FullyCharged => self.sm.show_peek(PeekKind::Charging { pct: 100, plugged: true }, "Fully charged", "You can unplug the charger", &cfg),
                 SysEvent::CapsLock(_) => {}
             }
         }
