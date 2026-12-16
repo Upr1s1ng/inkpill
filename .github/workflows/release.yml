@@ -25,6 +25,10 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
+      - name: Run unit tests
+        shell: pwsh
+        run: cargo test --target x86_64-pc-windows-msvc
+
       - name: Build release binary
         shell: pwsh
         run: |
