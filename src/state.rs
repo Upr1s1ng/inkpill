@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 
 use std::time::Instant;
 
@@ -52,7 +51,6 @@ impl ExpandedTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MascotMood {
-    Clock,
     Awake,
     Blink,
     Doze,
@@ -114,7 +112,6 @@ impl SpringValue {
 /// What a transient peek is about; drives its icon, size and layout.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PeekKind {
-    Info,
     Media,
     Volume { level: f32, muted: bool },
     Brightness(f32),
@@ -321,15 +318,6 @@ impl NotchStateMachine {
         } else if self.state != NotchState::Hidden {
             self.expand(self.active_tab, cfg);
         }
-    }
-
-    pub fn trigger_peek(
-        &mut self,
-        title: impl Into<String>,
-        subtitle: impl Into<String>,
-        cfg: &AppConfig,
-    ) {
-        self.show_peek(PeekKind::Info, title, subtitle, cfg);
     }
 
     /// Shows a transient peek. A peek of the same kind that is already visible

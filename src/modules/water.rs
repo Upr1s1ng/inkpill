@@ -143,10 +143,6 @@ impl WaterTracker {
         self.save();
     }
 
-    pub fn drink_bottle(&mut self) {
-        self.add_drink(self.state.bottle_ml);
-    }
-
     pub fn reset_day(&mut self) {
         self.state.taken_ml = 0;
         self.state.day_key = today_key();
@@ -174,13 +170,6 @@ impl WaterTracker {
     pub fn remove_drink(&mut self, ml: u32) {
         self.state.taken_ml = self.state.taken_ml.saturating_sub(ml);
         self.save();
-    }
-
-    pub fn progress_ratio(&self) -> f32 {
-        if self.state.goal_ml == 0 {
-            return 1.0;
-        }
-        (self.state.taken_ml as f32 / self.state.goal_ml as f32).clamp(0.0, 1.0)
     }
 
     pub fn should_remind(&self) -> bool {

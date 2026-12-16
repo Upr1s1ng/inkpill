@@ -100,10 +100,6 @@ impl AudioController {
         }
     }
 
-    pub fn has_device(&self) -> bool {
-        self.endpoint.borrow().is_some()
-    }
-
     pub fn set_master_volume(&self, ratio: f32) {
         if let Some(ep) = self.endpoint.borrow().as_ref() {
             unsafe {

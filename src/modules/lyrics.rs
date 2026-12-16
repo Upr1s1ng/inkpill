@@ -25,6 +25,7 @@ pub struct LyricsResult {
     pub synced: Vec<LrcLine>,
     pub plain: Vec<String>,
     pub loading: bool,
+    #[allow(dead_code)] // kept for diagnostics
     pub error: String,
 }
 

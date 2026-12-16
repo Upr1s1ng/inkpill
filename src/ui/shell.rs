@@ -731,7 +731,7 @@ fn draw_mascot_eyes(d2d: &D2dRenderer, cx: f32, cy: f32, mood: MascotMood, look_
     let offset = 7.5;
     let pupil_dx = look_x * 1.4;
     match mood {
-        MascotMood::Clock | MascotMood::Awake => {
+        MascotMood::Awake => {
             d2d.fill_round_rect(cx - offset - 2.6 + pupil_dx, cy - 4.2, 5.2, 8.4, 2.6, PILL_WHITE);
             d2d.fill_round_rect(cx + offset - 2.6 + pupil_dx, cy - 4.2, 5.2, 8.4, 2.6, PILL_WHITE);
         }

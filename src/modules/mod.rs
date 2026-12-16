@@ -1,8 +1,6 @@
-#![allow(dead_code)]
 
 pub mod audio;
 pub mod brightness;
-pub mod calendar;
 pub mod clipboard;
 pub mod discord;
 pub mod lyrics;
