@@ -134,6 +134,8 @@ struct WindowInner {
     sensors: SensorUse,
     /// Reminders that fired while hidden; shown when the island comes back.
     missed: Vec<(PeekKind, String, String)>,
+    /// Collapsed width for the lyric ticker, sized once per song from its longest line.
+    ticker_width: f32,
     tracking_mouse: bool,
     tray_added: bool,
     tray_icon: HICON,
@@ -287,6 +289,7 @@ impl NotchWindow {
             drag_active: false,
             sensors: SensorUse::default(),
             missed: Vec::new(),
+            ticker_width: 400.0,
             tracking_mouse: false,
             tray_added: false,
             tray_icon,
@@ -447,7 +450,7 @@ impl WindowInner {
             Some(250.0)
         } else if self.media_snap.is_playing && self.media_snap.has_track() {
             if lyric_ticker_active(&self.lyrics_res, self.show_lyrics, true) {
-                Some(400.0)
+                Some(self.ticker_width)
             } else {
                 Some(300.0)
             }
@@ -519,6 +522,13 @@ impl WindowInner {
     fn drain_lyrics(&mut self) {
         while let Ok(res) = self.lyrics_rx.try_recv() {
             if res.track_key == self.last_track_key {
+                // art + gaps + EQ = 82 DIP around the text; keep it within the expanded width.
+                let longest = res
+                    .synced
+                    .iter()
+                    .map(|l| self.d2d.measure_text(&l.text, &self.d2d.font_semibold))
+                    .fold(0.0f32, f32::max);
+                self.ticker_width = (longest + 82.0 + 16.0).clamp(320.0, (self.cfg.expanded_width - 60.0).min(520.0));
                 self.lyrics_res = res;
                 self.update_live_width();
             }

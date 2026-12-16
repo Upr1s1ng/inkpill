@@ -707,9 +707,10 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     let Some(idx) = active_line_index(lines, pos) else {
         return false;
     };
+    // Instrumental gaps show the track title instead of an empty bar.
     let text_of = |i: usize| -> &str {
         let t = lines[i].text.trim();
-        if t.is_empty() { "♪" } else { t }
+        if t.is_empty() { data.media.title.as_str() } else { t }
     };
     const DUR: f64 = 0.38;
     let p = ((pos - lines[idx].time_secs) / DUR).clamp(0.0, 1.0) as f32;
