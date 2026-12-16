@@ -6,26 +6,26 @@ A **Pure Rust + GPU Direct2D** Dynamic Island / Notch overlay for Windows 10 & 1
 
 ## Highlights
 
-- **Pure Rust + Direct2D + DirectWrite + WIC** (`windows` crate only — no Chromium, no WebView2, no Node.js).
-- **Zero-Draw-When-Idle:** Event-driven `GetMessageW` loop with `1ms` multimedia timer resolution (`timeBeginPeriod(1)`) enabled *only* during active spring transitions and released immediately on settle.
-- **3 Switchable Styles:**
-  - **Top-Edge Notch (Default):** Flush OLED-black bezel attachment (`y = 0`) with inverted-ear top corners.
-  - **Floating Pill:** Lifted pill with dual-HWND frosted-glass backdrop (`CreateRoundRectRgn` + `SetWindowRgn`).
-  - **Minimal Notch:** Thin bezel bar for thick-bezel laptops; expands on hover or transient alerts.
-- **Nusa Mascot & Transient Peek Pills:** Animated eyes during idle; 2.5s auto-collapsing peek banners for track changes, volume/brightness, power/battery, and reminders.
-- **Expanded 8-Tab Island:**
-  1. **Home (Bento Grid):** Spotlight Google Search bar (`Ctrl+Alt+Space`), `M T W T F S S` week strip + next agenda item, Discord Voice controls, and Quick Control tiles.
-  2. **Music + Split Lyrics:** Windows SMTC (`GlobalSystemMediaTransportControlsSessionManager`) controls, clickable source switcher, live scrubber, and click-to-seek `.lrc` synced lyrics via `lrclib.net` (cached in `%LocalAppData%`).
-  3. **HUD:** Control Center–style Master Volume, Brightness (`WmiMonitorBrightnessMethods` + DDC/CI external monitor support), and Per-App Audio Mixer (`IAudioSessionManager2`).
-  4. **Tasks:** Local JSON task list with filters (`Today`, `Upcoming`, `Done`) and reminder peeks.
-  5. **Timer:** Radial Pomodoro progress ring, round dots, `Until HH:MM` clock, and `25m / 15m / 5m` presets.
-  6. **Cal:** Unified agenda combining scheduled tasks + optional `.ics` feeds.
-  7. **Apps:** Pin `.exe` apps, folders, or URLs with native icon extraction (`SHGetFileInfoW`).
-  8. **Shelf & Clipboard:** Drag-and-drop File Shelf (`IDropTarget` + `CF_HDROP` path references only) + privacy-safe Clipboard History (skips password-manager clipboard formats).
-- **Privacy & Gaming Hygiene:**
-  - `WDA_EXCLUDEFROMCAPTURE` toggle hides the notch from OBS, Discord, Zoom, and Teams.
-  - Fullscreen auto-hide (`SetWinEventHook` + `SHQueryUserNotificationState`) pauses timers/visualizers during fullscreen games and videos.
-  - `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` prevents focus stealing (temporarily yields focus only when typing in Search / Add Task / Add App).
+- **Pure Rust + Direct2D + DirectWrite + WIC** (`windows` crate only — no Chromium, no WebView2, no Node.js). ~16 MB private memory.
+- **Event-driven:** redraws only while something animates; a 1 ms timer resolution is held only during spring transitions.
+- **Styles:** Top-Edge notch (default, flush with inverted "ears"), Floating Pill, and a Minimal bezel bar.
+- **Live activities on the collapsed island:**
+  - Now Playing with album art and an equalizer, plus a **live lyric ticker** that slides each synced line in as it's sung.
+  - Focus timer ring with countdown.
+  - Clock, battery, mascot eyes, and a water/tasks progress ring when idle.
+  - **Privacy dots:** orange while any app uses the microphone, green for the camera.
+- **Peeks & HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, **audio device switched** (e.g. headphones connected), new track, water and task reminders, Pomodoro phase changes.
+- **Expanded panel (hover or click):**
+  1. **Home:** web search (`Ctrl+Alt+Space`), now playing, week strip with your next task, quick-launch apps.
+  2. **Music:** SMTC controls, source switcher, drag-to-seek scrubber, click-to-seek synced lyrics from `lrclib.net` (cached locally).
+  3. **Tasks:** quick add with natural times — `Call Alex at 15:30`, `Gym 7pm`, `Stretch in 20m` — filters and reminder peeks.
+  4. **Focus:** Pomodoro focus/break cycles with rounds, presets and ±5 min.
+  5. **Water:** daily goal, quick sips, reminders only during your active hours.
+  6. **Shelf & Clipboard:** **drag files over the island to open the shelf**, drop to keep them (links only, nothing is copied); clipboard history that skips password managers.
+  7. **Controls:** master volume, brightness (WMI for laptop panels, DDC/CI for monitors), per-app mixer, Discord mute/deafen.
+  8. **Settings:** style, hover/click to open, HUDs, track peeks, sounds, mascot, autostart, capture privacy.
+- **Gaming-safe:** hides over fullscreen games and videos (checked at startup, on every window switch and once a second), never steals focus (`WS_EX_NOACTIVATE`; focus is taken only while you type in a text box), and clicks outside the island pass straight through.
+- **Hide from capture:** optional `WDA_EXCLUDEFROMCAPTURE` keeps the island out of OBS, Discord, Zoom and Teams.
 
 ---
 
@@ -50,19 +50,25 @@ Like **Nusa** (`citoxstd.Nusa` on the Microsoft Store), Windows 11 **Smart App C
 
 | Action | Trigger |
 | --- | --- |
-| Expand / Collapse | Hover over the top-center pill, or click it |
-| Pin Open | Click the **Pin** icon in the top-right header |
-| Google Search | `Ctrl + Alt + Space` (or click the Search bar in Home) |
-| Add Files to Shelf | Drag & drop any file onto the collapsed pill |
-| Settings & Toggles | Right-click the **Notch** icon in the Windows System Tray |
+| Expand / collapse | Hover the island (or click, if "Open on hover" is off), `Ctrl + Alt + N` |
+| Hide / show the island | `Ctrl + Alt + D` |
+| Web search | `Ctrl + Alt + Space` |
+| Switch tabs | Scroll over the tab bar |
+| Adjust a slider | Drag it, or scroll over it |
+| Pin open | Pin icon in the header |
+| Add files to the shelf | Drag files over the island and drop |
+| Menu (settings, autostart, quit) | Right-click the island or the tray icon |
 
 ---
 
 ## Building from Source
 
 ```powershell
-cargo build --release --target x86_64-pc-windows-msvc
+cargo build --release
+.\target\release\notch.exe
 ```
+
+`launch.vbs` (or `Notch.lnk`) starts the release build without a console window. `cargo test` runs the parser unit tests, and `notch.exe --snapshot <folder>` renders every state to PNG files without showing a window (handy for UI work).
 
 > **Note:** If Smart App Control is enabled locally, `cargo` proc-macro / `build.rs` scripts may be blocked (`os error 4551`). Push to GitHub or trigger the **Release Windows Notch** workflow to build cleanly on `windows-latest`.
 
