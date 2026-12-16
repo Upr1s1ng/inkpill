@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
-use windows::Win32::System::Ole::{OleInitialize, OleUninitialize, RegisterDragDrop, RevokeDragDrop};
+use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
 };
@@ -25,7 +25,7 @@ use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
 };
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, Sleep, TerminateProcess};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{
@@ -43,7 +43,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetMessageW, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW,
     PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
     SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
@@ -186,7 +186,7 @@ impl NotchWindow {
     pub fn run() -> windows::core::Result<()> {
         // Single instance: a second launch just exits.
         let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\Notch.DynamicIsland.SingleInstance"))? };
-        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS && another_instance_has_window() {
             return Ok(());
         }
         unsafe {
@@ -358,10 +358,26 @@ impl NotchWindow {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            OleUninitialize();
+            // Worker threads can sit in blocking WinRT/WMI/COM calls, which made a
+            // normal exit hang with the window gone and the single-instance mutex
+            // still held (so relaunching did nothing). State is saved as it
+            // changes, so end the process outright.
+            let _ = TerminateProcess(GetCurrentProcess(), 0);
         }
         Ok(())
     }
+}
+
+/// True when a live Notch window exists. A leftover process that holds the
+/// mutex but has no window (e.g. one stuck shutting down) does not count.
+fn another_instance_has_window() -> bool {
+    for _ in 0..20 {
+        if unsafe { FindWindowW(w!("NotchD2DWindowClass"), PCWSTR::null()) }.is_ok_and(|h| !h.is_invalid()) {
+            return true;
+        }
+        unsafe { Sleep(100) };
+    }
+    false
 }
 
 impl WindowInner {
@@ -1752,6 +1768,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_CLOSE => {
+            // Release the borrow first: DestroyWindow sends WM_DESTROY
+            // synchronously, which would otherwise hit the borrow guard and be
+            // skipped (no cleanup, no PostQuitMessage, process left running).
+            drop(w);
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
