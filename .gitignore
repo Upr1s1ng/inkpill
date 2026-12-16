@@ -1,7 +1,7 @@
 /target/
 /dist/
 /rust-wip/
-/__pycache__/
+__pycache__/
 *.pdb
 *.lnk
 .DS_Store

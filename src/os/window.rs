@@ -78,7 +78,7 @@ use crate::modules::water::WaterTracker;
 use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, NotchState, NotchStateMachine, PeekKind};
 use crate::ui::shell::{
-    draw_shell, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_SEEK,
+    draw_shell, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_SEEK,
     SLIDER_VOLUME,
 };
 
@@ -124,6 +124,7 @@ struct WindowInner {
     visible: bool,
     anim_active: bool,
     ambient_active: bool,
+    ambient_ms: u32,
     focused_input: Option<u8>,
     tracking_mouse: bool,
     tray_added: bool,
@@ -270,6 +271,7 @@ impl NotchWindow {
             visible: false,
             anim_active: false,
             ambient_active: false,
+            ambient_ms: 33,
             focused_input: None,
             tracking_mouse: false,
             tray_added: false,
@@ -403,11 +405,21 @@ impl WindowInner {
                 },
                 NotchState::Hidden => false,
             };
-        if need != self.ambient_active {
+        // 60 fps while the collapsed lyric ticker is up so line slides look smooth.
+        let ms = if need
+            && self.sm.state == NotchState::Collapsed
+            && lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
+        {
+            16
+        } else {
+            33
+        };
+        if need != self.ambient_active || (need && ms != self.ambient_ms) {
             self.ambient_active = need;
+            self.ambient_ms = ms;
             unsafe {
                 if need {
-                    SetTimer(Some(self.hwnd), TIMER_AMBIENT_ID, 33, None);
+                    SetTimer(Some(self.hwnd), TIMER_AMBIENT_ID, ms, None);
                 } else {
                     let _ = KillTimer(Some(self.hwnd), TIMER_AMBIENT_ID);
                 }
@@ -419,7 +431,11 @@ impl WindowInner {
         let w = if self.timer.running {
             Some(250.0)
         } else if self.media_snap.is_playing && self.media_snap.has_track() {
-            Some(300.0)
+            if lyric_ticker_active(&self.lyrics_res, self.show_lyrics, true) {
+                Some(400.0)
+            } else {
+                Some(300.0)
+            }
         } else {
             None
         };
@@ -482,6 +498,7 @@ impl WindowInner {
         while let Ok(res) = self.lyrics_rx.try_recv() {
             if res.track_key == self.last_track_key {
                 self.lyrics_res = res;
+                self.update_live_width();
             }
         }
     }

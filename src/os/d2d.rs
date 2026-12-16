@@ -541,6 +541,12 @@ impl D2dRenderer {
     }
 
     /// Translates subsequent drawing (used for slide-in content transitions).
+    /// Uniform scale about (cx, cy); reset with `set_offset(0.0, 0.0)`.
+    pub fn set_scale_around(&self, s: f32, cx: f32, cy: f32) {
+        let m = Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: cx * (1.0 - s), M32: cy * (1.0 - s) };
+        unsafe { self.target.SetTransform(&m) };
+    }
+
     pub fn set_offset(&self, dx: f32, dy: f32) {
         unsafe {
             self.target

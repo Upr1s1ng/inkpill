@@ -1,0 +1,234 @@
+//! `notch.exe --snapshot <dir>`: renders every island state offscreen to PNGs.
+//! Used to check visuals without ever showing a window (safe while gaming).
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use crate::config::{AppConfig, NotchStyle};
+use crate::modules::audio::AppAudioSession;
+use crate::modules::brightness::BrightnessState;
+use crate::modules::clipboard::ClipEntry;
+use crate::modules::discord::DiscordVoiceState;
+use crate::modules::lyrics::{LrcLine, LyricsResult};
+use crate::modules::media::{ArtImage, MediaSnapshot};
+use crate::modules::shelf::ShelfItem;
+use crate::modules::shortcuts::AppShortcut;
+use crate::modules::system_events::PowerInfo;
+use crate::modules::tasks::{TaskFilter, TaskItem};
+use crate::modules::timer::TimerState;
+use crate::modules::water::WaterState;
+use crate::os::d2d::D2dRenderer;
+use crate::state::{ExpandedTab, NotchStateMachine, PeekKind};
+use crate::ui::shell::{draw_shell, ShellData, UiHitMap};
+use crate::ui::theme::rgba;
+
+fn settle(sm: &mut NotchStateMachine) {
+    for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius, &mut sm.tab_fade] {
+        s.value = s.target;
+        s.velocity = 0.0;
+    }
+}
+
+fn fake_art() -> Arc<ArtImage> {
+    let (w, h) = (96u32, 96u32);
+    let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let t = (x + y) as f32 / (w + h) as f32;
+            bgra.extend_from_slice(&[(200.0 * (1.0 - t) + 40.0) as u8, (60.0 + 80.0 * t) as u8, (230.0 * t + 20.0) as u8, 255]);
+        }
+    }
+    Arc::new(ArtImage { w, h, bgra, accent: (230, 110, 140), id: 1 })
+}
+
+pub fn run(dir: &str) -> windows::core::Result<()> {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+    }
+    std::fs::create_dir_all(dir).ok();
+    let mut cfg = AppConfig::default();
+    let dpi = 144.0f32;
+    let scale = dpi / 96.0;
+    let cw = cfg.expanded_width + 48.0;
+    let ch = cfg.expanded_height + cfg.top_margin_px + 24.0;
+    let (d2d, bmp, wic) = D2dRenderer::new_offscreen((cw * scale) as u32, (ch * scale) as u32, dpi)?;
+
+    let art = fake_art();
+    let mut media = MediaSnapshot {
+        has_session: true,
+        source_app_id: "Spotify.exe".into(),
+        source_name: "Spotify".into(),
+        session_count: 2,
+        title: "Midnight City Lights".into(),
+        artist: "The Wanderers".into(),
+        album: "Neon Drive".into(),
+        is_playing: true,
+        position_secs: 21.3,
+        duration_secs: 214.0,
+        captured_at: Instant::now(),
+        art: Some(art.clone()),
+    };
+    let lyrics = LyricsResult {
+        track_key: media.track_key(),
+        synced: [(10.0, "Driving through the city at night"), (16.0, "All the windows glowing gold"), (21.0, "Every light's a story waiting"), (27.0, "Every street a road we've known"), (33.0, ""), (38.0, "Hold on, hold on")]
+            .iter()
+            .map(|(t, s)| LrcLine { time_secs: *t, text: s.to_string() })
+            .collect(),
+        ..Default::default()
+    };
+    let now = crate::util::unix_now();
+    let tasks_owned = vec![
+        TaskItem { id: 1, title: "Send the design review notes".into(), done: false, due_label: "15:30".into(), due_ts: Some(now + 3600), reminder_fired: false },
+        TaskItem { id: 2, title: "Call the dentist".into(), done: false, due_label: String::new(), due_ts: None, reminder_fired: false },
+        TaskItem { id: 3, title: "Water the plants".into(), done: true, due_label: String::new(), due_ts: None, reminder_fired: false },
+    ];
+    let tasks: Vec<&TaskItem> = tasks_owned.iter().collect();
+    let mut timer = TimerState::default();
+    timer.configure(25, 5);
+    timer.remaining_secs = 17.0 * 60.0 + 42.0;
+    timer.running = true;
+    let water = WaterState { goal_ml: 2500, bottle_ml: 500, taken_ml: 1250, start_hour: 8, end_hour: 22, last_drink_ts: now, snooze_until_ts: 0, day_key: 0, enabled: true };
+    let sessions = vec![
+        AppAudioSession { pid: 1, name: "Spotify".into(), volume: 0.8, muted: false },
+        AppAudioSession { pid: 2, name: "Discord".into(), volume: 0.55, muted: false },
+        AppAudioSession { pid: 3, name: "Chrome".into(), volume: 0.3, muted: true },
+    ];
+    let discord = DiscordVoiceState { discord_running: true, in_call: true, muted: false, deafened: false };
+    let shortcuts = vec![AppShortcut { id: 1, name: "Terminal".into(), target: "wt.exe".into() }, AppShortcut { id: 2, name: "Notepad".into(), target: "notepad.exe".into() }];
+    let shelf = vec![ShelfItem { path: "C:\\a.pdf".into(), name: "Quarterly report.pdf".into(), size_label: "2.4 MB".into() }, ShelfItem { path: "C:\\b.png".into(), name: "screenshot-2026-12-16.png".into(), size_label: "812 KB".into() }];
+    let clips = vec![ClipEntry { text: "https://github.com/Upr1s1ng/notch".into(), preview: "https://github.com/Upr1s1ng/notch".into() }, ClipEntry { text: "cargo build --release".into(), preview: "cargo build --release".into() }];
+
+    let mut frame = 0usize;
+    let mut render = |name: &str, sm: &NotchStateMachine, cfg: &AppConfig, media: &MediaSnapshot, timer: &TimerState, show_lyrics: bool| {
+        let art_bmp = d2d.create_bitmap(art.w, art.h, &art.bgra);
+        let data = ShellData {
+            anim_t: 1.3,
+            media,
+            art: if media.has_track() { art_bmp.as_ref() } else { None },
+            lyrics: &lyrics,
+            show_lyrics,
+            seek_preview: None,
+            master_vol: 0.62,
+            master_muted: false,
+            brightness: BrightnessState { level: 0.7, supported: true },
+            app_sessions: &sessions,
+            discord: &discord,
+            search_text: "",
+            task_input: "",
+            app_input: "",
+            focused_input: None,
+            task_filter: TaskFilter::Today,
+            tasks: &tasks,
+            open_tasks: 2,
+            done_tasks: 1,
+            next_task: tasks.first().copied(),
+            timer,
+            shortcuts: &shortcuts,
+            shelf: &shelf,
+            clips: &clips,
+            water: &water,
+            power: Some(PowerInfo { has_battery: true, pct: 78, charging: false, ac: false }),
+            autostart: true,
+            scroll: 0,
+        };
+        let mut hits = UiHitMap::default();
+        d2d.begin_draw();
+        // Wallpaper-ish backdrop so translucency and edges are visible.
+        let bands = 24;
+        for i in 0..bands {
+            let t = i as f32 / bands as f32;
+            let c = rgba((58.0 + 92.0 * t) as u8, (74.0 + 46.0 * t) as u8, (110.0 + 40.0 * t) as u8, 1.0);
+            d2d.fill_rect(0.0, ch * t, cw, ch / bands as f32 + 1.0, c);
+        }
+        draw_shell(&d2d, sm, cfg, &data, cw, &mut hits);
+        let _ = d2d.end_draw();
+        frame += 1;
+        let path = format!("{dir}\\{frame:02}_{name}.png");
+        if let Err(e) = D2dRenderer::save_png(&wic, &bmp, &path) {
+            eprintln!("save {path}: {e:?}");
+        }
+    };
+
+    let idle = MediaSnapshot { is_playing: false, ..media.clone() };
+    let none = MediaSnapshot::default();
+    let stopped = TimerState::default();
+
+    for style in [NotchStyle::TopEdge, NotchStyle::FloatingPill] {
+        cfg.style = style;
+        let tag = if style == NotchStyle::TopEdge { "edge" } else { "pill" };
+        let mut sm = NotchStateMachine::new(&cfg);
+        settle(&mut sm);
+        render(&format!("{tag}_idle"), &sm, &cfg, &none, &stopped, true);
+        sm.set_live_width(Some(300.0), &cfg);
+        settle(&mut sm);
+        render(&format!("{tag}_music"), &sm, &cfg, &media, &stopped, false);
+        sm.set_live_width(Some(400.0), &cfg);
+        settle(&mut sm);
+        render(&format!("{tag}_lyrics"), &sm, &cfg, &media, &stopped, true);
+        sm.set_live_width(Some(250.0), &cfg);
+        settle(&mut sm);
+        render(&format!("{tag}_timer"), &sm, &cfg, &idle, &timer, true);
+    }
+    cfg.style = NotchStyle::TopEdge;
+
+    // Lyric transition mid-slide.
+    {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.set_live_width(Some(400.0), &cfg);
+        settle(&mut sm);
+        media.position_secs = 21.0 - 0.15 + 0.12;
+        media.captured_at = Instant::now();
+        render("lyrics_midslide", &sm, &cfg, &media, &stopped, true);
+        media.position_secs = 21.3;
+    }
+
+    // Peeks / HUDs
+    let peeks: Vec<(&str, PeekKind, &str, &str)> = vec![
+        ("hud_volume", PeekKind::Volume { level: 0.62, muted: false }, "Volume", ""),
+        ("hud_brightness", PeekKind::Brightness(0.4), "Brightness", ""),
+        ("hud_caps", PeekKind::CapsLock(true), "Caps Lock", ""),
+        ("peek_media", PeekKind::Media, "Midnight City Lights", "The Wanderers"),
+        ("peek_charging", PeekKind::Charging { pct: 78, plugged: true }, "Charging", "Power adapter connected"),
+        ("peek_water", PeekKind::Water, "Time to drink", "1250 of 2500 ml today"),
+        ("peek_timer", PeekKind::Timer, "Focus session done", "Nice work — take a short break"),
+    ];
+    for (name, kind, t, s) in peeks {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.show_peek(kind, t, s, &cfg);
+        settle(&mut sm);
+        render(name, &sm, &cfg, &media, &stopped, true);
+    }
+
+    // Expanded tabs
+    for tab in ExpandedTab::ALL.iter().copied().chain([ExpandedTab::Settings]) {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.expand(tab, &cfg);
+        settle(&mut sm);
+        sm.hover_active = true;
+        let t = if tab == ExpandedTab::Timer { &timer } else { &stopped };
+        render(&format!("tab_{}", tab.label().to_lowercase()), &sm, &cfg, &media, t, true);
+    }
+
+    // Expand animation filmstrip (60 fps steps).
+    let mut sm = NotchStateMachine::new(&cfg);
+    settle(&mut sm);
+    sm.expand(ExpandedTab::Media, &cfg);
+    for i in 0..30 {
+        for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius] {
+            s.step(1.0 / 60.0, cfg.fast_animation);
+        }
+        if i % 3 == 0 {
+            render(&format!("anim_expand_{i:02}"), &sm, &cfg, &media, &stopped, true);
+        }
+    }
+    sm.collapse(&cfg);
+    for i in 0..24 {
+        for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius] {
+            s.step(1.0 / 60.0, cfg.fast_animation);
+        }
+        if i % 3 == 0 {
+            render(&format!("anim_collapse_{i:02}"), &sm, &cfg, &none, &stopped, true);
+        }
+    }
+    Ok(())
+}

@@ -1,13 +1,13 @@
 Option Explicit
-Dim shell, fso, repoDir, pythonwPath
+' Starts Notch silently (no console window).
+Dim shell, fso, repoDir, exePath
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 repoDir = fso.GetParentFolderName(WScript.ScriptFullName)
-shell.CurrentDirectory = repoDir
-
-pythonwPath = shell.ExpandEnvironmentStrings("%LOCALAPPDATA%\Programs\Python\Python312\pythonw.exe")
-If Not fso.FileExists(pythonwPath) Then
-    pythonwPath = "pythonw.exe"
+exePath = repoDir & "\target\release\notch.exe"
+If Not fso.FileExists(exePath) Then
+    MsgBox "notch.exe not found. Build it first with: cargo build --release", 48, "Notch"
+    WScript.Quit 1
 End If
-
-shell.Run """" & pythonwPath & """ -m notch.main", 0, False
+shell.CurrentDirectory = repoDir
+shell.Run """" & exePath & """", 0, False

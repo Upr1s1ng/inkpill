@@ -556,20 +556,30 @@ pub fn draw_shell(
         }
         _ => {
             let p = ((h - ch) / (cfg.expanded_height - ch).max(1.0)).clamp(0.0, 1.0);
-            if p < 0.3 {
-                let layered = d2d.push_opacity(1.0 - p / 0.3);
+            if p < 0.45 {
+                let q = p / 0.45;
+                let layered = d2d.push_opacity(1.0 - q * q);
                 draw_collapsed(d2d, sm, cfg, data, x, y, w, h.min(ch + 4.0), hits);
                 if layered {
                     d2d.pop_layer();
                 }
             }
-            if p > 0.32 {
-                let op = ease((p - 0.32) / 0.68) * ease(sm.tab_fade.value);
+            if p > 0.4 {
+                let op = ease((p - 0.4) / 0.6) * ease(sm.tab_fade.value);
                 let layered = d2d.push_opacity(op);
-                // Lay out against the final expanded geometry so content is revealed, not squashed.
+                // Lay out against the final geometry, then scale it with the island from
+                // its top centre so content grows with the shape instead of being sliced.
                 let ex = (canvas_w - cfg.expanded_width) * 0.5;
                 let ey = sm.top_offset.target;
+                let sc = (w / cfg.expanded_width).clamp(0.6, 1.0);
+                let scaled = sc < 0.999;
+                if scaled {
+                    d2d.set_scale_around(sc, canvas_w * 0.5, y);
+                }
                 draw_expanded(d2d, sm, cfg, data, ex, ey, cfg.expanded_width, cfg.expanded_height, hits);
+                if scaled {
+                    d2d.set_offset(0.0, 0.0);
+                }
                 if layered {
                     d2d.pop_layer();
                 }
@@ -614,7 +624,9 @@ fn draw_collapsed(
         let art = Rect::new(x + 9.0, cy - 11.0, 22.0, 22.0);
         draw_art(d2d, data, art, 6.0);
         let tw = w - 40.0 - 44.0;
-        d2d.draw_text(&data.media.title, x + 38.0, y, tw, h, TEXT_PRIMARY, &d2d.font_semibold, 0);
+        if !draw_lyric_ticker(d2d, data, x + 38.0, y, tw, h) {
+            d2d.draw_text(&data.media.title, x + 38.0, y, tw, h, TEXT_PRIMARY, &d2d.font_semibold, 0);
+        }
         draw_eq_bars(d2d, x + w - 34.0, cy, 4, 3.0, 2.4, 14.0, data.anim_t, true, data.accent());
         return;
     }
@@ -623,20 +635,22 @@ fn draw_collapsed(
     d2d.draw_text(&clock_hhmm(), x + 16.0, y, 60.0, h, TEXT_PRIMARY, &d2d.font_semibold, 0);
 
     let mcx = x + w * 0.5;
+    // With the mascot in the centre, the progress ring sits small beside the clock.
+    let (rcx, rr) = if cfg.mascot_enabled { (x + 70.0, 6.0) } else { (mcx, 11.0) };
     match cfg.status_ring {
         0 => {
             let ratio = (data.water.taken_ml as f32 / data.water.goal_ml.max(1) as f32).clamp(0.0, 1.0);
             if ratio > 0.0 {
-                d2d.draw_circle(mcx, cy, 11.0, rgba(255, 255, 255, 0.10), 1.6);
-                d2d.draw_arc_ring(mcx, cy, 11.0, -90.0, ratio * 360.0, WATER_CYAN, 1.6);
+                d2d.draw_circle(rcx, cy, rr, rgba(255, 255, 255, 0.10), 1.6);
+                d2d.draw_arc_ring(rcx, cy, rr, -90.0, ratio * 360.0, WATER_CYAN, 1.6);
             }
         }
         1 => {
             let total = data.open_tasks + data.done_tasks;
             if total > 0 {
                 let ratio = data.done_tasks as f32 / total as f32;
-                d2d.draw_circle(mcx, cy, 11.0, rgba(255, 255, 255, 0.10), 1.6);
-                d2d.draw_arc_ring(mcx, cy, 11.0, -90.0, ratio * 360.0, EMERALD, 1.6);
+                d2d.draw_circle(rcx, cy, rr, rgba(255, 255, 255, 0.10), 1.6);
+                d2d.draw_arc_ring(rcx, cy, rr, -90.0, ratio * 360.0, EMERALD, 1.6);
             }
         }
         _ => {}
@@ -655,6 +669,42 @@ fn draw_collapsed(
         // Paused track: tiny art so music is one hover away.
         draw_art(d2d, data, Rect::new(x + w - 32.0, cy - 9.0, 18.0, 18.0), 5.0);
     }
+}
+
+/// Whether the collapsed bar should show the live lyric line.
+pub fn lyric_ticker_active(data_lyrics: &LyricsResult, show: bool, playing: bool) -> bool {
+    show && playing && !data_lyrics.synced.is_empty()
+}
+
+/// Current synced lyric line, sliding up and crossfading as lines change.
+/// Returns false when there is nothing to show (caller falls back to the title).
+fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w: f32, h: f32) -> bool {
+    if !lyric_ticker_active(data.lyrics, data.show_lyrics, data.media.is_playing) {
+        return false;
+    }
+    let lines = &data.lyrics.synced;
+    // Lead slightly so the line lands as it's sung, not after.
+    let pos = data.media.live_position_secs() + 0.15;
+    let Some(idx) = active_line_index(lines, pos) else {
+        return false;
+    };
+    let text_of = |i: usize| -> &str {
+        let t = lines[i].text.trim();
+        if t.is_empty() { "♪" } else { t }
+    };
+    const DUR: f64 = 0.38;
+    let p = ((pos - lines[idx].time_secs) / DUR).clamp(0.0, 1.0) as f32;
+    // easeOutCubic
+    let e = 1.0 - (1.0 - p).powi(3);
+    let travel = h * 0.55;
+    d2d.push_clip(x, y, w, h);
+    if e < 1.0 && idx > 0 {
+        d2d.draw_text(text_of(idx - 1), x, y - travel * e, w, h, with_alpha(TEXT_PRIMARY, 1.0 - e), &d2d.font_semibold, 0);
+    }
+    let a = if idx > 0 { e } else { 1.0 };
+    d2d.draw_text(text_of(idx), x, y + travel * (1.0 - a), w, h, with_alpha(TEXT_PRIMARY, a), &d2d.font_semibold, 0);
+    d2d.pop_clip();
+    true
 }
 
 fn draw_mascot_eyes(d2d: &D2dRenderer, cx: f32, cy: f32, mood: MascotMood, look_x: f32) {
@@ -809,21 +859,21 @@ fn draw_expanded(
         } else if hits.hovered(r) {
             d2d.fill_round_rect(r.x, r.y, r.w, r.h, 12.0, rgba(255, 255, 255, 0.07));
         }
-        let col = if active || hits.hovered(r) { TEXT_PRIMARY } else { TEXT_MUTED };
-        let icx = if active { r.x + 15.0 } else { r.cx() };
+        let col = if active || hits.hovered(r) { TEXT_PRIMARY } else { TEXT_SECONDARY };
+        let icx = if active { r.x + 16.0 } else { r.cx() };
         let icy = r.cy();
         match tab {
-            ExpandedTab::Today => draw_icon_today(d2d, icx, icy, 5.8, col),
-            ExpandedTab::Media => draw_icon_music(d2d, icx, icy, 5.8, col),
-            ExpandedTab::Water => draw_icon_water(d2d, icx, icy, 5.8, col),
-            ExpandedTab::Timer => draw_icon_timer_dial(d2d, icx, icy, 5.8, col),
-            ExpandedTab::Tasks => draw_icon_tasks_list(d2d, icx, icy, 5.8, col),
-            ExpandedTab::Shelf => draw_icon_shelf_folder(d2d, icx, icy, 5.8, col),
-            ExpandedTab::HUD => draw_icon_sliders_hud(d2d, icx, icy, 5.8, col),
-            ExpandedTab::Settings => draw_icon_gear(d2d, icx, icy, 5.8, col),
+            ExpandedTab::Today => draw_icon_today(d2d, icx, icy, 6.8, col),
+            ExpandedTab::Media => draw_icon_music(d2d, icx, icy, 6.8, col),
+            ExpandedTab::Water => draw_icon_water(d2d, icx, icy, 6.8, col),
+            ExpandedTab::Timer => draw_icon_timer_dial(d2d, icx, icy, 6.8, col),
+            ExpandedTab::Tasks => draw_icon_tasks_list(d2d, icx, icy, 6.8, col),
+            ExpandedTab::Shelf => draw_icon_shelf_folder(d2d, icx, icy, 6.8, col),
+            ExpandedTab::HUD => draw_icon_sliders_hud(d2d, icx, icy, 6.8, col),
+            ExpandedTab::Settings => draw_icon_gear(d2d, icx, icy, 6.8, col),
         }
         if active {
-            d2d.draw_text(tab.label(), r.x + 26.0, r.y, r.w - 30.0, r.h, TEXT_PRIMARY, &d2d.font_semibold, 0);
+            d2d.draw_text(tab.label(), r.x + 28.0, r.y, r.w - 32.0, r.h, TEXT_PRIMARY, &d2d.font_semibold, 0);
         }
         // Small badges: open tasks / shelf count
         let badge = match tab {

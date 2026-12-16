@@ -87,9 +87,10 @@ impl SpringValue {
     pub fn step(&mut self, dt: f32, fast: bool) -> bool {
         let dt = dt.clamp(0.001, 0.05);
         let (stiffness, damping) = if fast {
-            (540.0_f32, 48.0_f32)
+            (540.0_f32, 40.0_f32)
         } else {
-            (380.0_f32, 38.0_f32)
+            // Slightly under-damped (zeta ~0.78): a subtle settle-bounce like iOS.
+            (380.0_f32, 30.0_f32)
         };
         let sub_dt = 0.004166_f32;
         let mut remaining = dt;
