@@ -136,6 +136,8 @@ struct WindowInner {
     missed: Vec<(PeekKind, String, String)>,
     /// Collapsed width for the lyric ticker, sized once per song from its longest line.
     ticker_width: f32,
+    /// A self-posted animation frame is queued (vsync-paced loop; the timer is only a fallback).
+    frame_pending: bool,
     tracking_mouse: bool,
     tray_added: bool,
     tray_icon: HICON,
@@ -290,6 +292,7 @@ impl NotchWindow {
             sensors: SensorUse::default(),
             missed: Vec::new(),
             ticker_width: 400.0,
+            frame_pending: false,
             tracking_mouse: false,
             tray_added: false,
             tray_icon,
@@ -416,7 +419,7 @@ impl WindowInner {
         unsafe {
             if active {
                 timeBeginPeriod(1);
-                SetTimer(Some(self.hwnd), TIMER_ANIM_ID, 8, None);
+                SetTimer(Some(self.hwnd), TIMER_ANIM_ID, 16, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_ANIM_ID);
                 timeEndPeriod(1);
@@ -494,7 +497,13 @@ impl WindowInner {
         let x0 = (((cw - w) * 0.5 - ear) * s).floor() as i32;
         let x1 = (((cw + w) * 0.5 + ear) * s).ceil() as i32;
         let y1 = ((self.sm.top_offset.value + h + 2.0) * s).ceil() as i32;
-        let r = (x0.max(0), 0, x1.min(self.canvas_px.0), y1.min(self.canvas_px.1));
+        let mut r = (x0.max(0), 0, x1.min(self.canvas_px.0), y1.min(self.canvas_px.1));
+        // While springs run, only ever grow the region: resizing it every frame makes
+        // the window flicker. It snaps to the exact size once everything settles.
+        if self.anim_active && self.last_region != (0, 0, 0, 0) {
+            let l = self.last_region;
+            r = (r.0.min(l.0), 0, r.2.max(l.2), r.3.max(l.3));
+        }
         if r != self.last_region {
             self.last_region = r;
             unsafe {
@@ -542,9 +551,9 @@ impl WindowInner {
                 let longest = res
                     .synced
                     .iter()
-                    .map(|l| self.d2d.measure_text(&l.text, &self.d2d.font_semibold))
+                    .map(|l| self.d2d.measure_text(&l.text, &self.d2d.font_lyric))
                     .fold(0.0f32, f32::max);
-                self.ticker_width = (longest + 82.0 + 16.0).clamp(320.0, (self.cfg.expanded_width - 60.0).min(520.0));
+                self.ticker_width = (longest + 2.0 * 46.0 + 20.0).clamp(320.0, (self.cfg.expanded_width - 60.0).min(520.0));
                 self.lyrics_res = res;
                 self.update_live_width();
             }
@@ -642,8 +651,20 @@ impl WindowInner {
         self.set_anim_timer(out.needs_timer && self.visible);
         if out.needs_repaint {
             self.paint();
+            if out.needs_timer && self.anim_active && self.visible && !self.frame_pending {
+                // EndDraw blocks on vsync, so chaining frames keeps a steady cadence
+                // (WM_TIMER is low priority and jitters, which showed as stutter).
+                self.frame_pending = true;
+                unsafe {
+                    let _ = PostMessageW(Some(self.hwnd), WM_ANIM_TICK, WPARAM(2), LPARAM(0));
+                }
+            }
         }
         self.update_ambient();
+        if !self.anim_active {
+            // Spring finished: shrink the click-through region to the exact island.
+            self.update_region();
+        }
     }
 
     fn set_smart_focus(&mut self, input_id: Option<u8>) {
@@ -1416,6 +1437,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_ANIM_TICK => {
             if wparam.0 == 1 {
                 w.paint();
+            } else if wparam.0 == 2 {
+                w.frame_pending = false;
+                if w.anim_active {
+                    w.tick();
+                }
             } else if w.anim_active {
                 w.tick();
             }
@@ -1657,7 +1683,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER => {
             match wparam.0 {
-                TIMER_ANIM_ID => w.tick(),
+                TIMER_ANIM_ID if !w.frame_pending => w.tick(),
                 TIMER_SLOW_ID => w.on_slow_timer(),
                 TIMER_FAST_ID => w.on_fast_timer(),
                 TIMER_AMBIENT_ID

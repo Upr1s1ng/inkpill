@@ -642,9 +642,11 @@ fn draw_collapsed(
     if data.media.has_track() && data.media.is_playing {
         let art = Rect::new(x + 9.0, cy - 11.0, 22.0, 22.0);
         draw_art(d2d, data, art, 6.0);
-        let tw = w - 40.0 - 44.0;
-        if !draw_lyric_ticker(d2d, data, x + 38.0, y, tw, h) {
-            d2d.draw_text(&data.media.title, x + 38.0, y, tw, h, TEXT_PRIMARY, &d2d.font_semibold, 0);
+        // Same gutter on both sides so the text is centred on the island.
+        const GUTTER: f32 = 46.0;
+        let tw = w - 2.0 * GUTTER;
+        if !draw_lyric_ticker(d2d, data, x + GUTTER, y, tw, h) {
+            d2d.draw_text(&data.media.title, x + GUTTER, y, tw, h, TEXT_PRIMARY, &d2d.font_lyric, 1);
         }
         draw_eq_bars(d2d, x + w - 34.0, cy, 4, 3.0, 2.4, 14.0, data.anim_t, true, data.accent());
         return;
@@ -719,10 +721,10 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     let travel = h * 0.55;
     d2d.push_clip(x, y, w, h);
     if e < 1.0 && idx > 0 {
-        d2d.draw_text(text_of(idx - 1), x, y - travel * e, w, h, with_alpha(TEXT_PRIMARY, 1.0 - e), &d2d.font_semibold, 0);
+        d2d.draw_text(text_of(idx - 1), x, y - travel * e, w, h, with_alpha(TEXT_PRIMARY, 1.0 - e), &d2d.font_lyric, 1);
     }
     let a = if idx > 0 { e } else { 1.0 };
-    d2d.draw_text(text_of(idx), x, y + travel * (1.0 - a), w, h, with_alpha(TEXT_PRIMARY, a), &d2d.font_semibold, 0);
+    d2d.draw_text(text_of(idx), x, y + travel * (1.0 - a), w, h, with_alpha(TEXT_PRIMARY, a), &d2d.font_lyric, 1);
     d2d.pop_clip();
     true
 }
@@ -1169,9 +1171,12 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     icon_button(d2d, hits, mid + 52.0, cy, 17.0, false, UiAction::MediaNext, |d, x, y, c| draw_icon_next(d, x, y, 6.5, c));
     icon_button(d2d, hits, rx + rw - 15.0, cy, 15.0, data.show_lyrics, UiAction::MediaToggleLyrics, |d, x, y, c| draw_icon_lyrics(d, x, y, 6.0, c));
 
-    // Lyrics / visualizer strip
+    // Lyrics strip
     let lr = Rect::new(b.x, b.y + 152.0, b.w, b.h - 152.0);
     if lr.h < 30.0 {
+        return;
+    }
+    if !data.show_lyrics {
         return;
     }
     card(d2d, lr);
@@ -1205,18 +1210,9 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         }
         hits.scroll_area = Some(lr);
         hits.scroll_max = data.lyrics.plain.len().saturating_sub(rows);
-    } else {
-        let n = 36;
-        let bw = (lr.w - 40.0) / n as f32;
-        draw_eq_bars(d2d, lr.x + 20.0, lr.cy(), n, bw * 0.55, bw * 0.45, lr.h - 34.0, data.anim_t, m.is_playing, with_alpha(accent, 0.85));
-        if data.show_lyrics {
-            let msg = if data.lyrics.loading {
-                "Looking for lyrics…"
-            } else {
-                "No lyrics for this track"
-            };
-            d2d.draw_text(msg, lr.x, lr.y + lr.h - 20.0, lr.w, 16.0, TEXT_MUTED, &d2d.font_tiny, 1);
-        }
+    } else if data.show_lyrics {
+        let msg = if data.lyrics.loading { "Looking for lyrics…" } else { "No lyrics for this track" };
+        d2d.draw_text(msg, lr.x, lr.y, lr.w, lr.h, TEXT_MUTED, &d2d.font_small, 1);
     }
 }
 

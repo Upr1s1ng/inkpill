@@ -95,6 +95,7 @@ pub struct D2dRenderer {
     pub font_small: IDWriteTextFormat,
     pub font_tiny: IDWriteTextFormat,
     pub font_semibold: IDWriteTextFormat,
+    pub font_lyric: IDWriteTextFormat,
     pub font_title: IDWriteTextFormat,
     pub font_hero: IDWriteTextFormat,
     pub font_mono: IDWriteTextFormat,
@@ -196,6 +197,7 @@ impl D2dRenderer {
         let font_small = mk(text_family, 11.5, DWRITE_FONT_WEIGHT_NORMAL)?;
         let font_tiny = mk(text_family, 10.0, DWRITE_FONT_WEIGHT_NORMAL)?;
         let font_semibold = mk(text_family, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+        let font_lyric = mk(text_family, 14.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let font_title = mk(display_family, 16.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let font_hero = mk(display_family, 30.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let font_mono = mk("Consolas", 12.5, DWRITE_FONT_WEIGHT_BOLD)?;
@@ -228,6 +230,7 @@ impl D2dRenderer {
             font_small,
             font_tiny,
             font_semibold,
+            font_lyric,
             font_title,
             font_hero,
             font_mono,
