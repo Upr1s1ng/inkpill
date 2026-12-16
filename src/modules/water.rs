@@ -36,6 +36,7 @@ impl Default for WaterState {
 
 pub struct WaterTracker {
     pub state: WaterState,
+    started_ts: u64,
 }
 
 fn now_unix() -> u64 {
@@ -46,10 +47,7 @@ fn now_unix() -> u64 {
 }
 
 fn today_key() -> u32 {
-    let now = now_unix();
-    // Rough local day computation or UTC day
-    let days = now / 86400;
-    days as u32
+    crate::util::local_day_key()
 }
 
 impl WaterTracker {
@@ -59,11 +57,13 @@ impl WaterTracker {
         let Ok(raw) = fs::read_to_string(&path) else {
             return Self {
                 state: WaterState::default(),
+                started_ts: now_unix(),
             };
         };
         let Ok(JsonVal::Obj(map)) = json_mini::parse(&raw) else {
             return Self {
                 state: WaterState::default(),
+                started_ts: now_unix(),
             };
         };
 
@@ -80,6 +80,18 @@ impl WaterTracker {
         if let Some(b) = map.get("enabled").and_then(JsonVal::as_bool) {
             st.enabled = b;
         }
+        if let Some(n) = map.get("last_drink_ts").and_then(JsonVal::as_f64) {
+            st.last_drink_ts = n as u64;
+        }
+        if let Some(n) = map.get("snooze_until_ts").and_then(JsonVal::as_f64) {
+            st.snooze_until_ts = n as u64;
+        }
+        if let Some(n) = map.get("start_hour").and_then(JsonVal::as_f64) {
+            st.start_hour = (n as u32).min(23);
+        }
+        if let Some(n) = map.get("end_hour").and_then(JsonVal::as_f64) {
+            st.end_hour = (n as u32).clamp(1, 24);
+        }
 
         // Reset taken if it's a new day
         if st.day_key == today {
@@ -91,7 +103,10 @@ impl WaterTracker {
             st.day_key = today;
         }
 
-        Self { state: st }
+        Self {
+            state: st,
+            started_ts: now_unix(),
+        }
     }
 
     pub fn save(&self) {
@@ -113,20 +128,13 @@ impl WaterTracker {
             JsonVal::Num(self.state.day_key as f64),
         );
         map.insert("enabled".into(), JsonVal::Bool(self.state.enabled));
+        map.insert("last_drink_ts".into(), JsonVal::Num(self.state.last_drink_ts as f64));
+        map.insert("snooze_until_ts".into(), JsonVal::Num(self.state.snooze_until_ts as f64));
+        map.insert("start_hour".into(), JsonVal::Num(self.state.start_hour as f64));
+        map.insert("end_hour".into(), JsonVal::Num(self.state.end_hour as f64));
         let path = app_data_dir().join("water.json");
         let _ = fs::write(path, json_mini::to_string_pretty(&JsonVal::Obj(map)));
 
-        let txt = format!(
-            "bottle={}\ngoal={}\nstart={}\nend={}\nday={}\ntaken={}\ninb={}\nfired=0\nvis=1\nhours=0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\non=1\n",
-            self.state.bottle_ml,
-            self.state.goal_ml,
-            self.state.start_hour * 60,
-            self.state.end_hour * 60,
-            self.state.day_key,
-            self.state.taken_ml,
-            self.state.bottle_ml,
-        );
-        let _ = fs::write(app_data_dir().join("water.txt"), txt);
     }
 
     pub fn add_drink(&mut self, ml: u32) {
@@ -147,6 +155,25 @@ impl WaterTracker {
 
     pub fn snooze(&mut self, minutes: u32) {
         self.state.snooze_until_ts = now_unix() + (minutes as u64) * 60;
+        self.save();
+    }
+
+    /// Rolls the counter over at local midnight while the app keeps running.
+    pub fn roll_day(&mut self) -> bool {
+        let today = today_key();
+        if self.state.day_key != today {
+            self.state.day_key = today;
+            self.state.taken_ml = 0;
+            self.save();
+            return true;
+        }
+        false
+    }
+
+    /// Undo for an accidental tap.
+    pub fn remove_drink(&mut self, ml: u32) {
+        self.state.taken_ml = self.state.taken_ml.saturating_sub(ml);
+        self.save();
     }
 
     pub fn progress_ratio(&self) -> f32 {
@@ -168,10 +195,12 @@ impl WaterTracker {
         if self.state.taken_ml >= self.state.goal_ml {
             return false;
         }
-        // Remind every 60 minutes if no drink recorded
-        if self.state.last_drink_ts == 0 {
-            return true;
+        // Only nag during the configured active hours (local time).
+        let hour = crate::util::local_secs_of_day() / 3600;
+        if hour < self.state.start_hour || hour >= self.state.end_hour {
+            return false;
         }
-        now.saturating_sub(self.state.last_drink_ts) >= 3600
+        // Remind when nothing was logged for an hour (app start counts as the baseline).
+        now.saturating_sub(self.state.last_drink_ts.max(self.started_ts)) >= 3600
     }
 }

@@ -88,6 +88,16 @@ impl ClipboardHistory {
         }
     }
 
+    pub fn remove(&mut self, idx: usize) {
+        if idx < self.entries.len() {
+            self.entries.remove(idx);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     pub fn copy_to_clipboard(&self, owner: HWND, text: &str) {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let bytes = wide.len() * 2;
@@ -103,11 +113,17 @@ impl ClipboardHistory {
             let _ = GlobalUnlock(hmem);
             if OpenClipboard(Some(owner)).is_ok() {
                 let _ = EmptyClipboard();
-                let _ = SetClipboardData(
+                if SetClipboardData(
                     CF_UNICODETEXT,
                     Some(windows::Win32::Foundation::HANDLE(hmem.0)),
-                );
+                )
+                .is_err()
+                {
+                    let _ = windows::Win32::Foundation::GlobalFree(Some(hmem));
+                }
                 let _ = CloseClipboard();
+            } else {
+                let _ = windows::Win32::Foundation::GlobalFree(Some(hmem));
             }
         }
     }
@@ -122,6 +138,31 @@ fn is_sensitive_source() -> bool {
         let mut buf = [0u16; 256];
         let len = GetWindowTextW(fg, &mut buf) as usize;
         let title = String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase();
-        title.contains("keepass") || title.contains("bitwarden") || title.contains("1password")
+        ["keepass", "bitwarden", "1password", "lastpass", "dashlane", "proton pass", "enpass", "keeper"]
+            .iter()
+            .any(|k| title.contains(k))
+    }
+}
+
+/// Reads plain text from the clipboard (used for Ctrl+V in notch inputs).
+pub fn read_clipboard_text(owner: HWND) -> Option<String> {
+    unsafe {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() || OpenClipboard(Some(owner)).is_err() {
+            return None;
+        }
+        let mut out = None;
+        if let Ok(h) = GetClipboardData(CF_UNICODETEXT) {
+            let hmem = windows::Win32::Foundation::HGLOBAL(h.0);
+            let sz = GlobalSize(hmem);
+            let ptr = GlobalLock(hmem) as *const u16;
+            if !ptr.is_null() && sz >= 2 {
+                let slice = std::slice::from_raw_parts(ptr, sz / 2);
+                let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+                out = Some(String::from_utf16_lossy(&slice[..end]));
+            }
+            let _ = GlobalUnlock(hmem);
+        }
+        let _ = CloseClipboard();
+        out
     }
 }

@@ -1,19 +1,48 @@
-use std::time::Instant;
+//! System Media Transport Controls (SMTC) integration.
+//!
+//! All WinRT calls run on a dedicated worker thread so the UI thread never
+//! blocks on `.join()`. The worker polls the current session, decodes album
+//! art with WIC, and posts a message to the notch window whenever something
+//! the UI cares about changes.
 
-use windows::Foundation::TimeSpan;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, KEYEVENTF_KEYUP, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+use windows::Storage::Streams::DataReader;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
+    WICDecodeMetadataCacheOnDemand,
 };
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+};
+use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+/// Decoded album art: premultiplied BGRA pixels plus a vivid accent color.
+#[derive(Debug)]
+pub struct ArtImage {
+    pub w: u32,
+    pub h: u32,
+    pub bgra: Vec<u8>,
+    pub accent: (u8, u8, u8),
+    /// Unique id so the UI can cache the GPU bitmap.
+    pub id: u64,
+}
 
 #[derive(Debug, Clone)]
 pub struct MediaSnapshot {
     pub has_session: bool,
     pub source_app_id: String,
-    pub available_sources: Vec<String>,
+    pub source_name: String,
+    pub session_count: usize,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -21,6 +50,7 @@ pub struct MediaSnapshot {
     pub position_secs: f64,
     pub duration_secs: f64,
     pub captured_at: Instant,
+    pub art: Option<Arc<ArtImage>>,
 }
 
 impl Default for MediaSnapshot {
@@ -28,7 +58,8 @@ impl Default for MediaSnapshot {
         Self {
             has_session: false,
             source_app_id: String::new(),
-            available_sources: Vec::new(),
+            source_name: String::new(),
+            session_count: 0,
             title: String::new(),
             artist: String::new(),
             album: String::new(),
@@ -36,6 +67,7 @@ impl Default for MediaSnapshot {
             position_secs: 0.0,
             duration_secs: 0.0,
             captured_at: Instant::now(),
+            art: None,
         }
     }
 }
@@ -57,81 +89,323 @@ impl MediaSnapshot {
     pub fn track_key(&self) -> String {
         format!("{}|{}|{}", self.title, self.artist, self.album)
     }
-}
 
-pub struct SmtcController {
-    selected_idx: usize,
-}
-
-impl SmtcController {
-    pub fn new() -> Self {
-        Self { selected_idx: 0 }
+    /// True when there is a track with a title worth showing.
+    pub fn has_track(&self) -> bool {
+        self.has_session && !self.title.is_empty()
     }
 
-    fn sessions(&self) -> Vec<GlobalSystemMediaTransportControlsSession> {
-        let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-            return Vec::new();
-        };
-        let Ok(mgr) = op.join() else {
-            return Vec::new();
-        };
-        let Ok(list) = mgr.GetSessions() else {
-            return Vec::new();
-        };
-        let count = list.Size().unwrap_or(0);
-        let mut out = Vec::with_capacity(count as usize);
-        for i in 0..count {
-            if let Ok(s) = list.GetAt(i) {
-                out.push(s);
-            }
+    /// Accent color from the album art, if any.
+    pub fn accent(&self) -> Option<(u8, u8, u8)> {
+        self.art.as_ref().map(|a| a.accent)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum MediaCmd {
+    TogglePlay,
+    Next,
+    Prev,
+    Seek(f64),
+    CycleSource,
+}
+
+/// Handle owned by the UI thread.
+pub struct MediaWorker {
+    tx: Sender<MediaCmd>,
+    rx: Receiver<MediaSnapshot>,
+}
+
+impl MediaWorker {
+    /// Spawns the worker. `hwnd`/`msg` receive a `PostMessage` when a new snapshot is ready.
+    pub fn spawn(hwnd: HWND, msg: u32) -> Self {
+        let (cmd_tx, cmd_rx) = mpsc::channel::<MediaCmd>();
+        let (snap_tx, snap_rx) = mpsc::channel::<MediaSnapshot>();
+        let hwnd_raw = hwnd.0 as isize;
+        std::thread::Builder::new()
+            .name("notch-media".into())
+            .spawn(move || worker_main(cmd_rx, snap_tx, hwnd_raw, msg))
+            .ok();
+        Self {
+            tx: cmd_tx,
+            rx: snap_rx,
+        }
+    }
+
+    pub fn send(&self, cmd: MediaCmd) {
+        let _ = self.tx.send(cmd);
+    }
+
+    /// Returns the newest pending snapshot, if any.
+    pub fn latest(&self) -> Option<MediaSnapshot> {
+        let mut out = None;
+        while let Ok(s) = self.rx.try_recv() {
+            out = Some(s);
         }
         out
     }
+}
 
-    fn active_session(&self) -> Option<(GlobalSystemMediaTransportControlsSession, Vec<String>)> {
-        let list = self.sessions();
-        if list.is_empty() {
-            return None;
+/// Maps an AppUserModelID to a short, human-friendly player name.
+pub fn friendly_source(aumid: &str) -> String {
+    let l = aumid.to_ascii_lowercase();
+    let known = [
+        ("spotify", "Spotify"),
+        ("msedge", "Edge"),
+        ("chrome", "Chrome"),
+        ("firefox", "Firefox"),
+        ("308046b0af4a39cb", "Firefox"),
+        ("vivaldi", "Vivaldi"),
+        ("brave", "Brave"),
+        ("opera", "Opera"),
+        ("zunemusic", "Media Player"),
+        ("zunevideo", "Movies & TV"),
+        ("potplayer", "PotPlayer"),
+        ("vlc", "VLC"),
+        ("applemusic", "Apple Music"),
+        ("itunes", "iTunes"),
+        ("tidal", "TIDAL"),
+        ("deezer", "Deezer"),
+        ("amazonmusic", "Amazon Music"),
+        ("youtube", "YouTube Music"),
+        ("foobar", "foobar2000"),
+        ("musicbee", "MusicBee"),
+        ("aimp", "AIMP"),
+        ("discord", "Discord"),
+    ];
+    for (needle, name) in known {
+        if l.contains(needle) {
+            return name.to_string();
         }
-        let sources: Vec<String> = list
-            .iter()
-            .map(|s| {
+    }
+    // Fallback: "Publisher.App_hash!Entry" or "app.exe" -> "App"
+    let tail = aumid.rsplit('!').next().unwrap_or(aumid);
+    let base = tail.trim_end_matches(".exe").trim_end_matches(".EXE");
+    let seg = base.rsplit('.').next().unwrap_or(base);
+    let mut chars = seg.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => "Media".into(),
+    }
+}
+
+struct WorkerState {
+    mgr: Option<GlobalSystemMediaTransportControlsSessionManager>,
+    mgr_retry_at: Instant,
+    /// AUMID chosen via "cycle source"; `None` follows the system's current session.
+    pinned_source: Option<String>,
+    wic: Option<IWICImagingFactory>,
+    art_key: String,
+    art: Option<Arc<ArtImage>>,
+    art_attempts: u32,
+    next_art_id: u64,
+}
+
+fn worker_main(cmd_rx: Receiver<MediaCmd>, snap_tx: Sender<MediaSnapshot>, hwnd_raw: isize, msg: u32) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let mut st = WorkerState {
+        mgr: None,
+        mgr_retry_at: Instant::now(),
+        pinned_source: None,
+        wic: unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok() },
+        art_key: String::new(),
+        art: None,
+        art_attempts: 0,
+        next_art_id: 1,
+    };
+    let mut last_sent: Option<MediaSnapshot> = None;
+    let notify = |snap: &MediaSnapshot| {
+        let _ = snap_tx.send(snap.clone());
+        unsafe {
+            let _ = PostMessageW(
+                Some(HWND(hwnd_raw as *mut _)),
+                msg,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    };
+
+    loop {
+        let playing = last_sent.as_ref().map(|s| s.is_playing).unwrap_or(false);
+        let interval = if playing {
+            Duration::from_millis(500)
+        } else {
+            Duration::from_millis(1000)
+        };
+        let mut force = false;
+        match cmd_rx.recv_timeout(interval) {
+            Ok(cmd) => {
+                st.run_cmd(cmd);
+                force = true;
+                // Give the player a moment to apply the change before re-reading.
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        let snap = st.read_snapshot();
+        let changed = match &last_sent {
+            None => true,
+            Some(prev) => {
+                prev.has_session != snap.has_session
+                    || prev.title != snap.title
+                    || prev.artist != snap.artist
+                    || prev.album != snap.album
+                    || prev.is_playing != snap.is_playing
+                    || prev.source_app_id != snap.source_app_id
+                    || prev.session_count != snap.session_count
+                    || (prev.duration_secs - snap.duration_secs).abs() > 0.5
+                    || (prev.live_position_secs() - snap.position_secs).abs() > 1.5
+                    || prev.art.as_ref().map(|a| a.id) != snap.art.as_ref().map(|a| a.id)
+            }
+        };
+        if changed || force {
+            notify(&snap);
+            last_sent = Some(snap);
+        }
+    }
+}
+
+fn filetime_now_ticks() -> i64 {
+    unsafe {
+        let ft = GetSystemTimeAsFileTime();
+        ((ft.dwHighDateTime as i64) << 32) | (ft.dwLowDateTime as i64)
+    }
+}
+
+impl WorkerState {
+    fn manager(&mut self) -> Option<GlobalSystemMediaTransportControlsSessionManager> {
+        if self.mgr.is_none() && Instant::now() >= self.mgr_retry_at {
+            self.mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                .and_then(|op| op.join())
+                .ok();
+            if self.mgr.is_none() {
+                self.mgr_retry_at = Instant::now() + Duration::from_secs(5);
+            }
+        }
+        self.mgr.clone()
+    }
+
+    fn all_sessions(&mut self) -> Vec<GlobalSystemMediaTransportControlsSession> {
+        let Some(mgr) = self.manager() else {
+            return Vec::new();
+        };
+        let Ok(list) = mgr.GetSessions() else {
+            // The manager can go stale (e.g. explorer restart); rebuild next time.
+            self.mgr = None;
+            return Vec::new();
+        };
+        let n = list.Size().unwrap_or(0);
+        (0..n).filter_map(|i| list.GetAt(i).ok()).collect()
+    }
+
+    fn active_session(&mut self) -> (Option<GlobalSystemMediaTransportControlsSession>, usize) {
+        let sessions = self.all_sessions();
+        let count = sessions.len();
+        if count == 0 {
+            return (None, 0);
+        }
+        if let Some(pinned) = &self.pinned_source {
+            if let Some(s) = sessions.iter().find(|s| {
                 s.SourceAppUserModelId()
+                    .map(|h| h.to_string() == *pinned)
+                    .unwrap_or(false)
+            }) {
+                return (Some(s.clone()), count);
+            }
+            self.pinned_source = None;
+        }
+        let current = self.mgr.as_ref().and_then(|m| m.GetCurrentSession().ok());
+        // Prefer the system's current session, but if it is paused while another plays, follow the music.
+        let is_playing = |s: &GlobalSystemMediaTransportControlsSession| {
+            s.GetPlaybackInfo()
+                .and_then(|i| i.PlaybackStatus())
+                .map(|p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+                .unwrap_or(false)
+        };
+        if let Some(cur) = &current {
+            if is_playing(cur) {
+                return (current, count);
+            }
+        }
+        if let Some(p) = sessions.iter().find(|s| is_playing(s)) {
+            return (Some(p.clone()), count);
+        }
+        (current.or_else(|| sessions.first().cloned()), count)
+    }
+
+    fn run_cmd(&mut self, cmd: MediaCmd) {
+        if let MediaCmd::CycleSource = cmd {
+            let sessions = self.all_sessions();
+            if sessions.len() > 1 {
+                let ids: Vec<String> = sessions
+                    .iter()
+                    .map(|s| {
+                        s.SourceAppUserModelId()
+                            .map(|h| h.to_string())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                let (cur, _) = self.active_session();
+                let cur_id = cur
+                    .and_then(|s| s.SourceAppUserModelId().ok())
                     .map(|h| h.to_string())
-                    .unwrap_or_default()
-            })
-            .collect();
-        let idx = self.selected_idx % list.len();
-        Some((list[idx].clone(), sources))
+                    .unwrap_or_default();
+                let idx = ids.iter().position(|i| *i == cur_id).unwrap_or(0);
+                self.pinned_source = Some(ids[(idx + 1) % ids.len()].clone());
+            }
+            return;
+        }
+        let (session, _) = self.active_session();
+        let Some(s) = session else {
+            return;
+        };
+        let _ = match cmd {
+            MediaCmd::TogglePlay => s.TryTogglePlayPauseAsync().and_then(|op| op.join()),
+            MediaCmd::Next => s.TrySkipNextAsync().and_then(|op| op.join()),
+            MediaCmd::Prev => s.TrySkipPreviousAsync().and_then(|op| op.join()),
+            MediaCmd::Seek(secs) => {
+                let ticks = (secs.max(0.0) * 10_000_000.0) as i64;
+                s.TryChangePlaybackPositionAsync(ticks)
+                    .and_then(|op| op.join())
+            }
+            MediaCmd::CycleSource => Ok(true),
+        };
     }
 
-    pub fn cycle_source(&mut self) {
-        self.selected_idx = self.selected_idx.wrapping_add(1);
-    }
-
-    pub fn read_snapshot(&self) -> MediaSnapshot {
-        let Some((session, sources)) = self.active_session() else {
+    fn read_snapshot(&mut self) -> MediaSnapshot {
+        let (session, count) = self.active_session();
+        let Some(session) = session else {
+            self.art = None;
+            self.art_key.clear();
             return MediaSnapshot::default();
         };
+        let source_app_id = session
+            .SourceAppUserModelId()
+            .map(|h| h.to_string())
+            .unwrap_or_default();
         let mut snap = MediaSnapshot {
             has_session: true,
-            source_app_id: session
-                .SourceAppUserModelId()
-                .map(|h| h.to_string())
-                .unwrap_or_default(),
-            available_sources: sources,
+            source_name: friendly_source(&source_app_id),
+            source_app_id,
+            session_count: count,
             captured_at: Instant::now(),
             ..Default::default()
         };
 
-        if let Ok(op) = session.TryGetMediaPropertiesAsync() {
-            if let Ok(props) = op.join() {
-                snap.title = props.Title().map(|h| h.to_string()).unwrap_or_default();
-                snap.artist = props.Artist().map(|h| h.to_string()).unwrap_or_default();
-                snap.album = props
-                    .AlbumTitle()
-                    .map(|h| h.to_string())
-                    .unwrap_or_default();
+        let props = session
+            .TryGetMediaPropertiesAsync()
+            .and_then(|op| op.join())
+            .ok();
+        if let Some(p) = &props {
+            snap.title = p.Title().map(|h| h.to_string()).unwrap_or_default();
+            snap.artist = p.Artist().map(|h| h.to_string()).unwrap_or_default();
+            snap.album = p.AlbumTitle().map(|h| h.to_string()).unwrap_or_default();
+            if snap.artist.is_empty() {
+                snap.artist = p.AlbumArtist().map(|h| h.to_string()).unwrap_or_default();
             }
         }
         if let Ok(info) = session.GetPlaybackInfo() {
@@ -141,60 +415,143 @@ impl SmtcController {
             }
         }
         if let Ok(tl) = session.GetTimelineProperties() {
-            if let Ok(pos) = tl.Position() {
-                snap.position_secs = (pos.Duration as f64) / 10_000_000.0;
+            let start = tl.StartTime().map(|t| t.Duration).unwrap_or(0);
+            let end = tl.EndTime().map(|t| t.Duration).unwrap_or(0);
+            let mut pos = tl.Position().map(|t| t.Duration).unwrap_or(0) - start;
+            snap.duration_secs = ((end - start).max(0) as f64) / 10_000_000.0;
+            // Players only report position occasionally; extrapolate from the report time.
+            if snap.is_playing {
+                if let Ok(updated) = tl.LastUpdatedTime() {
+                    let delta = filetime_now_ticks() - updated.UniversalTime;
+                    if delta > 0 && delta < 6 * 3600 * 10_000_000 {
+                        pos += delta;
+                    }
+                }
             }
-            if let Ok(end) = tl.EndTime() {
-                snap.duration_secs = (end.Duration as f64) / 10_000_000.0;
+            let mut p = (pos.max(0) as f64) / 10_000_000.0;
+            if snap.duration_secs > 0.0 {
+                p = p.min(snap.duration_secs);
+            }
+            snap.position_secs = p;
+        }
+
+        // Album art: decode once per track, retrying a few polls because players
+        // often publish the thumbnail slightly after the title.
+        let key = snap.track_key();
+        if key != self.art_key {
+            self.art_key = key;
+            self.art = None;
+            self.art_attempts = 0;
+        }
+        if self.art.is_none() && self.art_attempts < 6 && !snap.title.is_empty() {
+            self.art_attempts += 1;
+            if let Some(p) = &props {
+                self.art = self.decode_thumbnail(p).map(Arc::new);
             }
         }
+        snap.art = self.art.clone();
         snap
     }
 
-    pub fn toggle_play_pause(&self) {
-        if let Some((s, _)) = self.active_session() {
-            if let Ok(op) = s.TryTogglePlayPauseAsync() {
-                let _ = op.join();
-                return;
-            }
+    fn decode_thumbnail(
+        &mut self,
+        props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
+    ) -> Option<ArtImage> {
+        let reference = props.Thumbnail().ok()?;
+        let stream = reference.OpenReadAsync().ok()?.join().ok()?;
+        let size = stream.Size().ok()?;
+        if size == 0 || size > 16 * 1024 * 1024 {
+            return None;
         }
-        tap_vk(VK_MEDIA_PLAY_PAUSE.0 as u8);
-    }
-
-    pub fn next_track(&self) {
-        if let Some((s, _)) = self.active_session() {
-            if let Ok(op) = s.TrySkipNextAsync() {
-                let _ = op.join();
-                return;
-            }
-        }
-        tap_vk(VK_MEDIA_NEXT_TRACK.0 as u8);
-    }
-
-    pub fn prev_track(&self) {
-        if let Some((s, _)) = self.active_session() {
-            if let Ok(op) = s.TrySkipPreviousAsync() {
-                let _ = op.join();
-                return;
-            }
-        }
-        tap_vk(VK_MEDIA_PREV_TRACK.0 as u8);
-    }
-
-    pub fn seek_to_seconds(&self, secs: f64) {
-        if let Some((s, _)) = self.active_session() {
-            let ticks = (secs.max(0.0) * 10_000_000.0) as i64;
-            if let Ok(op) = s.TryChangePlaybackPositionAsync(ticks) {
-                let _ = op.join();
-            }
-        }
-        let _ = TimeSpan { Duration: 0 };
+        let reader = DataReader::CreateDataReader(&stream).ok()?;
+        let loaded = reader.LoadAsync(size as u32).ok()?.join().ok()?;
+        let mut bytes = vec![0u8; loaded as usize];
+        reader.ReadBytes(&mut bytes).ok()?;
+        let wic = self.wic.as_ref()?;
+        let (w, h, bgra) = decode_image(wic, &bytes, 200)?;
+        let accent = accent_color(&bgra);
+        let id = self.next_art_id;
+        self.next_art_id += 1;
+        Some(ArtImage {
+            w,
+            h,
+            bgra,
+            accent,
+            id,
+        })
     }
 }
 
-fn tap_vk(vk: u8) {
+/// Decodes an encoded image into premultiplied BGRA, scaled to fit within `max_dim`.
+pub fn decode_image(wic: &IWICImagingFactory, bytes: &[u8], max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
     unsafe {
-        keybd_event(vk, 0, Default::default(), 0);
-        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+        let stream = wic.CreateStream().ok()?;
+        stream.InitializeFromMemory(bytes).ok()?;
+        let decoder = wic
+            .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let (mut sw, mut sh) = (0u32, 0u32);
+        frame.GetSize(&mut sw, &mut sh).ok()?;
+        if sw == 0 || sh == 0 {
+            return None;
+        }
+        let scale = (max_dim as f32 / sw.max(sh) as f32).min(1.0);
+        let w = ((sw as f32 * scale).round() as u32).max(1);
+        let h = ((sh as f32 * scale).round() as u32).max(1);
+        let scaler = wic.CreateBitmapScaler().ok()?;
+        scaler
+            .Initialize(&frame, w, h, WICBitmapInterpolationModeFant)
+            .ok()?;
+        let conv = wic.CreateFormatConverter().ok()?;
+        conv.Initialize(
+            &scaler,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )
+        .ok()?;
+        let stride = w * 4;
+        let mut buf = vec![0u8; (stride * h) as usize];
+        conv.CopyPixels(std::ptr::null(), stride, &mut buf).ok()?;
+        Some((w, h, buf))
     }
+}
+
+/// Picks a vivid, readable accent color from BGRA pixels (saturation-weighted average).
+pub fn accent_color(bgra: &[u8]) -> (u8, u8, u8) {
+    let (mut r, mut g, mut b, mut wsum) = (0f64, 0f64, 0f64, 0f64);
+    for px in bgra.chunks_exact(4).step_by(3) {
+        let (pb, pg, pr) = (px[0] as f64, px[1] as f64, px[2] as f64);
+        let mx = pr.max(pg).max(pb);
+        let mn = pr.min(pg).min(pb);
+        if mx < 24.0 {
+            continue;
+        }
+        let sat = (mx - mn) / mx;
+        let w = 0.05 + sat * sat * (mx / 255.0);
+        r += pr * w;
+        g += pg * w;
+        b += pb * w;
+        wsum += w;
+    }
+    if wsum <= 0.0 {
+        return (180, 190, 210);
+    }
+    let (mut r, mut g, mut b) = (r / wsum, g / wsum, b / wsum);
+    // Lift to a minimum brightness so the accent reads on the black island.
+    let mx = r.max(g).max(b).max(1.0);
+    if mx < 200.0 {
+        let k = 200.0 / mx;
+        r *= k;
+        g *= k;
+        b *= k;
+    }
+    (
+        r.clamp(0.0, 255.0) as u8,
+        g.clamp(0.0, 255.0) as u8,
+        b.clamp(0.0, 255.0) as u8,
+    )
 }

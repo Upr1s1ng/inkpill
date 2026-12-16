@@ -34,6 +34,75 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+/// Parses an optional trailing due time from quick-add text:
+/// "Call Alex 15:30", "Standup 9:05am", "Stretch in 20m", "Laundry in 1h".
+/// Returns (title, due unix ts, display label).
+pub fn parse_due(raw: &str) -> (String, Option<u64>, String) {
+    let text = raw.trim();
+    let Some((left, last)) = text.rsplit_once(' ') else {
+        return (text.to_string(), None, String::new());
+    };
+    let left = left.trim();
+    if left.is_empty() {
+        return (text.to_string(), None, String::new());
+    }
+    let last_l = last.to_ascii_lowercase();
+
+    // Relative: "in 20m", "in 2h", "in 90min"
+    if let Some((title, in_kw)) = left.rsplit_once(' ').map(|(a, b)| (a.trim(), b)).or(Some(("", left))) {
+        if in_kw.eq_ignore_ascii_case("in") && !title.is_empty() {
+            let digits: String = last_l.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let unit = &last_l[digits.len()..];
+            if let Ok(n) = digits.parse::<u64>() {
+                let secs = match unit {
+                    "m" | "min" | "mins" => Some(n * 60),
+                    "h" | "hr" | "hrs" => Some(n * 3600),
+                    _ => None,
+                };
+                if let Some(s) = secs.filter(|s| *s > 0 && *s <= 7 * 86_400) {
+                    let due = now_unix() + s;
+                    return (title.to_string(), Some(due), crate::util::local_hhmm_of(due));
+                }
+            }
+        }
+    }
+
+    // Absolute: "15:30", "9:05am", "7pm"
+    let (clock, pm, am) = if let Some(c) = last_l.strip_suffix("pm") {
+        (c.to_string(), true, false)
+    } else if let Some(c) = last_l.strip_suffix("am") {
+        (c.to_string(), false, true)
+    } else {
+        (last_l.clone(), false, false)
+    };
+    let (hh, mm) = match clock.split_once(':') {
+        Some((h, m)) => (h.to_string(), m.to_string()),
+        None if am || pm => (clock.clone(), "0".to_string()),
+        None => return (text.to_string(), None, String::new()),
+    };
+    if let (Ok(mut h), Ok(m)) = (hh.parse::<u32>(), mm.parse::<u32>()) {
+        if am || pm {
+            if !(1..=12).contains(&h) {
+                return (text.to_string(), None, String::new());
+            }
+            h %= 12;
+            if pm {
+                h += 12;
+            }
+        }
+        if h < 24 && m < 60 {
+            let (due, tomorrow) = crate::util::next_local_hhmm(h, m);
+            let label = if tomorrow {
+                format!("Tmrw {h:02}:{m:02}")
+            } else {
+                format!("{h:02}:{m:02}")
+            };
+            return (left.to_string(), Some(due), label);
+        }
+    }
+    (text.to_string(), None, String::new())
+}
+
 impl TaskManager {
     pub fn load() -> Self {
         let path = app_data_dir().join("tasks.json");
@@ -125,20 +194,7 @@ impl TaskManager {
         if trimmed.is_empty() {
             return;
         }
-        let mut title = trimmed.to_string();
-        let mut due_label = String::new();
-        let mut due_ts = None;
-        if let Some((left, right)) = trimmed.rsplit_once(' ') {
-            if let Some((hh, mm)) = right.split_once(':') {
-                if let (Ok(h), Ok(m)) = (hh.parse::<u32>(), mm.parse::<u32>()) {
-                    if h < 24 && m < 60 && !left.trim().is_empty() {
-                        title = left.trim().to_string();
-                        due_label = format!("{h:02}:{m:02}");
-                        due_ts = Some(now_unix() + 60);
-                    }
-                }
-            }
-        }
+        let (title, due_ts, due_label) = parse_due(trimmed);
         let id = self.next_id;
         self.next_id += 1;
         self.items.push(TaskItem {
@@ -164,15 +220,38 @@ impl TaskManager {
         self.save();
     }
 
-    pub fn filtered(&self, filter: TaskFilter) -> Vec<&TaskItem> {
+    pub fn clear_completed(&mut self) {
+        self.items.retain(|t| !t.done);
+        self.save();
+    }
+
+    pub fn open_count(&self) -> usize {
+        self.items.iter().filter(|t| !t.done).count()
+    }
+
+    /// Next open task with a reminder still ahead, soonest first.
+    pub fn next_due(&self) -> Option<&TaskItem> {
+        let now = now_unix();
         self.items
+            .iter()
+            .filter(|t| !t.done && t.due_ts.map(|d| d > now).unwrap_or(false))
+            .min_by_key(|t| t.due_ts)
+    }
+
+    pub fn filtered(&self, filter: TaskFilter) -> Vec<&TaskItem> {
+        let now = now_unix();
+        let mut v: Vec<&TaskItem> = self
+            .items
             .iter()
             .filter(|t| match filter {
                 TaskFilter::Today => !t.done,
-                TaskFilter::Upcoming => !t.done && !t.due_label.is_empty(),
+                TaskFilter::Upcoming => !t.done && t.due_ts.map(|d| d > now).unwrap_or(false),
                 TaskFilter::Completed => t.done,
             })
-            .collect()
+            .collect();
+        // Timed tasks first (soonest), then untimed in insertion order.
+        v.sort_by_key(|t| (t.due_ts.is_none(), t.due_ts.unwrap_or(0)));
+        v
     }
 
     pub fn pop_due_reminder(&mut self) -> Option<String> {

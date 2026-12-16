@@ -1,0 +1,391 @@
+//! Direct2D vector icon primitives.
+#![allow(dead_code)]
+
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+
+use crate::os::d2d::D2dRenderer;
+use crate::ui::theme::ROSE;
+
+pub fn draw_icon_play(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.fill_triangle(
+        (cx - r * 0.42, cy - r * 0.68),
+        (cx - r * 0.42, cy + r * 0.68),
+        (cx + r * 0.72, cy),
+        col,
+    );
+}
+
+pub fn draw_icon_pause(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let bw = (r * 0.34).max(2.0);
+    let bh = r * 1.25;
+    d2d.fill_round_rect(cx - r * 0.52, cy - bh * 0.5, bw, bh, 1.2, col);
+    d2d.fill_round_rect(cx + r * 0.18, cy - bh * 0.5, bw, bh, 1.2, col);
+}
+
+pub fn draw_icon_prev(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.fill_round_rect(cx - r * 0.75, cy - r * 0.6, 2.0, r * 1.2, 1.0, col);
+    d2d.fill_triangle(
+        (cx + r * 0.65, cy - r * 0.6),
+        (cx + r * 0.65, cy + r * 0.6),
+        (cx - r * 0.45, cy),
+        col,
+    );
+}
+
+pub fn draw_icon_next(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.fill_triangle(
+        (cx - r * 0.65, cy - r * 0.6),
+        (cx - r * 0.65, cy + r * 0.6),
+        (cx + r * 0.45, cy),
+        col,
+    );
+    d2d.fill_round_rect(cx + r * 0.55, cy - r * 0.6, 2.0, r * 1.2, 1.0, col);
+}
+
+pub fn draw_icon_search(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let cr = r * 0.55;
+    d2d.draw_circle(cx - r * 0.15, cy - r * 0.15, cr, col, 1.6);
+    d2d.draw_line(
+        cx + cr * 0.45,
+        cy + cr * 0.45,
+        cx + r * 0.75,
+        cy + r * 0.75,
+        col,
+        1.7,
+    );
+}
+
+pub fn draw_icon_pin(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F, pinned: bool) {
+    if pinned {
+        d2d.fill_circle(cx, cy - r * 0.25, r * 0.42, col);
+    } else {
+        d2d.draw_circle(cx, cy - r * 0.25, r * 0.42, col, 1.5);
+    }
+    d2d.draw_line(cx, cy + r * 0.17, cx, cy + r * 0.78, col, 1.6);
+}
+
+pub fn draw_icon_chevron_up(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_polyline(
+        &[
+            (cx - r * 0.65, cy + r * 0.28),
+            (cx, cy - r * 0.35),
+            (cx + r * 0.65, cy + r * 0.28),
+        ],
+        col,
+        1.7,
+    );
+}
+
+pub fn draw_icon_mic(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F, muted: bool) {
+    d2d.fill_round_rect(
+        cx - r * 0.28,
+        cy - r * 0.72,
+        r * 0.56,
+        r * 0.92,
+        r * 0.28,
+        col,
+    );
+    d2d.draw_arc_ring(cx, cy - r * 0.12, r * 0.56, 15.0, 150.0, col, 1.5);
+    d2d.draw_line(cx, cy + r * 0.44, cx, cy + r * 0.78, col, 1.5);
+    if muted {
+        d2d.draw_line(
+            cx - r * 0.72,
+            cy - r * 0.65,
+            cx + r * 0.72,
+            cy + r * 0.65,
+            ROSE,
+            1.8,
+        );
+    }
+}
+
+pub fn draw_icon_headphones(
+    d2d: &D2dRenderer,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    col: D2D1_COLOR_F,
+    deafened: bool,
+) {
+    d2d.draw_arc_ring(cx, cy + r * 0.05, r * 0.65, 190.0, 160.0, col, 1.6);
+    d2d.fill_round_rect(cx - r * 0.78, cy - r * 0.02, r * 0.32, r * 0.64, 2.0, col);
+    d2d.fill_round_rect(cx + r * 0.46, cy - r * 0.02, r * 0.32, r * 0.64, 2.0, col);
+    if deafened {
+        d2d.draw_line(
+            cx - r * 0.72,
+            cy - r * 0.65,
+            cx + r * 0.72,
+            cy + r * 0.65,
+            ROSE,
+            1.8,
+        );
+    }
+}
+
+pub fn draw_icon_phone_off(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_arc_ring(cx, cy + r * 0.3, r * 0.7, 210.0, 120.0, col, 2.2);
+    d2d.draw_line(
+        cx - r * 0.65,
+        cy - r * 0.45,
+        cx + r * 0.65,
+        cy + r * 0.55,
+        col,
+        1.6,
+    );
+}
+
+pub fn draw_icon_speaker(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F, muted: bool) {
+    d2d.fill_round_rect(cx - r * 0.75, cy - r * 0.32, r * 0.36, r * 0.64, 1.0, col);
+    d2d.fill_triangle(
+        (cx - r * 0.45, cy - r * 0.32),
+        (cx - r * 0.45, cy + r * 0.32),
+        (cx + r * 0.1, cy - r * 0.72),
+        col,
+    );
+    d2d.fill_triangle(
+        (cx - r * 0.45, cy + r * 0.32),
+        (cx + r * 0.1, cy + r * 0.72),
+        (cx + r * 0.1, cy - r * 0.72),
+        col,
+    );
+    if muted {
+        d2d.draw_line(
+            cx + r * 0.3,
+            cy - r * 0.35,
+            cx + r * 0.8,
+            cy + r * 0.35,
+            ROSE,
+            1.7,
+        );
+        d2d.draw_line(
+            cx + r * 0.8,
+            cy - r * 0.35,
+            cx + r * 0.3,
+            cy + r * 0.35,
+            ROSE,
+            1.7,
+        );
+    } else {
+        d2d.draw_arc_ring(cx + r * 0.18, cy, r * 0.38, -50.0, 100.0, col, 1.4);
+        d2d.draw_arc_ring(cx + r * 0.18, cy, r * 0.64, -50.0, 100.0, col, 1.4);
+    }
+}
+
+pub fn draw_icon_sun(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.fill_circle(cx, cy, r * 0.38, col);
+    for i in 0..8 {
+        let a = (i as f32) * std::f32::consts::FRAC_PI_4;
+        d2d.draw_line(
+            cx + a.cos() * r * 0.56,
+            cy + a.sin() * r * 0.56,
+            cx + a.cos() * r * 0.82,
+            cy + a.sin() * r * 0.82,
+            col,
+            1.4,
+        );
+    }
+}
+
+pub fn draw_icon_lyrics(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_line(
+        cx - r * 0.65,
+        cy - r * 0.45,
+        cx + r * 0.65,
+        cy - r * 0.45,
+        col,
+        1.7,
+    );
+    d2d.draw_line(cx - r * 0.65, cy, cx + r * 0.35, cy, col, 1.7);
+    d2d.draw_line(
+        cx - r * 0.65,
+        cy + r * 0.45,
+        cx + r * 0.52,
+        cy + r * 0.45,
+        col,
+        1.7,
+    );
+}
+
+pub fn draw_icon_check(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_polyline(
+        &[
+            (cx - r * 0.55, cy + r * 0.05),
+            (cx - r * 0.12, cy + r * 0.48),
+            (cx + r * 0.6, cy - r * 0.42),
+        ],
+        col,
+        1.7,
+    );
+}
+
+pub fn draw_icon_trash(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_line(
+        cx - r * 0.55,
+        cy - r * 0.45,
+        cx + r * 0.55,
+        cy - r * 0.45,
+        col,
+        1.5,
+    );
+    d2d.draw_line(
+        cx - r * 0.2,
+        cy - r * 0.65,
+        cx + r * 0.2,
+        cy - r * 0.65,
+        col,
+        1.5,
+    );
+    d2d.draw_round_rect(
+        cx - r * 0.42,
+        cy - r * 0.32,
+        r * 0.84,
+        r * 0.92,
+        1.5,
+        col,
+        1.3,
+    );
+}
+
+pub fn draw_icon_plus(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_line(cx - r * 0.6, cy, cx + r * 0.6, cy, col, 1.8);
+    d2d.draw_line(cx, cy - r * 0.6, cx, cy + r * 0.6, col, 1.8);
+}
+
+pub fn draw_icon_eye(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_arc_ring(cx, cy + r * 0.32, r * 0.85, 225.0, 90.0, col, 1.5);
+    d2d.draw_arc_ring(cx, cy - r * 0.32, r * 0.85, 45.0, 90.0, col, 1.5);
+    d2d.fill_circle(cx, cy, r * 0.24, col);
+}
+
+pub fn draw_icon_shield(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_polyline(
+        &[
+            (cx, cy - r * 0.72),
+            (cx + r * 0.62, cy - r * 0.44),
+            (cx + r * 0.52, cy + r * 0.25),
+            (cx, cy + r * 0.75),
+            (cx - r * 0.52, cy + r * 0.25),
+            (cx - r * 0.62, cy - r * 0.44),
+            (cx, cy - r * 0.72),
+        ],
+        col,
+        1.5,
+    );
+}
+
+pub fn draw_icon_layers(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_round_rect(
+        cx - r * 0.65,
+        cy - r * 0.55,
+        r * 1.3,
+        r * 0.75,
+        2.0,
+        col,
+        1.4,
+    );
+    d2d.draw_line(
+        cx - r * 0.5,
+        cy + r * 0.45,
+        cx + r * 0.5,
+        cy + r * 0.45,
+        col,
+        1.4,
+    );
+}
+
+// ============================================================================
+// Main Shell Renderer
+// ============================================================================
+
+pub fn draw_icon_water(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.fill_circle(cx, cy + r * 0.18, r * 0.48, col);
+    d2d.fill_triangle(
+        (cx - r * 0.42, cy + r * 0.12),
+        (cx + r * 0.42, cy + r * 0.12),
+        (cx, cy - r * 0.72),
+        col,
+    );
+}
+
+pub fn draw_icon_widgets(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let sz = r * 0.48;
+    let gap = 2.0;
+    d2d.fill_round_rect(cx - sz - gap * 0.5, cy - sz - gap * 0.5, sz, sz, 1.8, col);
+    d2d.fill_round_rect(cx + gap * 0.5, cy - sz - gap * 0.5, sz, sz, 1.8, col);
+    d2d.fill_round_rect(cx - sz - gap * 0.5, cy + gap * 0.5, sz, sz, 1.8, col);
+    d2d.fill_round_rect(cx + gap * 0.5, cy + gap * 0.5, sz, sz, 1.8, col);
+}
+
+pub fn draw_icon_music(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let n1x = cx - r * 0.35;
+    let n2x = cx + r * 0.35;
+    let ny = cy + r * 0.35;
+    d2d.fill_circle(n1x, ny, r * 0.28, col);
+    d2d.fill_circle(n2x, ny, r * 0.28, col);
+    d2d.draw_line(n1x + r * 0.22, ny, n1x + r * 0.22, cy - r * 0.55, col, 1.6);
+    d2d.draw_line(n2x + r * 0.22, ny, n2x + r * 0.22, cy - r * 0.55, col, 1.6);
+    d2d.draw_line(n1x + r * 0.22, cy - r * 0.55, n2x + r * 0.22, cy - r * 0.55, col, 2.2);
+}
+
+pub fn draw_icon_today(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let w = r * 1.25;
+    let h = r * 1.15;
+    d2d.draw_round_rect(cx - w * 0.5, cy - h * 0.5, w, h, 2.5, col, 1.4);
+    d2d.draw_line(cx - w * 0.5, cy - h * 0.15, cx + w * 0.5, cy - h * 0.15, col, 1.2);
+    d2d.fill_round_rect(cx - w * 0.28, cy - h * 0.65, 2.0, 4.0, 1.0, col);
+    d2d.fill_round_rect(cx + w * 0.28 - 2.0, cy - h * 0.65, 2.0, 4.0, 1.0, col);
+}
+
+pub fn draw_icon_timer_dial(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_circle(cx, cy + r * 0.1, r * 0.62, col, 1.5);
+    d2d.draw_line(cx, cy - r * 0.55, cx, cy - r * 0.75, col, 1.6);
+    d2d.draw_line(cx, cy + r * 0.1, cx, cy - r * 0.25, col, 1.6);
+    d2d.draw_line(cx, cy + r * 0.1, cx + r * 0.3, cy + r * 0.1, col, 1.6);
+}
+
+pub fn draw_icon_tasks_list(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let x0 = cx - r * 0.65;
+    let w = r * 1.3;
+    for i in 0..3 {
+        let y = cy - r * 0.45 + (i as f32) * r * 0.45;
+        d2d.fill_circle(x0 + 2.0, y + 2.0, 1.8, col);
+        d2d.draw_line(x0 + 7.0, y + 2.0, x0 + w, y + 2.0, col, 1.4);
+    }
+}
+
+pub fn draw_icon_shelf_folder(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let w = r * 1.35;
+    let h = r * 0.95;
+    let x = cx - w * 0.5;
+    let y = cy - h * 0.45;
+    d2d.draw_round_rect(x, y, w, h, 2.5, col, 1.4);
+    d2d.draw_line(x, y + h * 0.35, x + w * 0.35, y + h * 0.35, col, 1.2);
+    d2d.draw_line(x + w * 0.35, y + h * 0.35, x + w * 0.48, y, col, 1.2);
+}
+
+pub fn draw_icon_sliders_hud(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let left = cx - r * 0.55;
+    let mid = cx;
+    let right = cx + r * 0.55;
+    let top = cy - r * 0.65;
+    let bot = cy + r * 0.65;
+    d2d.draw_line(left, top, left, bot, col, 1.2);
+    d2d.draw_line(mid, top, mid, bot, col, 1.2);
+    d2d.draw_line(right, top, right, bot, col, 1.2);
+    d2d.fill_circle(left, cy - r * 0.2, 2.4, col);
+    d2d.fill_circle(mid, cy + r * 0.25, 2.4, col);
+    d2d.fill_circle(right, cy - r * 0.1, 2.4, col);
+}
+
+pub fn draw_icon_gear(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_circle(cx, cy, r * 0.65, col, 1.4);
+    d2d.fill_circle(cx, cy, r * 0.25, col);
+    for i in 0..6 {
+        let angle = (i as f32) * std::f32::consts::PI / 3.0;
+        let x1 = cx + (r * 0.65) * angle.cos();
+        let y1 = cy + (r * 0.65) * angle.sin();
+        let x2 = cx + (r * 1.05) * angle.cos();
+        let y2 = cy + (r * 1.05) * angle.sin();
+        d2d.draw_line(x1, y1, x2, y2, col, 1.6);
+    }
+}

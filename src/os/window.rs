@@ -1,15 +1,19 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea, DWM_BB_ENABLE, DWM_BLURBEHIND,
+use windows::Win32::Foundation::{
+    GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
-    CreateRoundRectRgn, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
+    CreateBitmap, CreateDIBSection, CreateRectRgn, DeleteObject, GetMonitorInfoW,
+    MonitorFromPoint, ScreenToClient, SetWindowRgn, ValidateRect, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
@@ -21,74 +25,87 @@ use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
 };
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL,
-    TME_LEAVE, TRACKMOUSEEVENT, VK_BACK, VK_ESCAPE, VK_RETURN, VK_SPACE,
+    RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    VK_RETURN, VK_SPACE,
 };
 use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, SHQueryUserNotificationState, Shell_NotifyIconW,
     HDROP, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, QUNS_BUSY,
-    QUNS_RUNNING_D3D_FULL_SCREEN,
+    QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
-    GetWindowRect, KillTimer, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
-    GWL_EXSTYLE, HMENU, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, MA_ACTIVATE, MA_NOACTIVATE,
-    MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE,
-    WDA_NONE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
-    WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_TIMER,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, DispatchMessageW, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetMessageW, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
+    SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TrackPopupMenu, TranslateMessage, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GWL_STYLE, HICON,
+    HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICONINFO, IDC_ARROW, IDC_HAND, MA_ACTIVATE,
+    MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
+    TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TPM_LEFTALIGN, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_NULL, WM_PAINT, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    WNDCLASSEXW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-use crate::config::{AppConfig, NotchStyle, VisibilityMode};
+use crate::config::AppConfig;
 use crate::modules::audio::{AppAudioSession, AudioController};
-use crate::modules::brightness::BrightnessController;
-use crate::modules::calendar::CalendarManager;
-use crate::modules::clipboard::ClipboardHistory;
+use crate::modules::brightness::{BrightnessState, BrightnessWorker};
+use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
 use crate::modules::discord::DiscordController;
 use crate::modules::lyrics::{fetch_lyrics_async, LyricsResult};
-use crate::modules::media::{MediaSnapshot, SmtcController};
+use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
 use crate::modules::search::open_google_search;
 use crate::modules::shelf::FileShelf;
 use crate::modules::shortcuts::ShortcutManager;
-use crate::modules::system_events::SystemEventMonitor;
+use crate::modules::system_events::{power_info, SysEvent, SystemEventMonitor};
 use crate::modules::tasks::{TaskFilter, TaskManager};
-use crate::modules::water::WaterTracker;
 use crate::modules::timer::TimerState;
+use crate::modules::water::WaterTracker;
 use crate::os::d2d::D2dRenderer;
-use crate::state::{ExpandedTab, NotchState, NotchStateMachine};
-use crate::ui::shell::{draw_shell, ShellData, UiAction, UiHitMap};
+use crate::state::{ExpandedTab, NotchState, NotchStateMachine, PeekKind};
+use crate::ui::shell::{
+    draw_shell, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_SEEK,
+    SLIDER_VOLUME,
+};
 
 const TIMER_ANIM_ID: usize = 1;
 const TIMER_SLOW_ID: usize = 2;
+const TIMER_FAST_ID: usize = 3;
+const TIMER_AMBIENT_ID: usize = 4;
 const HOTKEY_TOGGLE_HIDE: i32 = 1;
 const HOTKEY_SEARCH: i32 = 2;
+const HOTKEY_EXPAND: i32 = 3;
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_ANIM_TICK: u32 = WM_APP + 2;
+const WM_MEDIA_UPDATE: u32 = WM_APP + 3;
+const WM_BRIGHT_UPDATE: u32 = WM_APP + 4;
 
 const IDM_TOGGLE: usize = 1001;
 const IDM_AUTOSTART: usize = 1002;
-const IDM_MASCOT: usize = 1003;
-const IDM_MINIMAL: usize = 1004;
-const IDM_STYLE_TOGGLE: usize = 1005;
+const IDM_HIDE: usize = 1003;
 const IDM_PRIVACY: usize = 1006;
-const IDM_ABOUT: usize = 1007;
 const IDM_EXIT: usize = 1008;
 const IDM_SETTINGS: usize = 1009;
+
+/// Extra canvas around the expanded panel (DIPs).
+const CANVAS_PAD_W: f32 = 48.0;
+const CANVAS_PAD_H: f32 = 24.0;
+
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     static ACTIVE_WINDOW: RefCell<Option<Rc<RefCell<WindowInner>>>> = const { RefCell::new(None) };
@@ -96,26 +113,39 @@ thread_local! {
 
 struct WindowInner {
     hwnd: HWND,
-    backdrop_hwnd: HWND,
     cfg: AppConfig,
     sm: NotchStateMachine,
     d2d: D2dRenderer,
     hits: UiHitMap,
-    dpi_scale: f32,
+    dpi: f32,
     mon_rect: RECT,
+    canvas_px: (i32, i32),
+    last_region: (i32, i32, i32, i32),
+    visible: bool,
     anim_active: bool,
+    ambient_active: bool,
     focused_input: Option<u8>,
     tracking_mouse: bool,
     tray_added: bool,
+    tray_icon: HICON,
     win_event_hook: HWINEVENTHOOK,
+    started: Instant,
+    slow_ticks: u64,
+    drag: Option<(u8, u32)>,
+    seek_preview: Option<f32>,
+    pending_surrogate: Option<u16>,
+    scroll: usize,
+    autostart: bool,
 
-    smtc: SmtcController,
+    media: MediaWorker,
     audio: AudioController,
-    brightness_ctrl: BrightnessController,
+    brightness: BrightnessWorker,
+    bright_state: BrightnessState,
+    bright_seen: bool,
+    bright_suppress_until: Instant,
     discord: DiscordController,
     sys_events: SystemEventMonitor,
     tasks: TaskManager,
-    calendar: CalendarManager,
     timer: TimerState,
     shortcuts: ShortcutManager,
     shelf: FileShelf,
@@ -123,6 +153,7 @@ struct WindowInner {
     water: WaterTracker,
 
     media_snap: MediaSnapshot,
+    art_cache: Option<(u64, u32, ID2D1Bitmap)>,
     lyrics_res: LyricsResult,
     lyrics_tx: Sender<LyricsResult>,
     lyrics_rx: Receiver<LyricsResult>,
@@ -130,7 +161,7 @@ struct WindowInner {
     show_lyrics: bool,
     master_vol: f32,
     master_muted: bool,
-    brightness_val: f32,
+    vol_suppress_until: Instant,
     app_sessions: Vec<AppAudioSession>,
     search_text: String,
     task_input: String,
@@ -142,66 +173,34 @@ pub struct NotchWindow;
 
 impl NotchWindow {
     pub fn run() -> windows::core::Result<()> {
+        // Single instance: a second launch just exits.
+        let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\Notch.DynamicIsland.SingleInstance"))? };
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            return Ok(());
+        }
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
         }
 
         let cfg = AppConfig::load();
         let sm = NotchStateMachine::new(&cfg);
         let hinst = unsafe { GetModuleHandleW(None)? };
-
+        let tray_icon = make_notch_icon();
         let class_name = w!("NotchD2DWindowClass");
-        let backdrop_class = w!("NotchGlassBackdropClass");
-
         unsafe {
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(wndproc),
                 hInstance: hinst.into(),
-                hIcon: LoadIconW(None, IDI_APPLICATION)?,
+                hIcon: tray_icon,
                 hCursor: LoadCursorW(None, IDC_ARROW)?,
                 lpszClassName: class_name,
                 ..Default::default()
             };
             RegisterClassExW(&wc);
-
-            let bwc = WNDCLASSEXW {
-                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(backdrop_wndproc),
-                hInstance: hinst.into(),
-                lpszClassName: backdrop_class,
-                ..Default::default()
-            };
-            RegisterClassExW(&bwc);
         }
-
-        let mon_rect = primary_monitor_rect();
-        let canvas_w = (cfg.expanded_width + 48.0).round() as i32;
-        let canvas_h = (cfg.expanded_height + 44.0).round() as i32;
-        let win_x = mon_rect.left + ((mon_rect.right - mon_rect.left) - canvas_w) / 2;
-        let win_y = mon_rect.top;
-
-        let backdrop_hwnd = unsafe {
-            CreateWindowExW(
-                WS_EX_TRANSPARENT
-                    | WS_EX_TOOLWINDOW
-                    | WS_EX_TOPMOST
-                    | WS_EX_NOACTIVATE
-                    | WS_EX_LAYERED,
-                backdrop_class,
-                w!("NotchBackdrop"),
-                WS_POPUP,
-                win_x,
-                win_y,
-                1,
-                1,
-                None,
-                None,
-                Some(hinst.into()),
-                None,
-            )?
-        };
 
         let hwnd = unsafe {
             CreateWindowExW(
@@ -209,10 +208,10 @@ impl NotchWindow {
                 class_name,
                 w!("Notch"),
                 WS_POPUP,
-                win_x,
-                win_y,
-                canvas_w,
-                canvas_h,
+                0,
+                0,
+                1,
+                1,
                 None,
                 None,
                 Some(hinst.into()),
@@ -228,12 +227,6 @@ impl NotchWindow {
                 cyBottomHeight: -1,
             };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-            let bb = DWM_BLURBEHIND {
-                dwFlags: DWM_BB_ENABLE,
-                fEnable: true.into(),
-                ..Default::default()
-            };
-            let _ = DwmEnableBlurBehindWindow(backdrop_hwnd, &bb);
             if cfg.exclude_from_capture {
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             }
@@ -242,8 +235,7 @@ impl NotchWindow {
         }
 
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
-        let dpi_scale = dpi / 96.0;
-        let d2d = D2dRenderer::new(hwnd, canvas_w as u32, canvas_h as u32)?;
+        let d2d = D2dRenderer::new(hwnd, 1, 1, dpi)?;
         let hook = unsafe {
             SetWinEventHook(
                 EVENT_SYSTEM_FOREGROUND,
@@ -258,39 +250,54 @@ impl NotchWindow {
 
         let audio = AudioController::new();
         let (master_vol, master_muted) = audio.get_master_volume();
-        let brightness_ctrl = BrightnessController::new();
-        let brightness_val = brightness_ctrl.get_brightness(Some(hwnd)).level;
-        let discord = DiscordController::new(cfg.clone());
+        let discord = DiscordController::new(&cfg);
         discord.start();
         let (lyrics_tx, lyrics_rx) = mpsc::channel();
+        let mut timer = TimerState::default();
+        timer.configure(cfg.pomodoro_focus_mins, cfg.pomodoro_short_break_mins);
+        let now = Instant::now();
 
         let inner = Rc::new(RefCell::new(WindowInner {
             hwnd,
-            backdrop_hwnd,
             cfg,
             sm,
             d2d,
             hits: UiHitMap::default(),
-            dpi_scale,
-            mon_rect,
+            dpi,
+            mon_rect: RECT::default(),
+            canvas_px: (1, 1),
+            last_region: (0, 0, 0, 0),
+            visible: false,
             anim_active: false,
+            ambient_active: false,
             focused_input: None,
             tracking_mouse: false,
             tray_added: false,
+            tray_icon,
             win_event_hook: hook,
-            smtc: SmtcController::new(),
+            started: now,
+            slow_ticks: 0,
+            drag: None,
+            seek_preview: None,
+            pending_surrogate: None,
+            scroll: 0,
+            autostart: is_autostart_enabled(),
+            media: MediaWorker::spawn(hwnd, WM_MEDIA_UPDATE),
             audio,
-            brightness_ctrl,
+            brightness: BrightnessWorker::spawn(hwnd, WM_BRIGHT_UPDATE),
+            bright_state: BrightnessState::default(),
+            bright_seen: false,
+            bright_suppress_until: now,
             discord,
-            sys_events: SystemEventMonitor::new(master_vol),
+            sys_events: SystemEventMonitor::new(),
             tasks: TaskManager::load(),
-            calendar: CalendarManager::default(),
-            timer: TimerState::default(),
+            timer,
             shortcuts: ShortcutManager::load(),
-            shelf: FileShelf::default(),
+            shelf: FileShelf::load(),
             clipboard: ClipboardHistory::default(),
             water: WaterTracker::load(),
             media_snap: MediaSnapshot::default(),
+            art_cache: None,
             lyrics_res: LyricsResult::default(),
             lyrics_tx,
             lyrics_rx,
@@ -298,7 +305,7 @@ impl NotchWindow {
             show_lyrics: true,
             master_vol,
             master_muted,
-            brightness_val,
+            vol_suppress_until: now,
             app_sessions: Vec::new(),
             search_text: String::new(),
             task_input: String::new(),
@@ -309,27 +316,21 @@ impl NotchWindow {
         ACTIVE_WINDOW.with(|slot| *slot.borrow_mut() = Some(inner.clone()));
 
         unsafe {
-            let _ = RegisterHotKey(
-                Some(hwnd),
-                HOTKEY_TOGGLE_HIDE,
-                HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0),
-                b'D' as u32,
-            );
-            let _ = RegisterHotKey(
-                Some(hwnd),
-                HOTKEY_SEARCH,
-                HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0),
-                VK_SPACE.0 as u32,
-            );
+            let mods = |m: HOT_KEY_MODIFIERS| HOT_KEY_MODIFIERS(m.0 | MOD_NOREPEAT.0);
+            let _ = RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE_HIDE, mods(HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0)), b'D' as u32);
+            let _ = RegisterHotKey(Some(hwnd), HOTKEY_SEARCH, mods(HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0)), VK_SPACE.0 as u32);
+            let _ = RegisterHotKey(Some(hwnd), HOTKEY_EXPAND, mods(HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0)), b'N' as u32);
             SetTimer(Some(hwnd), TIMER_SLOW_ID, 1000, None);
+            SetTimer(Some(hwnd), TIMER_FAST_ID, 100, None);
         }
 
-        inner.borrow_mut().add_tray_icon();
-        inner.borrow_mut().refresh_heavy();
-        inner.borrow_mut().sync_geometry_and_paint();
-        unsafe {
-            let _ = ShowWindow(backdrop_hwnd, SW_SHOWNOACTIVATE);
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        {
+            let mut w = inner.borrow_mut();
+            w.add_tray_icon();
+            w.relayout();
+            // Respect a fullscreen app that is already running at launch.
+            w.check_fullscreen();
+            w.paint();
         }
 
         let mut msg = MSG::default();
@@ -345,11 +346,31 @@ impl NotchWindow {
 }
 
 impl WindowInner {
+    fn scale(&self) -> f32 {
+        self.dpi / 96.0
+    }
+
     fn canvas_dip(&self) -> (f32, f32) {
         (
-            self.cfg.expanded_width + 48.0,
-            self.cfg.expanded_height + 44.0,
+            self.cfg.expanded_width + CANVAS_PAD_W,
+            self.cfg.expanded_height + self.cfg.top_margin_px + CANVAS_PAD_H,
         )
+    }
+
+    /// Positions and sizes the window for the primary monitor and current DPI.
+    fn relayout(&mut self) {
+        self.mon_rect = primary_monitor_rect();
+        let (cw, ch) = self.canvas_dip();
+        let s = self.scale();
+        let pw = (cw * s).ceil() as i32;
+        let ph = (ch * s).ceil() as i32;
+        self.canvas_px = (pw, ph);
+        let x = self.mon_rect.left + ((self.mon_rect.right - self.mon_rect.left) - pw) / 2;
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, self.mon_rect.top, pw, ph, SWP_NOACTIVATE);
+        }
+        self.d2d.resize(pw as u32, ph as u32, self.dpi);
+        self.last_region = (0, 0, 0, 0);
     }
 
     fn set_anim_timer(&mut self, active: bool) {
@@ -368,16 +389,76 @@ impl WindowInner {
         }
     }
 
-    fn refresh_heavy(&mut self) {
-        let (v, m) = self.audio.get_master_volume();
-        self.master_vol = v;
-        self.master_muted = m;
-        self.app_sessions = self.audio.list_app_sessions();
-        self.brightness_val = self.brightness_ctrl.get_brightness(Some(self.hwnd)).level;
-        let snap = self.smtc.read_snapshot();
-        let tk = snap.track_key();
-        if snap.has_session && tk != self.last_track_key {
-            self.last_track_key = tk;
+    /// Runs a ~30 fps timer only while something on screen is animating ambiently.
+    fn update_ambient(&mut self) {
+        let playing = self.media_snap.is_playing && self.media_snap.has_track();
+        let need = self.visible
+            && match self.sm.state {
+                NotchState::Collapsed => playing && !self.timer.running,
+                NotchState::Peek => self.sm.peek.as_ref().map(|p| p.kind == PeekKind::Media).unwrap_or(false),
+                NotchState::Expanded => match self.sm.active_tab {
+                    ExpandedTab::Media | ExpandedTab::Today => playing || self.seek_preview.is_some(),
+                    ExpandedTab::Water => true,
+                    _ => false,
+                },
+                NotchState::Hidden => false,
+            };
+        if need != self.ambient_active {
+            self.ambient_active = need;
+            unsafe {
+                if need {
+                    SetTimer(Some(self.hwnd), TIMER_AMBIENT_ID, 33, None);
+                } else {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_AMBIENT_ID);
+                }
+            }
+        }
+    }
+
+    fn update_live_width(&mut self) {
+        let w = if self.timer.running {
+            Some(250.0)
+        } else if self.media_snap.is_playing && self.media_snap.has_track() {
+            Some(300.0)
+        } else {
+            None
+        };
+        let cfg = self.cfg.clone();
+        self.sm.set_live_width(w, &cfg);
+    }
+
+    /// Clips the window to the island so everything outside it is click-through.
+    fn update_region(&mut self) {
+        let (cw, _) = self.canvas_dip();
+        let s = self.scale();
+        let w = self.sm.width.value.max(self.sm.width.target);
+        let h = self.sm.height.value.max(self.sm.height.target);
+        let ear = 12.0;
+        let x0 = (((cw - w) * 0.5 - ear) * s).floor() as i32;
+        let x1 = (((cw + w) * 0.5 + ear) * s).ceil() as i32;
+        let y1 = ((self.sm.top_offset.value + h + 2.0) * s).ceil() as i32;
+        let r = (x0.max(0), 0, x1.min(self.canvas_px.0), y1.min(self.canvas_px.1));
+        if r != self.last_region {
+            self.last_region = r;
+            unsafe {
+                let rgn = CreateRectRgn(r.0, r.1, r.2, r.3);
+                let _ = SetWindowRgn(self.hwnd, Some(rgn), false);
+            }
+        }
+    }
+
+    fn handle_media_update(&mut self) {
+        let Some(snap) = self.media.latest() else {
+            return;
+        };
+        let key = snap.track_key();
+        if snap.has_track() && key != self.last_track_key {
+            self.last_track_key = key.clone();
+            self.lyrics_res = LyricsResult {
+                track_key: key,
+                loading: true,
+                ..Default::default()
+            };
             fetch_lyrics_async(
                 snap.title.clone(),
                 snap.artist.clone(),
@@ -385,11 +466,19 @@ impl WindowInner {
                 snap.duration_secs,
                 self.lyrics_tx.clone(),
             );
-            if self.sm.state == NotchState::Collapsed && !snap.title.is_empty() {
-                self.sm.trigger_peek(&snap.title, &snap.artist, &self.cfg);
+            if self.cfg.media_peek && snap.is_playing && matches!(self.sm.state, NotchState::Collapsed | NotchState::Peek) {
+                let cfg = self.cfg.clone();
+                self.sm.show_peek(PeekKind::Media, snap.title.clone(), snap.artist.clone(), &cfg);
             }
         }
         self.media_snap = snap;
+        self.drain_lyrics();
+        self.update_live_width();
+        self.tick();
+        self.paint();
+    }
+
+    fn drain_lyrics(&mut self) {
         while let Ok(res) = self.lyrics_rx.try_recv() {
             if res.track_key == self.last_track_key {
                 self.lyrics_res = res;
@@ -397,54 +486,54 @@ impl WindowInner {
         }
     }
 
-    fn sync_backdrop(&self) {
-        if !self.cfg.dual_hwnd_glass || self.sm.state != NotchState::Expanded {
-            unsafe {
-                let _ = ShowWindow(self.backdrop_hwnd, SW_HIDE);
+    fn art_bitmap(&mut self) -> Option<ID2D1Bitmap> {
+        let art = self.media_snap.art.clone()?;
+        let gen = self.d2d.generation.get();
+        if let Some((id, g, bmp)) = &self.art_cache {
+            if *id == art.id && *g == gen {
+                return Some(bmp.clone());
             }
-            return;
         }
-        let w_px = (self.sm.width.value * self.dpi_scale).round() as i32;
-        let h_px = (self.sm.height.value * self.dpi_scale).round() as i32;
-        let r_px = (self.sm.corner_radius.value * 2.0 * self.dpi_scale).round() as i32;
-        let x_px = self.mon_rect.left + (((self.mon_rect.right - self.mon_rect.left) - w_px) / 2);
-        let y_px = self.mon_rect.top + (self.sm.top_offset.value * self.dpi_scale).round() as i32;
-        unsafe {
-            let _ = ShowWindow(self.backdrop_hwnd, SW_SHOWNOACTIVATE);
-            let _ = SetWindowPos(
-                self.backdrop_hwnd,
-                Some(self.hwnd),
-                x_px,
-                y_px,
-                w_px.max(1),
-                h_px.max(1),
-                SWP_NOACTIVATE,
-            );
-            let rgn = CreateRoundRectRgn(0, 0, w_px + 1, h_px + 1, r_px, r_px);
-            let _ = SetWindowRgn(self.backdrop_hwnd, Some(rgn), true);
-        }
+        let bmp = self.d2d.create_bitmap(art.w, art.h, &art.bgra)?;
+        self.art_cache = Some((art.id, gen, bmp.clone()));
+        Some(bmp)
     }
 
-    fn sync_geometry_and_paint(&mut self) {
-        if self.sm.state == NotchState::Hidden {
-            unsafe {
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-                let _ = ShowWindow(self.backdrop_hwnd, SW_HIDE);
-            }
+    fn set_visible(&mut self, vis: bool) {
+        if vis == self.visible {
             return;
         }
-        self.sync_backdrop();
+        self.visible = vis;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, if vis { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+        if !vis {
+            self.set_anim_timer(false);
+        }
+        self.update_ambient();
+    }
+
+    fn paint(&mut self) {
+        if self.sm.state == NotchState::Hidden {
+            self.set_visible(false);
+            return;
+        }
+        self.update_region();
+        let art = self.art_bitmap();
         let (cw, _) = self.canvas_dip();
         let dc_state = self.discord.snapshot();
-        let filtered_tasks = self.tasks.filtered(self.task_filter);
-        let agenda = self.calendar.agenda(&self.tasks);
+        let filtered = self.tasks.filtered(self.task_filter);
+        let open = self.tasks.open_count();
         let data = ShellData {
+            anim_t: self.started.elapsed().as_secs_f32(),
             media: &self.media_snap,
+            art: art.as_ref(),
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
+            seek_preview: self.seek_preview,
             master_vol: self.master_vol,
             master_muted: self.master_muted,
-            brightness: self.brightness_val,
+            brightness: self.bright_state,
             app_sessions: &self.app_sessions,
             discord: &dc_state,
             search_text: &self.search_text,
@@ -452,64 +541,68 @@ impl WindowInner {
             app_input: &self.app_input,
             focused_input: self.focused_input,
             task_filter: self.task_filter,
-            tasks: &filtered_tasks,
-            agenda: &agenda,
+            tasks: &filtered,
+            open_tasks: open,
+            done_tasks: self.tasks.items.len() - open,
+            next_task: self.tasks.next_due(),
             timer: &self.timer,
             shortcuts: &self.shortcuts.items,
             shelf: &self.shelf.items,
             clips: &self.clipboard.entries,
             water: &self.water.state,
+            power: power_info(),
+            autostart: self.autostart,
+            scroll: self.scroll,
         };
         self.d2d.begin_draw();
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, cw, &mut self.hits);
-        let _ = self.d2d.end_draw();
+        let result = self.d2d.end_draw();
+        drop(filtered);
+        if let Err(true) = result {
+            // GPU device lost (sleep/driver reset): rebuild and draw again next tick.
+            self.art_cache = None;
+            if self.d2d.recreate() {
+                unsafe {
+                    let _ = PostMessageW(Some(self.hwnd), WM_ANIM_TICK, WPARAM(1), LPARAM(0));
+                }
+            }
+        }
+        self.set_visible(true);
     }
 
     fn tick(&mut self) {
         let out = self.sm.tick(&self.cfg);
-        self.set_anim_timer(out.needs_timer);
+        self.set_anim_timer(out.needs_timer && self.visible);
         if out.needs_repaint {
-            self.sync_geometry_and_paint();
-            if out.needs_timer {
-                unsafe {
-                    let _ = PostMessageW(Some(self.hwnd), WM_ANIM_TICK, WPARAM(0), LPARAM(0));
-                }
-            }
+            self.paint();
         }
+        self.update_ambient();
     }
 
     fn set_smart_focus(&mut self, input_id: Option<u8>) {
+        if self.focused_input == input_id {
+            return;
+        }
         self.focused_input = input_id;
         let enabled = input_id.is_some();
         self.sm.input_focused = enabled;
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED;
             if enabled {
                 SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & !(WS_EX_NOACTIVATE.0 as isize));
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
-                );
+                let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, flags);
                 let _ = SetForegroundWindow(self.hwnd);
             } else {
                 SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 as isize));
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
+                let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, flags | SWP_NOACTIVATE);
+                if !self.sm.hover_active {
+                    self.sm.arm_auto_collapse(Duration::from_millis(700));
+                }
             }
         }
-        self.sync_geometry_and_paint();
+        self.tick();
+        self.paint();
     }
 
     fn active_input_mut(&mut self) -> Option<&mut String> {
@@ -521,45 +614,54 @@ impl WindowInner {
         }
     }
 
-    fn check_fullscreen(&mut self) {
-        if !self.cfg.hide_in_fullscreen {
-            return;
-        }
-        let mut is_fs = false;
+    fn foreground_is_fullscreen(&self) -> bool {
         unsafe {
             if let Ok(state) = SHQueryUserNotificationState() {
-                if state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN {
-                    is_fs = true;
+                if state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE {
+                    return true;
                 }
             }
-            if !is_fs {
-                let fg = GetForegroundWindow();
-                if !fg.is_invalid() && fg != self.hwnd && fg != self.backdrop_hwnd {
-                    let mut rc = RECT::default();
-                    if GetWindowRect(fg, &mut rc).is_ok()
-                        && rc.left <= self.mon_rect.left
-                        && rc.top <= self.mon_rect.top
-                        && rc.right >= self.mon_rect.right
-                        && rc.bottom >= self.mon_rect.bottom
-                    {
-                        is_fs = true;
-                    }
-                }
+            let fg = GetForegroundWindow();
+            if fg.is_invalid() || fg == self.hwnd {
+                return false;
             }
+            let mut cls = [0u16; 64];
+            let n = GetClassNameW(fg, &mut cls) as usize;
+            let class = String::from_utf16_lossy(&cls[..n]);
+            const SHELL: [&str; 9] = [
+                "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+                "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow",
+                "MultitaskingViewFrame", "ForegroundStaging", "TopLevelWindowForOverflowXamlIsland",
+            ];
+            if SHELL.contains(&class.as_str()) {
+                return false;
+            }
+            // Maximized windows with a title bar are not fullscreen, even with an auto-hide taskbar.
+            let style = GetWindowLongPtrW(fg, GWL_STYLE) as u32;
+            if style & WS_CAPTION.0 == WS_CAPTION.0 {
+                return false;
+            }
+            let mut rc = RECT::default();
+            GetWindowRect(fg, &mut rc).is_ok()
+                && rc.left <= self.mon_rect.left
+                && rc.top <= self.mon_rect.top
+                && rc.right >= self.mon_rect.right
+                && rc.bottom >= self.mon_rect.bottom
         }
-        let was_hidden = self.sm.state == NotchState::Hidden;
-        self.sm.set_fullscreen_hidden(is_fs, &self.cfg);
+    }
+
+    fn check_fullscreen(&mut self) {
+        let fs = self.cfg.hide_in_fullscreen && self.foreground_is_fullscreen();
+        let cfg = self.cfg.clone();
+        let was = self.sm.state;
+        self.sm.set_fullscreen_hidden(fs, &cfg);
         if self.sm.state == NotchState::Hidden {
-            self.set_anim_timer(false);
-            unsafe {
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-                let _ = ShowWindow(self.backdrop_hwnd, SW_HIDE);
+            if self.focused_input.is_some() {
+                self.set_smart_focus(None);
             }
-        } else if was_hidden {
-            unsafe {
-                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            }
-            self.sync_geometry_and_paint();
+            self.set_visible(false);
+        } else if was == NotchState::Hidden {
+            self.paint();
         }
     }
 
@@ -568,58 +670,107 @@ impl WindowInner {
         unsafe {
             let _ = SetWindowDisplayAffinity(
                 self.hwnd,
-                if self.cfg.exclude_from_capture {
-                    WDA_EXCLUDEFROMCAPTURE
-                } else {
-                    WDA_NONE
-                },
+                if self.cfg.exclude_from_capture { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE },
             );
         }
         self.cfg.save();
-        self.sync_geometry_and_paint();
+    }
+
+    fn apply_slider(&mut self, kind: u8, id: u32, ratio: f32, commit: bool) {
+        let ratio = ratio.clamp(0.0, 1.0);
+        match kind {
+            SLIDER_SEEK => {
+                if commit {
+                    self.seek_preview = None;
+                    if self.media_snap.duration_secs > 0.0 {
+                        let secs = self.media_snap.duration_secs * ratio as f64;
+                        self.media.send(MediaCmd::Seek(secs));
+                        self.media_snap.position_secs = secs;
+                        self.media_snap.captured_at = Instant::now();
+                    }
+                } else {
+                    self.seek_preview = Some(ratio);
+                }
+            }
+            SLIDER_VOLUME => {
+                self.audio.set_master_volume(ratio);
+                self.master_vol = ratio;
+                if ratio > 0.0 {
+                    self.master_muted = false;
+                }
+                self.vol_suppress_until = Instant::now() + Duration::from_millis(600);
+            }
+            SLIDER_BRIGHTNESS => {
+                self.brightness.set(ratio);
+                self.bright_state.level = ratio;
+                self.bright_suppress_until = Instant::now() + Duration::from_secs(3);
+            }
+            SLIDER_APP => {
+                self.audio.set_app_volume(id, ratio);
+                if let Some(s) = self.app_sessions.iter_mut().find(|s| s.pid == id) {
+                    s.volume = ratio;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn select_tab(&mut self, tab: ExpandedTab) {
+        if self.sm.active_tab != tab {
+            self.scroll = 0;
+        }
+        let cfg = self.cfg.clone();
+        self.sm.expand(tab, &cfg);
+        if tab == ExpandedTab::HUD {
+            self.app_sessions = self.audio.list_app_sessions();
+        }
     }
 
     fn handle_action(&mut self, act: UiAction) {
+        let cfg = self.cfg.clone();
         match act {
             UiAction::ToggleExpand => {
-                self.sm.toggle_expand(&self.cfg);
-                if self.sm.state == NotchState::Expanded {
-                    self.refresh_heavy();
+                self.sm.toggle_expand(&cfg);
+                if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD {
+                    self.app_sessions = self.audio.list_app_sessions();
                 }
             }
             UiAction::Collapse => {
                 self.set_smart_focus(None);
                 self.sm.pinned_open = false;
-                self.sm.collapse(&self.cfg);
+                self.sm.collapse(&cfg);
             }
             UiAction::TogglePin => self.sm.pinned_open = !self.sm.pinned_open,
             UiAction::SelectTab(tab) => {
                 self.set_smart_focus(None);
-                self.sm.expand(tab, &self.cfg);
-                if matches!(
-                    tab,
-                    ExpandedTab::Media | ExpandedTab::HUD | ExpandedTab::Today
-                ) {
-                    self.refresh_heavy();
-                }
+                self.select_tab(tab);
             }
-            UiAction::CycleStyle => {
-                self.cfg.style = match self.cfg.style {
-                    NotchStyle::TopEdge => NotchStyle::FloatingPill,
-                    NotchStyle::FloatingPill => NotchStyle::Minimal,
-                    NotchStyle::Minimal => NotchStyle::TopEdge,
-                };
+            UiAction::SetStyle(s) => {
+                self.cfg.style = s;
                 self.cfg.save();
-                self.sm.apply_targets(&self.cfg);
+                let cfg = self.cfg.clone();
+                self.sm.apply_targets(&cfg);
             }
             UiAction::ToggleMascot => {
                 self.cfg.mascot_enabled = !self.cfg.mascot_enabled;
                 self.cfg.save();
             }
             UiAction::TogglePrivacy => self.toggle_privacy(),
-            UiAction::TriggerPeekDemo => {
-                self.sm
-                    .trigger_peek("Notch Peek", "2.5s auto-collapse banner", &self.cfg)
+            UiAction::ToggleHideFullscreen => {
+                self.cfg.hide_in_fullscreen = !self.cfg.hide_in_fullscreen;
+                self.cfg.save();
+            }
+            UiAction::ToggleAutostart => {
+                toggle_autostart();
+                self.autostart = is_autostart_enabled();
+            }
+            UiAction::ToggleHud => {
+                self.cfg.hud_enabled = !self.cfg.hud_enabled;
+                self.cfg.save();
+            }
+            UiAction::ToggleMediaPeek => {
+                self.cfg.media_peek = !self.cfg.media_peek;
+                self.cfg.save();
             }
             UiAction::FocusInput(id) => self.set_smart_focus(Some(id)),
             UiAction::SubmitSearch => {
@@ -628,87 +779,76 @@ impl WindowInner {
                     open_google_search(&q);
                     self.search_text.clear();
                     self.set_smart_focus(None);
-                    self.sm.collapse(&self.cfg);
+                    self.sm.collapse(&cfg);
                 }
             }
-            UiAction::DiscordMute => self.discord.toggle_mute(&self.audio),
-            UiAction::DiscordDeafen => self.discord.toggle_deafen(&self.audio),
-            UiAction::DiscordDisconnect => self.discord.disconnect_call(),
+            UiAction::DiscordMute => self.discord.toggle_mute(),
+            UiAction::DiscordDeafen => self.discord.toggle_deafen(),
             UiAction::MediaTogglePlay => {
-                self.smtc.toggle_play_pause();
-                self.refresh_heavy();
+                self.media.send(MediaCmd::TogglePlay);
+                // Optimistic UI; the worker confirms shortly after.
+                self.media_snap.position_secs = self.media_snap.live_position_secs();
+                self.media_snap.captured_at = Instant::now();
+                self.media_snap.is_playing = !self.media_snap.is_playing;
             }
-            UiAction::MediaNext => {
-                self.smtc.next_track();
-                self.refresh_heavy();
-            }
-            UiAction::MediaPrev => {
-                self.smtc.prev_track();
-                self.refresh_heavy();
-            }
-            UiAction::MediaCycleSource => {
-                self.smtc.cycle_source();
-                self.refresh_heavy();
-            }
+            UiAction::MediaNext => self.media.send(MediaCmd::Next),
+            UiAction::MediaPrev => self.media.send(MediaCmd::Prev),
+            UiAction::MediaCycleSource => self.media.send(MediaCmd::CycleSource),
             UiAction::MediaToggleLyrics => self.show_lyrics = !self.show_lyrics,
-            UiAction::SeekLyric(ms) => self.smtc.seek_to_seconds((ms as f64) / 1000.0),
-            UiAction::SeekRatio(r) => {
-                if self.media_snap.duration_secs > 0.0 {
-                    self.smtc
-                        .seek_to_seconds(self.media_snap.duration_secs * (r as f64));
-                }
-            }
-            UiAction::SetMasterVol(r) => {
-                self.audio.set_master_volume(r);
-                self.master_vol = r;
+            UiAction::SeekLyric(ms) => {
+                let secs = ms as f64 / 1000.0;
+                self.media.send(MediaCmd::Seek(secs));
+                self.media_snap.position_secs = secs;
+                self.media_snap.captured_at = Instant::now();
             }
             UiAction::ToggleMasterMute => {
                 self.master_muted = self.audio.toggle_master_mute();
+                self.vol_suppress_until = Instant::now() + Duration::from_millis(600);
             }
-            UiAction::SetBrightness(r) => {
-                self.brightness_ctrl.set_brightness(r, Some(self.hwnd));
-                self.brightness_val = r;
-            }
-            UiAction::SetAppVol(pid, r) => {
-                self.audio.set_app_volume(pid, r);
-                if let Some(s) = self.app_sessions.iter_mut().find(|s| s.pid == pid) {
-                    s.volume = r;
+            UiAction::ToggleAppMute(pid) => {
+                if let Some(m) = self.audio.toggle_app_mute(pid) {
+                    if let Some(s) = self.app_sessions.iter_mut().find(|s| s.pid == pid) {
+                        s.muted = m;
+                    }
                 }
             }
-            UiAction::SetTaskFilter(f) => self.task_filter = f,
+            UiAction::SetTaskFilter(f) => {
+                self.task_filter = f;
+                self.scroll = 0;
+            }
             UiAction::AddTask => {
-                let raw = self.task_input.clone();
+                let raw = std::mem::take(&mut self.task_input);
                 self.tasks.add_quick(&raw);
-                self.task_input.clear();
-                self.set_smart_focus(None);
             }
             UiAction::ToggleTask(id) => self.tasks.toggle_done(id),
             UiAction::DeleteTask(id) => self.tasks.delete(id),
+            UiAction::ClearCompletedTasks => self.tasks.clear_completed(),
             UiAction::TimerToggle => self.timer.toggle(),
             UiAction::TimerReset => self.timer.reset(),
-            UiAction::TimerPreset(s) => self.timer.set_preset(
-                s,
-                if s == 300 {
-                    "Short Break"
-                } else {
-                    "Pomodoro Focus"
-                },
-            ),
+            UiAction::TimerPreset(secs, brk) => {
+                self.timer.set_preset(secs, if brk { "Break" } else { "Focus" })
+            }
+            UiAction::TimerAdjust(m) => self.timer.adjust_minutes(m as i64),
             UiAction::LaunchShortcut(idx) => {
                 if let Some(sc) = self.shortcuts.items.get(idx) {
                     self.shortcuts.launch(&sc.target);
+                    self.sm.collapse(&cfg);
                 }
             }
             UiAction::RemoveShortcut(id) => self.shortcuts.remove(id),
             UiAction::AddShortcut => {
-                let raw = self.app_input.clone();
+                let raw = std::mem::take(&mut self.app_input);
                 self.shortcuts.pin(&raw, None);
-                self.app_input.clear();
                 self.set_smart_focus(None);
             }
             UiAction::OpenShelfItem(idx) => {
                 if let Some(it) = self.shelf.items.get(idx) {
                     self.shelf.open_item(&it.path);
+                }
+            }
+            UiAction::RevealShelfItem(idx) => {
+                if let Some(it) = self.shelf.items.get(idx) {
+                    self.shelf.reveal_item(&it.path);
                 }
             }
             UiAction::RemoveShelfItem(idx) => {
@@ -718,33 +858,16 @@ impl WindowInner {
             }
             UiAction::ClearShelf => self.shelf.clear(),
             UiAction::CopyClip(idx) => {
-                if let Some(c) = self.clipboard.entries.get(idx) {
+                if let Some(c) = self.clipboard.entries.get(idx).cloned() {
                     self.clipboard.copy_to_clipboard(self.hwnd, &c.text);
                 }
             }
-            UiAction::WaterAdd(ml) => {
-                self.water.add_drink(ml);
-                self.sm.trigger_peek(
-                    "Hydration Logged",
-                    format!("+{} ml recorded! Daily: {}/{} ml", ml, self.water.state.taken_ml, self.water.state.goal_ml),
-                    &self.cfg,
-                );
-            }
-            UiAction::WaterDrinkBottle => {
-                self.water.drink_bottle();
-                self.sm.trigger_peek(
-                    "Bottle Drank",
-                    format!("+{} ml bottle logged! Daily: {}/{} ml", self.water.state.bottle_ml, self.water.state.taken_ml, self.water.state.goal_ml),
-                    &self.cfg,
-                );
-            }
-            UiAction::WaterResetDay => {
-                self.water.reset_day();
-            }
-            UiAction::WaterSnooze(mins) => {
-                self.water.snooze(mins);
-                self.sm.collapse(&self.cfg);
-            }
+            UiAction::RemoveClip(idx) => self.clipboard.remove(idx),
+            UiAction::ClearClips => self.clipboard.clear(),
+            UiAction::WaterAdd(ml) => self.water.add_drink(ml),
+            UiAction::WaterUndo => self.water.remove_drink(250),
+            UiAction::WaterResetDay => self.water.reset_day(),
+            UiAction::WaterSnooze(mins) => self.water.snooze(mins),
             UiAction::ToggleOpenClick => {
                 self.cfg.open_click = !self.cfg.open_click;
                 self.cfg.save();
@@ -753,8 +876,8 @@ impl WindowInner {
                 self.cfg.fast_animation = !self.cfg.fast_animation;
                 self.cfg.save();
             }
-            UiAction::CycleStatusRing => {
-                self.cfg.status_ring = (self.cfg.status_ring + 1) % 3;
+            UiAction::SetStatusRing(i) => {
+                self.cfg.status_ring = i.min(2);
                 self.cfg.save();
             }
             UiAction::ToggleChimes => {
@@ -767,21 +890,170 @@ impl WindowInner {
                 self.cfg.daily_goal_ml = g;
                 self.cfg.save();
             }
-            UiAction::SetBottleSize(b) => {
-                self.water.state.bottle_ml = b;
-                self.water.save();
-                self.cfg.bottle_size_ml = b;
-                self.cfg.save();
+        }
+        self.update_live_width();
+        self.tick();
+        self.paint();
+    }
+
+    fn on_slow_timer(&mut self) {
+        self.slow_ticks += 1;
+        let cfg = self.cfg.clone();
+        self.check_fullscreen();
+        if self.slow_ticks % 2 == 0 {
+            self.audio.refresh_device();
+        }
+        if self.visible && self.slow_ticks % 5 == 0 {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
+        self.water.roll_day();
+        let mut chime = false;
+        if self.water.should_remind() {
+            self.sm.show_peek(PeekKind::Water, "Time to drink", format!("{} of {} ml today", self.water.state.taken_ml, self.water.state.goal_ml), &cfg);
+            self.water.snooze(45);
+            chime = true;
+        }
+        if let Some(title) = self.tasks.pop_due_reminder() {
+            self.sm.show_peek(PeekKind::Task, "Reminder", title, &cfg);
+            chime = true;
+        }
+        let was_break = self.timer.is_break;
+        if self.timer.tick() {
+            let (t, s) = if was_break {
+                ("Break over", "Ready for the next focus round")
+            } else {
+                ("Focus session done", "Nice work — take a short break")
+            };
+            self.sm.show_peek(PeekKind::Timer, t, s, &cfg);
+            chime = true;
+        }
+        if chime && cfg.chimes_enabled && self.sm.state != NotchState::Hidden {
+            play_chime();
+        }
+        if let Some(ev) = self.sys_events.poll_slow() {
+            match ev {
+                SysEvent::Layout(name) => self.sm.show_peek(PeekKind::Layout, "Keyboard layout", name, &cfg),
+                SysEvent::Charger { plugged, pct } => self.sm.show_peek(
+                    PeekKind::Charging { pct, plugged },
+                    if plugged { "Charging" } else { "On battery" },
+                    if plugged { "Power adapter connected" } else { "Power adapter disconnected" },
+                    &cfg,
+                ),
+                SysEvent::LowBattery(pct) => self.sm.show_peek(PeekKind::LowBattery(pct), "Low battery", format!("{pct}% remaining — plug in soon"), &cfg),
+                SysEvent::CapsLock(_) => {}
+            }
+        }
+        if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD && self.slow_ticks % 2 == 0 {
+            self.app_sessions = self.audio.list_app_sessions();
+        }
+        let has_live = self.media_snap.is_playing || self.timer.running;
+        self.sm.update_mascot_idle(&cfg, has_live);
+        self.drain_lyrics();
+        self.update_live_width();
         self.tick();
-        self.sync_geometry_and_paint();
+        if self.visible {
+            self.paint();
+        }
+    }
+
+    fn on_fast_timer(&mut self) {
+        let cfg = self.cfg.clone();
+        let (v, m) = self.audio.get_master_volume();
+        let changed = (v - self.master_vol).abs() > 0.004 || m != self.master_muted;
+        if changed {
+            self.master_vol = v;
+            self.master_muted = m;
+            if cfg.hud_enabled && Instant::now() >= self.vol_suppress_until && self.sm.state != NotchState::Expanded {
+                self.sm.show_peek(PeekKind::Volume { level: v, muted: m }, "Volume", "", &cfg);
+            }
+        }
+        let caps = self.sys_events.poll_fast();
+        if let Some(SysEvent::CapsLock(on)) = caps {
+            self.sm.show_peek(PeekKind::CapsLock(on), "Caps Lock", "", &cfg);
+        }
+        if changed || caps.is_some() {
+            self.tick();
+            self.paint();
+        }
+    }
+
+    fn on_brightness_update(&mut self) {
+        let Some(st) = self.brightness.latest() else {
+            return;
+        };
+        let moved = (st.level - self.bright_state.level).abs() > 0.009;
+        let external = Instant::now() >= self.bright_suppress_until;
+        if external {
+            self.bright_state = st;
+        } else {
+            self.bright_state.supported = st.supported;
+        }
+        if self.bright_seen && moved && external && st.supported && self.cfg.hud_enabled && self.sm.state != NotchState::Expanded {
+            let cfg = self.cfg.clone();
+            self.sm.show_peek(PeekKind::Brightness(st.level), "Brightness", "", &cfg);
+            self.tick();
+        }
+        self.bright_seen = true;
+        if self.visible {
+            self.paint();
+        }
+    }
+
+    fn on_char(&mut self, code: u16) {
+        // Reassemble UTF-16 surrogate pairs (emoji etc.).
+        let ch = if (0xD800..0xDC00).contains(&code) {
+            self.pending_surrogate = Some(code);
+            return;
+        } else if (0xDC00..0xE000).contains(&code) {
+            match self.pending_surrogate.take() {
+                Some(hi) => char::decode_utf16([hi, code]).next().and_then(Result::ok),
+                None => None,
+            }
+        } else {
+            char::from_u32(code as u32)
+        };
+        let Some(ch) = ch else {
+            return;
+        };
+        let hwnd = self.hwnd;
+        match ch {
+            '\u{8}' => {
+                if let Some(s) = self.active_input_mut() {
+                    s.pop();
+                }
+            }
+            '\u{7f}' => {
+                // Ctrl+Backspace: delete the previous word.
+                if let Some(s) = self.active_input_mut() {
+                    let trimmed = s.trim_end().len();
+                    s.truncate(trimmed);
+                    let cut = s.rfind(' ').map(|i| i + 1).unwrap_or(0);
+                    s.truncate(cut);
+                }
+            }
+            '\u{16}' => {
+                if let Some(t) = read_clipboard_text(hwnd) {
+                    let clean: String = t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                    if let Some(s) = self.active_input_mut() {
+                        s.push_str(clean.trim_end());
+                    }
+                }
+            }
+            c if !c.is_control() => {
+                if let Some(s) = self.active_input_mut() {
+                    if s.chars().count() < 300 {
+                        s.push(c);
+                    }
+                }
+            }
+            _ => return,
+        }
+        self.paint();
     }
 
     fn add_tray_icon(&mut self) {
-        if self.tray_added {
-            return;
-        }
         unsafe {
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -789,14 +1061,12 @@ impl WindowInner {
                 uID: 1,
                 uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
                 uCallbackMessage: WM_TRAY,
-                hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+                hIcon: self.tray_icon,
                 ..Default::default()
             };
-            let tip: Vec<u16> = "Notch — Dynamic Island".encode_utf16().collect();
-            let len = tip.len().min(nid.szTip.len() - 1);
-            nid.szTip[..len].copy_from_slice(&tip[..len]);
-            let _ = Shell_NotifyIconW(NIM_ADD, &nid);
-            self.tray_added = true;
+            let tip: Vec<u16> = "Notch".encode_utf16().collect();
+            nid.szTip[..tip.len()].copy_from_slice(&tip);
+            self.tray_added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
         }
     }
 
@@ -819,75 +1089,20 @@ impl WindowInner {
     fn show_tray_menu(&self) {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
-            let _ = AppendMenuW(menu, MF_STRING, IDM_SETTINGS, w!("Settings..."));
-            let _ = AppendMenuW(menu, MF_STRING, IDM_TOGGLE, w!("Expand / Collapse Notch"));
+            let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = AppendMenuW(menu, MF_STRING, IDM_TOGGLE, w!("Open / close\tCtrl+Alt+N"));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_SETTINGS, w!("Settings"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING
-                    | if is_autostart_enabled() {
-                        MF_CHECKED
-                    } else {
-                        MF_UNCHECKED
-                    },
-                IDM_AUTOSTART,
-                w!("Start with Windows"),
-            );
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING
-                    | if self.cfg.mascot_enabled {
-                        MF_CHECKED
-                    } else {
-                        MF_UNCHECKED
-                    },
-                IDM_MASCOT,
-                w!("Nusa Mascot"),
-            );
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING
-                    | if self.cfg.style == NotchStyle::Minimal {
-                        MF_CHECKED
-                    } else {
-                        MF_UNCHECKED
-                    },
-                IDM_MINIMAL,
-                w!("Minimal Notch"),
-            );
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                IDM_STYLE_TOGGLE,
-                w!("Switch Top-Edge / Floating Pill"),
-            );
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING
-                    | if self.cfg.exclude_from_capture {
-                        MF_CHECKED
-                    } else {
-                        MF_UNCHECKED
-                    },
-                IDM_PRIVACY,
-                w!("Hide from Screen Capture"),
-            );
+            let _ = AppendMenuW(menu, MF_STRING | check(self.sm.manual_hidden), IDM_HIDE, w!("Hide notch\tCtrl+Alt+D"));
+            let _ = AppendMenuW(menu, MF_STRING | check(self.autostart), IDM_AUTOSTART, w!("Start with Windows"));
+            let _ = AppendMenuW(menu, MF_STRING | check(self.cfg.exclude_from_capture), IDM_PRIVACY, w!("Hide from screen capture"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, IDM_ABOUT, w!("About Notch"));
-            let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, w!("Exit"));
-
+            let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, w!("Quit Notch"));
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
             let _ = SetForegroundWindow(self.hwnd);
-            let _ = TrackPopupMenu(
-                menu,
-                TPM_LEFTALIGN | TPM_BOTTOMALIGN,
-                pt.x,
-                pt.y,
-                Some(0),
-                self.hwnd,
-                None,
-            );
+            let _ = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), self.hwnd, None);
+            let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(menu);
         }
     }
@@ -898,20 +1113,38 @@ impl WindowInner {
         self.remove_tray_icon();
         unsafe {
             let _ = RemoveClipboardFormatListener(self.hwnd);
-            let _ = KillTimer(Some(self.hwnd), TIMER_SLOW_ID);
-            let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_TOGGLE_HIDE);
-            let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_SEARCH);
+            for id in [TIMER_SLOW_ID, TIMER_FAST_ID, TIMER_AMBIENT_ID] {
+                let _ = KillTimer(Some(self.hwnd), id);
+            }
+            for id in [HOTKEY_TOGGLE_HIDE, HOTKEY_SEARCH, HOTKEY_EXPAND] {
+                let _ = UnregisterHotKey(Some(self.hwnd), id);
+            }
             if !self.win_event_hook.is_invalid() {
                 let _ = UnhookWinEvent(self.win_event_hook);
             }
-            let _ = DestroyWindow(self.backdrop_hwnd);
         }
+    }
+
+    fn mouse_dip(&self, lparam: LPARAM) -> (f32, f32) {
+        let s = self.scale();
+        (
+            ((lparam.0 & 0xFFFF) as i16) as f32 / s,
+            (((lparam.0 >> 16) & 0xFFFF) as i16) as f32 / s,
+        )
+    }
+
+    fn slider_ratio(&self, kind: u8, id: u32, px: f32) -> Option<f32> {
+        self.hits
+            .sliders
+            .iter()
+            .find(|(_, k, i)| *k == kind && *i == id)
+            .map(|(r, _, _)| ((px - r.x) / r.w.max(1.0)).clamp(0.0, 1.0))
     }
 }
 
 fn primary_monitor_rect() -> RECT {
     unsafe {
-        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST);
+        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         let mut mi = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -920,18 +1153,70 @@ fn primary_monitor_rect() -> RECT {
             return mi.rcMonitor;
         }
     }
-    RECT {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1080,
+    RECT { left: 0, top: 0, right: 1920, bottom: 1080 }
+}
+
+/// Builds the tray/window icon at runtime: a white pill with two "eyes".
+fn make_notch_icon() -> HICON {
+    const S: i32 = 32;
+    let mut px = vec![0u32; (S * S) as usize];
+    let (cx, cy, hw, hh) = (16.0f32, 16.0f32, 14.0f32, 7.5f32);
+    for y in 0..S {
+        for x in 0..S {
+            let fx = x as f32 + 0.5;
+            let fy = y as f32 + 0.5;
+            // Signed distance to a capsule
+            let qx = ((fx - cx).abs() - (hw - hh)).max(0.0);
+            let qy = (fy - cy).abs();
+            let d = (qx * qx + qy * qy).sqrt() - hh;
+            let mut a = (0.5 - d).clamp(0.0, 1.0);
+            // Eyes (cut out)
+            for ex in [11.5f32, 20.5] {
+                let de = ((fx - ex).powi(2) / 4.0 + (fy - cy).powi(2) / 9.0).sqrt() - 1.0;
+                a *= (de * 2.0 + 0.5).clamp(0.0, 1.0);
+            }
+            let v = (a * 255.0) as u32;
+            px[(y * S + x) as usize] = (v << 24) | (v << 16) | (v << 8) | v;
+        }
+    }
+    unsafe {
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: S,
+                biHeight: -S,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let Ok(color) = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            return HICON::default();
+        };
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u32, px.len());
+        let mask_bits = vec![0u8; (S * S / 8) as usize];
+        let mask = CreateBitmap(S, S, 1, 1, Some(mask_bits.as_ptr() as *const _));
+        let info = ICONINFO {
+            fIcon: true.into(),
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: color,
+        };
+        let icon = CreateIconIndirect(&info).unwrap_or_default();
+        let _ = DeleteObject(HGDIOBJ(color.0));
+        let _ = DeleteObject(HGDIOBJ(mask.0));
+        icon
     }
 }
 
 fn play_chime() {
     unsafe {
         let _ = windows::Win32::Media::Audio::PlaySoundW(
-            windows::core::w!("Notification.Default"),
+            w!("Notification.Default"),
             None,
             windows::Win32::Media::Audio::SND_ALIAS | windows::Win32::Media::Audio::SND_ASYNC,
         );
@@ -941,15 +1226,7 @@ fn play_chime() {
 fn is_autostart_enabled() -> bool {
     unsafe {
         let mut key = Default::default();
-        if RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
-            Some(0),
-            KEY_READ,
-            &mut key,
-        )
-        .is_err()
-        {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), Some(0), KEY_READ, &mut key).is_err() {
             return false;
         }
         let ok = RegQueryValueExW(key, w!("Notch"), None, None, None, None).is_ok();
@@ -959,20 +1236,13 @@ fn is_autostart_enabled() -> bool {
 }
 
 fn toggle_autostart() {
+    let enabled = is_autostart_enabled();
     unsafe {
         let mut key = Default::default();
-        if RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
-            Some(0),
-            KEY_READ | KEY_WRITE,
-            &mut key,
-        )
-        .is_err()
-        {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), Some(0), KEY_READ | KEY_WRITE, &mut key).is_err() {
             return;
         }
-        if is_autostart_enabled() {
+        if enabled {
             let _ = RegDeleteValueW(key, w!("Notch"));
         } else if let Ok(exe) = std::env::current_exe() {
             let val = format!("\"{}\"", exe.display());
@@ -982,15 +1252,6 @@ fn toggle_autostart() {
         }
         let _ = RegCloseKey(key);
     }
-}
-
-unsafe extern "system" fn backdrop_wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
 unsafe extern "system" fn win_event_proc(
@@ -1016,55 +1277,49 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     let Some(rc) = rc_opt else {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     };
-    let mut w = match rc.try_borrow_mut() {
-        Ok(guard) => guard,
-        Err(_) => return DefWindowProcW(hwnd, msg, wparam, lparam),
+    let Ok(mut w) = rc.try_borrow_mut() else {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
     };
+
+    if msg == TASKBAR_CREATED.load(Ordering::Relaxed) && msg != 0 {
+        // Explorer restarted: the tray icon is gone, add it back.
+        w.add_tray_icon();
+        return LRESULT(0);
+    }
 
     match msg {
         WM_ANIM_TICK => {
-            if w.anim_active {
+            if wparam.0 == 1 {
+                w.paint();
+            } else if w.anim_active {
                 w.tick();
             }
             LRESULT(0)
         }
+        WM_MEDIA_UPDATE => {
+            w.handle_media_update();
+            LRESULT(0)
+        }
+        WM_BRIGHT_UPDATE => {
+            w.on_brightness_update();
+            LRESULT(0)
+        }
         WM_NCHITTEST => {
-            let x_screen = (lparam.0 & 0xFFFF) as i16 as i32;
-            let y_screen = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-
             if w.sm.state == NotchState::Hidden {
-                return LRESULT(HTTRANSPARENT as isize);
-            }
-
-            let mut win_rc = RECT::default();
-            if GetWindowRect(hwnd, &mut win_rc).is_ok() {
-                let px = (x_screen - win_rc.left) as f32 / w.dpi_scale;
-                let py = (y_screen - win_rc.top) as f32 / w.dpi_scale;
-
-                let (cw, _) = w.canvas_dip();
-                let w_val = w.sm.width.value;
-                let h_val = w.sm.height.value;
-                let pill_x = (cw - w_val) * 0.5;
-                let pill_y = w.sm.top_offset.value;
-
-                let pad = 3.0;
-                if px >= pill_x - pad && px <= pill_x + w_val + pad && py >= pill_y - pad && py <= pill_y + h_val + pad {
-                    LRESULT(HTCLIENT as isize)
-                } else {
-                    LRESULT(HTTRANSPARENT as isize)
-                }
+                LRESULT(HTTRANSPARENT as isize)
             } else {
-                DefWindowProcW(hwnd, msg, wparam, lparam)
+                LRESULT(HTCLIENT as isize)
             }
         }
-        WM_MOUSEACTIVATE => LRESULT(if w.focused_input.is_some() {
-            MA_ACTIVATE as isize
-        } else {
-            MA_NOACTIVATE as isize
-        }),
-        WM_ACTIVATE
-            if (wparam.0 & 0xFFFF) == (WA_INACTIVE as usize) && w.focused_input.is_some() =>
-        {
+        WM_SETCURSOR => {
+            let cur = if w.hits.over_interactive() { IDC_HAND } else { IDC_ARROW };
+            if let Ok(c) = LoadCursorW(None, cur) {
+                SetCursor(Some(c));
+            }
+            LRESULT(1)
+        }
+        WM_MOUSEACTIVATE => LRESULT(if w.focused_input.is_some() { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),
+        WM_ACTIVATE if (wparam.0 & 0xFFFF) == (WA_INACTIVE as usize) && w.focused_input.is_some() => {
             w.set_smart_focus(None);
             LRESULT(0)
         }
@@ -1083,79 +1338,118 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let _ = TrackMouseEvent(&mut tme);
                 w.tracking_mouse = true;
             }
-            let px = ((lparam.0 & 0xFFFF) as i16) as f32 / w.dpi_scale;
-            let py = (((lparam.0 >> 16) & 0xFFFF) as i16) as f32 / w.dpi_scale;
+            let (px, py) = w.mouse_dip(lparam);
             let (cw, _) = w.canvas_dip();
             w.sm.update_cursor_look(px, cw * 0.5);
-            let cfg = w.cfg.clone();
-            w.sm.on_hover_change(true, &cfg);
-            let hovered = w.hits.update_hover(px, py);
+            let prev = w.hits.mouse;
+            w.hits.mouse = Some((px, py));
+            if !w.sm.hover_active {
+                let cfg = w.cfg.clone();
+                w.sm.on_hover_change(true, &cfg);
+            }
+            if let Some((kind, id)) = w.drag {
+                if let Some(r) = w.slider_ratio(kind, id, px) {
+                    w.apply_slider(kind, id, r, false);
+                }
+            }
             w.tick();
-            if hovered {
-                w.sync_geometry_and_paint();
+            if prev != w.hits.mouse && (w.sm.state == NotchState::Expanded || w.drag.is_some()) {
+                w.paint();
             }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
             w.tracking_mouse = false;
-            w.sm.look_x = 0.0;
-            w.hits.hovered_idx = None;
-            let cfg = w.cfg.clone();
-            w.sm.on_hover_change(false, &cfg);
-            w.tick();
+            if w.drag.is_none() {
+                w.sm.look_x = 0.0;
+                w.hits.mouse = None;
+                let cfg = w.cfg.clone();
+                w.sm.on_hover_change(false, &cfg);
+                w.tick();
+                w.paint();
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let (px, py) = w.mouse_dip(lparam);
+            if let Some((r, kind, id)) = w.hits.slider_at(px, py) {
+                w.drag = Some((kind, id));
+                SetCapture(hwnd);
+                let ratio = ((px - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+                w.apply_slider(kind, id, ratio, false);
+                w.paint();
+            }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let px = ((lparam.0 & 0xFFFF) as i16) as f32 / w.dpi_scale;
-            let py = (((lparam.0 >> 16) & 0xFFFF) as i16) as f32 / w.dpi_scale;
-            if let Some(act) = w.hits.hit_test(px, py) {
+            let (px, py) = w.mouse_dip(lparam);
+            if let Some((kind, id)) = w.drag.take() {
+                let _ = ReleaseCapture();
+                if let Some(r) = w.slider_ratio(kind, id, px) {
+                    w.apply_slider(kind, id, r, true);
+                }
+                w.seek_preview = None;
+                w.tick();
+                w.paint();
+            } else if let Some(act) = w.hits.hit_test(px, py) {
                 w.handle_action(act);
             } else if w.focused_input.is_some() {
                 w.set_smart_focus(None);
             }
             LRESULT(0)
         }
+        WM_RBUTTONUP => {
+            w.show_tray_menu();
+            LRESULT(0)
+        }
         WM_MOUSEWHEEL if w.sm.state == NotchState::Expanded => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
-            let cur = ExpandedTab::ALL
-                .iter()
-                .position(|t| *t == w.sm.active_tab)
-                .unwrap_or(0);
-            let next = if delta < 0 {
-                (cur + 1) % ExpandedTab::ALL.len()
-            } else {
-                (cur + ExpandedTab::ALL.len() - 1) % ExpandedTab::ALL.len()
+            let mut pt = POINT {
+                x: (lparam.0 & 0xFFFF) as i16 as i32,
+                y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
             };
-            w.handle_action(UiAction::SelectTab(ExpandedTab::ALL[next]));
+            let _ = ScreenToClient(hwnd, &mut pt);
+            let s = w.scale();
+            let (px, py) = (pt.x as f32 / s, pt.y as f32 / s);
+            let step = if delta > 0 { 1i32 } else { -1 };
+            if w.hits.header.map(|r| r.contains(px, py)).unwrap_or(false) {
+                let tabs = ExpandedTab::ALL;
+                let cur = tabs.iter().position(|t| *t == w.sm.active_tab).unwrap_or(0) as i32;
+                let next = (cur - step).rem_euclid(tabs.len() as i32) as usize;
+                w.handle_action(UiAction::SelectTab(tabs[next]));
+            } else if let Some((_, kind, id)) = w.hits.slider_at(px, py).filter(|(_, k, _)| *k != SLIDER_SEEK) {
+                let cur = match kind {
+                    SLIDER_VOLUME => w.master_vol,
+                    SLIDER_BRIGHTNESS => w.bright_state.level,
+                    _ => w.app_sessions.iter().find(|s| s.pid == id).map(|s| s.volume).unwrap_or(0.5),
+                };
+                w.apply_slider(kind, id, cur + step as f32 * 0.04, true);
+                w.paint();
+            } else if w.hits.scroll_area.map(|r| r.contains(px, py)).unwrap_or(false) {
+                let max = w.hits.scroll_max;
+                w.scroll = if step > 0 { w.scroll.saturating_sub(1) } else { (w.scroll + 1).min(max) };
+                w.paint();
+            }
             LRESULT(0)
         }
         WM_KEYDOWN if w.focused_input.is_some() => {
-            if wparam.0 == (VK_ESCAPE.0 as usize) {
+            if wparam.0 == VK_ESCAPE.0 as usize {
+                if let Some(s) = w.active_input_mut() {
+                    s.clear();
+                }
                 w.set_smart_focus(None);
-            } else if wparam.0 == (VK_RETURN.0 as usize) {
+            } else if wparam.0 == VK_RETURN.0 as usize {
                 match w.focused_input {
                     Some(0) => w.handle_action(UiAction::SubmitSearch),
                     Some(1) => w.handle_action(UiAction::AddTask),
                     Some(2) => w.handle_action(UiAction::AddShortcut),
                     _ => w.set_smart_focus(None),
                 }
-            } else if wparam.0 == (VK_BACK.0 as usize) {
-                if let Some(s) = w.active_input_mut() {
-                    s.pop();
-                }
-                w.sync_geometry_and_paint();
             }
             LRESULT(0)
         }
         WM_CHAR if w.focused_input.is_some() => {
-            if let Some(ch) = char::from_u32(wparam.0 as u32) {
-                if !ch.is_control() {
-                    if let Some(s) = w.active_input_mut() {
-                        s.push(ch);
-                    }
-                    w.sync_geometry_and_paint();
-                }
-            }
+            w.on_char(wparam.0 as u16);
             LRESULT(0)
         }
         WM_DROPFILES => {
@@ -1172,123 +1466,101 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             DragFinish(hdrop);
             if w.shelf.add_paths(&paths) > 0 {
-                let cfg = w.cfg.clone();
-                w.sm.expand(ExpandedTab::Shelf, &cfg);
+                w.select_tab(ExpandedTab::Shelf);
                 w.tick();
-                w.sync_geometry_and_paint();
+                w.paint();
             }
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {
             w.clipboard.capture_if_safe(hwnd);
+            if w.sm.state == NotchState::Expanded && w.sm.active_tab == ExpandedTab::Shelf {
+                w.paint();
+            }
             LRESULT(0)
         }
         WM_TIMER => {
-            if wparam.0 == TIMER_ANIM_ID {
-                w.tick();
-            } else if wparam.0 == TIMER_SLOW_ID {
-                if w.water.should_remind() {
-                    let cfg = w.cfg.clone();
-                    w.sm.trigger_peek("Time to Drink", "Stay hydrated! Take a sip of water.", &cfg);
-                    w.water.snooze(45);
-                    w.tick();
-                    if cfg.chimes_enabled {
-                        play_chime();
+            match wparam.0 {
+                TIMER_ANIM_ID => w.tick(),
+                TIMER_SLOW_ID => w.on_slow_timer(),
+                TIMER_FAST_ID => w.on_fast_timer(),
+                TIMER_AMBIENT_ID => {
+                    if w.visible && !w.anim_active {
+                        w.paint();
                     }
                 }
-                if let Some(due_title) = w.tasks.pop_due_reminder() {
-                    let cfg = w.cfg.clone();
-                    w.sm.trigger_peek("Task Reminder", due_title, &cfg);
-                    w.tick();
-                    if cfg.chimes_enabled {
-                        play_chime();
-                    }
-                }
-                if w.timer.tick() {
-                    let cfg = w.cfg.clone();
-                    let lbl = w.timer.label.clone();
-                    w.sm.trigger_peek("Focus Done", format!("{lbl} complete! Take a break."), &cfg);
-                    w.tick();
-                    if cfg.chimes_enabled {
-                        play_chime();
-                    }
-                }
-                let (v, _) = w.audio.get_master_volume();
-                if let Some((pt, ps)) = w.sys_events.poll(v) {
-                    let cfg = w.cfg.clone();
-                    w.sm.trigger_peek(pt, ps, &cfg);
-                    w.tick();
-                }
-                if w.sm.state == NotchState::Expanded || w.timer.running || w.media_snap.is_playing
-                {
-                    w.refresh_heavy();
-                    w.sync_geometry_and_paint();
-                } else {
-                    let prev_mood = w.sm.mascot_mood;
-                    let cfg = w.cfg.clone();
-                    let has_live = w.media_snap.is_playing || w.timer.running;
-                    w.sm.update_mascot_idle(&cfg, has_live);
-                    if w.sm.mascot_mood != prev_mood {
-                        w.sync_geometry_and_paint();
-                    }
-                }
+                _ => {}
             }
             LRESULT(0)
         }
         WM_HOTKEY => {
             let cfg = w.cfg.clone();
-            if wparam.0 == HOTKEY_TOGGLE_HIDE as usize {
-                w.sm.toggle_manual_hide(&cfg);
-                w.sync_geometry_and_paint();
-            } else if wparam.0 == HOTKEY_SEARCH as usize {
-                w.sm.manual_hidden = false;
-                w.sm.expand(ExpandedTab::Today, &cfg);
-                w.tick();
-                w.set_smart_focus(Some(0));
+            match wparam.0 as i32 {
+                HOTKEY_TOGGLE_HIDE => {
+                    w.sm.toggle_manual_hide(&cfg);
+                    w.tick();
+                    w.paint();
+                }
+                HOTKEY_SEARCH => {
+                    if w.sm.manual_hidden {
+                        w.sm.toggle_manual_hide(&cfg);
+                    }
+                    w.select_tab(ExpandedTab::Today);
+                    w.tick();
+                    w.paint();
+                    w.set_smart_focus(Some(0));
+                }
+                HOTKEY_EXPAND => {
+                    if w.sm.manual_hidden {
+                        w.sm.toggle_manual_hide(&cfg);
+                    }
+                    w.handle_action(UiAction::ToggleExpand);
+                    if w.sm.state == NotchState::Expanded && !w.sm.hover_active {
+                        w.sm.arm_auto_collapse(Duration::from_secs(4));
+                    }
+                }
+                _ => {}
             }
             LRESULT(0)
         }
-        WM_TRAY if lparam.0 as u32 == WM_RBUTTONUP => {
-            w.show_tray_menu();
+        WM_TRAY => {
+            match lparam.0 as u32 {
+                WM_RBUTTONUP => w.show_tray_menu(),
+                WM_LBUTTONUP => {
+                    let cfg = w.cfg.clone();
+                    if w.sm.manual_hidden {
+                        w.sm.toggle_manual_hide(&cfg);
+                    }
+                    w.handle_action(UiAction::ToggleExpand);
+                    if w.sm.state == NotchState::Expanded {
+                        w.sm.arm_auto_collapse(Duration::from_secs(4));
+                    }
+                }
+                _ => {}
+            }
             LRESULT(0)
         }
         WM_COMMAND => {
             match wparam.0 & 0xFFFF {
-                IDM_SETTINGS => w.handle_action(UiAction::SelectTab(ExpandedTab::Settings)),
-                IDM_TOGGLE => w.handle_action(UiAction::ToggleExpand),
-                IDM_AUTOSTART => toggle_autostart(),
-                IDM_MASCOT => w.handle_action(UiAction::ToggleMascot),
-                IDM_MINIMAL => {
-                    w.cfg.style = if w.cfg.style == NotchStyle::Minimal {
-                        NotchStyle::TopEdge
-                    } else {
-                        NotchStyle::Minimal
-                    };
-                    w.cfg.save();
-                    let cfg = w.cfg.clone();
-                    w.sm.apply_targets(&cfg);
-                    w.tick();
+                IDM_SETTINGS => {
+                    w.handle_action(UiAction::SelectTab(ExpandedTab::Settings));
+                    w.sm.arm_auto_collapse(Duration::from_secs(6));
                 }
-                IDM_STYLE_TOGGLE => {
-                    w.cfg.style = if w.cfg.style == NotchStyle::TopEdge {
-                        NotchStyle::FloatingPill
-                    } else {
-                        NotchStyle::TopEdge
-                    };
-                    w.cfg.save();
+                IDM_TOGGLE => {
+                    w.handle_action(UiAction::ToggleExpand);
+                    w.sm.arm_auto_collapse(Duration::from_secs(4));
+                }
+                IDM_HIDE => {
                     let cfg = w.cfg.clone();
-                    w.sm.apply_targets(&cfg);
+                    w.sm.toggle_manual_hide(&cfg);
                     w.tick();
+                    w.paint();
+                }
+                IDM_AUTOSTART => {
+                    toggle_autostart();
+                    w.autostart = is_autostart_enabled();
                 }
                 IDM_PRIVACY => w.toggle_privacy(),
-                IDM_ABOUT => {
-                    let _ = MessageBoxW(
-                        Some(hwnd),
-                        w!("Notch v0.1.0\nPure Rust + Direct2D Dynamic Island for Windows 10/11."),
-                        w!("About Notch"),
-                        MB_OK | MB_ICONINFORMATION,
-                    );
-                }
                 IDM_EXIT => {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                 }
@@ -1297,20 +1569,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_DPICHANGED => {
-            let dpi = (wparam.0 & 0xFFFF).max(96) as f32;
-            w.dpi_scale = dpi / 96.0;
-            w.mon_rect = primary_monitor_rect();
-            let (cw, ch) = w.canvas_dip();
-            w.d2d.resize(
-                (cw * w.dpi_scale).round() as u32,
-                (ch * w.dpi_scale).round() as u32,
-            );
-            w.sync_geometry_and_paint();
+            w.dpi = (wparam.0 & 0xFFFF).max(96) as f32;
+            w.relayout();
+            w.paint();
             LRESULT(0)
         }
+        WM_DISPLAYCHANGE => {
+            w.relayout();
+            w.paint();
+            LRESULT(0)
+        }
+        WM_POWERBROADCAST => {
+            // Resume from sleep: re-check fullscreen state and redraw.
+            w.check_fullscreen();
+            w.paint();
+            LRESULT(1)
+        }
         WM_PAINT => {
-            w.sync_geometry_and_paint();
-            DefWindowProcW(hwnd, msg, wparam, lparam)
+            w.paint();
+            let _ = ValidateRect(Some(hwnd), None);
+            LRESULT(0)
         }
         WM_CLOSE => {
             let _ = DestroyWindow(hwnd);
@@ -1325,8 +1603,3 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
-#[allow(dead_code)]
-fn _unused_enum_refs() {
-    let _ = VisibilityMode::Fixed;
-    let _ = HMENU::default();
-}

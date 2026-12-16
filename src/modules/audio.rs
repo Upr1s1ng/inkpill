@@ -1,10 +1,12 @@
+use std::cell::RefCell;
+
 use windows::core::Interface;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
-    ISimpleAudioVolume, MMDeviceEnumerator,
+    eConsole, eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2,
+    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -17,33 +19,71 @@ pub struct AppAudioSession {
     pub muted: bool,
 }
 
-pub struct AudioController;
+/// Core Audio access for the default render device.
+///
+/// The endpoint interface is cached so the UI can poll the master volume
+/// cheaply (that poll drives the instant volume HUD); `refresh_device` swaps
+/// it when the default output device changes.
+pub struct AudioController {
+    enumerator: Option<IMMDeviceEnumerator>,
+    endpoint: RefCell<Option<IAudioEndpointVolume>>,
+    device_id: RefCell<String>,
+}
 
 impl AudioController {
     pub fn new() -> Self {
-        Self
+        let enumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok() };
+        let me = Self {
+            enumerator,
+            endpoint: RefCell::new(None),
+            device_id: RefCell::new(String::new()),
+        };
+        me.refresh_device();
+        me
     }
 
-    fn endpoint_volume(&self) -> Option<IAudioEndpointVolume> {
+    /// Re-resolves the default output device; cheap, call every second or two.
+    pub fn refresh_device(&self) {
+        let Some(en) = &self.enumerator else {
+            return;
+        };
         unsafe {
-            let enumerator: IMMDeviceEnumerator =
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok()?;
-            let dev = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-            dev.Activate(CLSCTX_ALL, None).ok()
+            let Ok(dev) = en.GetDefaultAudioEndpoint(eRender, eConsole) else {
+                *self.endpoint.borrow_mut() = None;
+                self.device_id.borrow_mut().clear();
+                return;
+            };
+            let id = dev
+                .GetId()
+                .ok()
+                .map(|p| {
+                    let s = p.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(p.0 as *const _));
+                    s
+                })
+                .unwrap_or_default();
+            if id != *self.device_id.borrow() || self.endpoint.borrow().is_none() {
+                *self.endpoint.borrow_mut() = dev.Activate(CLSCTX_ALL, None).ok();
+                *self.device_id.borrow_mut() = id;
+            }
         }
     }
 
     fn session_manager(&self) -> Option<IAudioSessionManager2> {
         unsafe {
-            let enumerator: IMMDeviceEnumerator =
-                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok()?;
-            let dev = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let dev = self
+                .enumerator
+                .as_ref()?
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .ok()?;
             dev.Activate(CLSCTX_ALL, None).ok()
         }
     }
 
     pub fn get_master_volume(&self) -> (f32, bool) {
-        let Some(ep) = self.endpoint_volume() else {
+        let ep = self.endpoint.borrow().clone();
+        let Some(ep) = ep else {
             return (0.5, false);
         };
         unsafe {
@@ -53,16 +93,25 @@ impl AudioController {
         }
     }
 
+    pub fn has_device(&self) -> bool {
+        self.endpoint.borrow().is_some()
+    }
+
     pub fn set_master_volume(&self, ratio: f32) {
-        if let Some(ep) = self.endpoint_volume() {
+        if let Some(ep) = self.endpoint.borrow().as_ref() {
             unsafe {
-                let _ = ep.SetMasterVolumeLevelScalar(ratio.clamp(0.0, 1.0), std::ptr::null());
+                let r = ratio.clamp(0.0, 1.0);
+                let _ = ep.SetMasterVolumeLevelScalar(r, std::ptr::null());
+                // Raising the volume implies the user wants to hear it.
+                if r > 0.0 && ep.GetMute().map(|b| b.as_bool()).unwrap_or(false) {
+                    let _ = ep.SetMute(false, std::ptr::null());
+                }
             }
         }
     }
 
     pub fn toggle_master_mute(&self) -> bool {
-        let Some(ep) = self.endpoint_volume() else {
+        let Some(ep) = self.endpoint.borrow().clone() else {
             return false;
         };
         unsafe {
@@ -73,101 +122,121 @@ impl AudioController {
         }
     }
 
-    pub fn list_app_sessions(&self) -> Vec<AppAudioSession> {
+    fn for_each_session(&self, mut f: impl FnMut(u32, &IAudioSessionControl2, &ISimpleAudioVolume) -> bool) {
         let Some(mgr) = self.session_manager() else {
-            return Vec::new();
+            return;
         };
-        let Ok(enumerator) = (unsafe { mgr.GetSessionEnumerator() }) else {
-            return Vec::new();
+        let Ok(en) = (unsafe { mgr.GetSessionEnumerator() }) else {
+            return;
         };
-        let count = unsafe { enumerator.GetCount().unwrap_or(0) };
-        let proc_names = snapshot_process_names();
-        let mut out = Vec::new();
+        let count = unsafe { en.GetCount().unwrap_or(0) };
         for i in 0..count {
             unsafe {
-                let Ok(ctrl) = enumerator.GetSession(i) else {
+                let Ok(ctrl) = en.GetSession(i) else { continue };
+                if ctrl.GetState().map(|s| s == AudioSessionStateExpired).unwrap_or(false) {
                     continue;
-                };
-                let Ok(ctrl2): Result<IAudioSessionControl2, _> = ctrl.cast() else {
-                    continue;
-                };
+                }
+                let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
                 let pid = ctrl2.GetProcessId().unwrap_or(0);
                 if pid == 0 {
                     continue;
                 }
-                let Ok(simple): Result<ISimpleAudioVolume, _> = ctrl.cast() else {
-                    continue;
-                };
-                let vol = simple.GetMasterVolume().unwrap_or(1.0);
-                let muted = simple.GetMute().map(|b| b.as_bool()).unwrap_or(false);
-                let name = proc_names
-                    .iter()
-                    .find(|(p, _)| *p == pid)
-                    .map(|(_, n)| n.clone())
-                    .unwrap_or_else(|| format!("PID {pid}"));
-                out.push(AppAudioSession {
-                    pid,
-                    name,
-                    volume: vol.clamp(0.0, 1.0),
-                    muted,
-                });
+                let Ok(simple) = ctrl.cast::<ISimpleAudioVolume>() else { continue };
+                if !f(pid, &ctrl2, &simple) {
+                    return;
+                }
             }
         }
+    }
+
+    pub fn list_app_sessions(&self) -> Vec<AppAudioSession> {
+        let names = snapshot_process_names();
+        let mut out: Vec<AppAudioSession> = Vec::new();
+        self.for_each_session(|pid, _, simple| {
+            if out.iter().any(|s| s.pid == pid) {
+                return true;
+            }
+            let (vol, muted) = unsafe {
+                (
+                    simple.GetMasterVolume().unwrap_or(1.0),
+                    simple.GetMute().map(|b| b.as_bool()).unwrap_or(false),
+                )
+            };
+            let exe = names
+                .iter()
+                .find(|(p, _)| *p == pid)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| format!("PID {pid}"));
+            out.push(AppAudioSession {
+                pid,
+                name: pretty_exe(&exe),
+                volume: vol.clamp(0.0, 1.0),
+                muted,
+            });
+            true
+        });
         out
     }
 
     pub fn set_app_volume(&self, target_pid: u32, ratio: f32) {
-        let Some(mgr) = self.session_manager() else {
-            return;
-        };
-        let Ok(enumerator) = (unsafe { mgr.GetSessionEnumerator() }) else {
-            return;
-        };
-        let count = unsafe { enumerator.GetCount().unwrap_or(0) };
-        for i in 0..count {
-            unsafe {
-                if let Ok(ctrl) = enumerator.GetSession(i) {
-                    if let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() {
-                        if ctrl2.GetProcessId().unwrap_or(0) == target_pid {
-                            if let Ok(simple) = ctrl.cast::<ISimpleAudioVolume>() {
-                                let _ =
-                                    simple.SetMasterVolume(ratio.clamp(0.0, 1.0), std::ptr::null());
-                            }
-                        }
-                    }
+        self.for_each_session(|pid, _, simple| {
+            if pid == target_pid {
+                unsafe {
+                    let _ = simple.SetMasterVolume(ratio.clamp(0.0, 1.0), std::ptr::null());
                 }
             }
-        }
+            true
+        });
     }
 
-    pub fn toggle_exe_mute(&self, exe_name: &str) -> Option<bool> {
-        let sessions = self.list_app_sessions();
-        let found = sessions
-            .into_iter()
-            .find(|s| s.name.eq_ignore_ascii_case(exe_name))?;
-        let next = !found.muted;
-        let Some(mgr) = self.session_manager() else {
-            return None;
-        };
-        let Ok(enumerator) = (unsafe { mgr.GetSessionEnumerator() }) else {
-            return None;
-        };
-        let count = unsafe { enumerator.GetCount().unwrap_or(0) };
-        for i in 0..count {
-            unsafe {
-                if let Ok(ctrl) = enumerator.GetSession(i) {
-                    if let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() {
-                        if ctrl2.GetProcessId().unwrap_or(0) == found.pid {
-                            if let Ok(simple) = ctrl.cast::<ISimpleAudioVolume>() {
-                                let _ = simple.SetMute(next, std::ptr::null());
-                                return Some(next);
-                            }
-                        }
-                    }
+    pub fn toggle_app_mute(&self, target_pid: u32) -> Option<bool> {
+        let mut result = None;
+        self.for_each_session(|pid, _, simple| {
+            if pid == target_pid {
+                unsafe {
+                    let next = !simple.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+                    let _ = simple.SetMute(next, std::ptr::null());
+                    result = Some(next);
                 }
             }
+            true
+        });
+        result
+    }
+}
+
+/// "msedge.exe" -> "Msedge", "Spotify.exe" -> "Spotify", with a few well-known names.
+pub fn pretty_exe(exe: &str) -> String {
+    let base = exe
+        .strip_suffix(".exe")
+        .or_else(|| exe.strip_suffix(".EXE"))
+        .unwrap_or(exe);
+    let l = base.to_ascii_lowercase();
+    let known = [
+        ("msedge", "Edge"),
+        ("chrome", "Chrome"),
+        ("firefox", "Firefox"),
+        ("vivaldi", "Vivaldi"),
+        ("discord", "Discord"),
+        ("spotify", "Spotify"),
+        ("steamwebhelper", "Steam"),
+        ("vlc", "VLC"),
+        ("potplayermini64", "PotPlayer"),
+        ("valorant-win64-shipping", "VALORANT"),
+        ("riotclientux", "Riot Client"),
+        ("whatsapp", "WhatsApp"),
+        ("ms-teams", "Teams"),
+        ("obs64", "OBS"),
+    ];
+    for (needle, name) in known {
+        if l == needle {
+            return name.to_string();
         }
-        None
+    }
+    let mut c = base.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => exe.to_string(),
     }
 }
 
@@ -188,8 +257,10 @@ fn snapshot_process_names() -> Vec<(u32, String)> {
                     .iter()
                     .position(|&c| c == 0)
                     .unwrap_or(pe.szExeFile.len());
-                let name = String::from_utf16_lossy(&pe.szExeFile[..end]);
-                out.push((pe.th32ProcessID, name));
+                out.push((
+                    pe.th32ProcessID,
+                    String::from_utf16_lossy(&pe.szExeFile[..end]),
+                ));
                 if Process32NextW(snap, &mut pe).is_err() {
                     break;
                 }

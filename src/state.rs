@@ -16,37 +16,35 @@ pub enum NotchState {
 pub enum ExpandedTab {
     Today,
     Media,
-    Widgets,
-    Water,
-    Timer,
     Tasks,
+    Timer,
+    Water,
     Shelf,
     HUD,
     Settings,
 }
 
 impl ExpandedTab {
-    pub const ALL: [Self; 8] = [
+    /// Tabs shown in the header, in order (Settings lives behind the gear).
+    pub const ALL: [Self; 7] = [
         Self::Today,
         Self::Media,
-        Self::Widgets,
-        Self::Water,
-        Self::Timer,
         Self::Tasks,
+        Self::Timer,
+        Self::Water,
         Self::Shelf,
         Self::HUD,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Today => "Today",
+            Self::Today => "Home",
             Self::Media => "Music",
-            Self::Widgets => "Widgets",
-            Self::Water => "Water",
-            Self::Timer => "Focus",
             Self::Tasks => "Tasks",
+            Self::Timer => "Focus",
+            Self::Water => "Water",
             Self::Shelf => "Shelf",
-            Self::HUD => "HUD",
+            Self::HUD => "Controls",
             Self::Settings => "Settings",
         }
     }
@@ -112,8 +110,39 @@ impl SpringValue {
     }
 }
 
+/// What a transient peek is about; drives its icon, size and layout.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PeekKind {
+    Info,
+    Media,
+    Volume { level: f32, muted: bool },
+    Brightness(f32),
+    Charging { pct: u8, plugged: bool },
+    LowBattery(u8),
+    CapsLock(bool),
+    Layout,
+    Water,
+    Task,
+    Timer,
+}
+
+impl PeekKind {
+    /// Compact single-row HUDs (no subtitle line).
+    pub fn is_hud(&self) -> bool {
+        matches!(
+            self,
+            Self::Volume { .. } | Self::Brightness(_) | Self::CapsLock(_)
+        )
+    }
+
+    fn same_slot(&self, other: &PeekKind) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PeekBanner {
+    pub kind: PeekKind,
     pub title: String,
     pub subtitle: String,
     pub started_at: Instant,
@@ -141,8 +170,13 @@ pub struct NotchStateMachine {
     pub mascot_mood: MascotMood,
     pub look_x: f32, // -1.0 to 1.0 (relative mouse position)
     pub hover_active: bool,
+    /// Width of the collapsed island while a live activity (music, timer) is shown.
+    pub live_width: Option<f32>,
+    /// 0..1 crossfade used when switching expanded tabs.
+    pub tab_fade: SpringValue,
     hover_since: Option<Instant>,
     leave_since: Option<Instant>,
+    collapse_deadline: Option<Instant>,
     last_interaction: Instant,
     last_step: Instant,
 }
@@ -166,8 +200,11 @@ impl NotchStateMachine {
             mascot_mood: MascotMood::Awake,
             look_x: 0.0,
             hover_active: false,
+            live_width: None,
+            tab_fade: SpringValue::new(1.0),
             hover_since: None,
             leave_since: None,
+            collapse_deadline: None,
             last_interaction: now,
             last_step: now,
         }
@@ -190,9 +227,12 @@ impl NotchStateMachine {
         match self.state {
             NotchState::Hidden | NotchState::Collapsed => {
                 let (mut w, mut h, top, rad) = Self::collapsed_targets(cfg);
+                if let (Some(lw), true) = (self.live_width, cfg.style != NotchStyle::Minimal) {
+                    w = w.max(lw);
+                }
                 if self.state == NotchState::Collapsed && self.hover_active {
-                    w += 8.0;
-                    h += 2.5;
+                    w += 10.0;
+                    h += 3.0;
                 }
                 self.width.set_target(w);
                 self.height.set_target(h);
@@ -205,10 +245,17 @@ impl NotchStateMachine {
                 } else {
                     0.0
                 };
-                self.width.set_target(cfg.peek_width);
-                self.height.set_target(cfg.peek_height);
+                let hud = self.peek.as_ref().map(|p| p.kind.is_hud()).unwrap_or(false);
+                if hud {
+                    self.width.set_target(cfg.collapsed_width.max(self.live_width.unwrap_or(0.0)) + 96.0);
+                    self.height.set_target(cfg.collapsed_height + 8.0);
+                    self.corner_radius.set_target(16.0);
+                } else {
+                    self.width.set_target(cfg.peek_width);
+                    self.height.set_target(cfg.peek_height);
+                    self.corner_radius.set_target(20.0);
+                }
                 self.top_offset.set_target(top);
-                self.corner_radius.set_target(18.0);
             }
             NotchState::Expanded => {
                 let top = if cfg.style == NotchStyle::FloatingPill {
@@ -219,8 +266,15 @@ impl NotchStateMachine {
                 self.width.set_target(cfg.expanded_width);
                 self.height.set_target(cfg.expanded_height);
                 self.top_offset.set_target(top);
-                self.corner_radius.set_target(22.0);
+                self.corner_radius.set_target(26.0);
             }
+        }
+    }
+
+    pub fn set_live_width(&mut self, w: Option<f32>, cfg: &AppConfig) {
+        if self.live_width != w {
+            self.live_width = w;
+            self.apply_targets(cfg);
         }
     }
 
@@ -240,6 +294,12 @@ impl NotchStateMachine {
     pub fn expand(&mut self, tab: ExpandedTab, cfg: &AppConfig) {
         if self.fullscreen_hidden || self.manual_hidden {
             return;
+        }
+        if self.state == NotchState::Expanded && self.active_tab != tab {
+            // Crossfade the body when switching tabs.
+            self.tab_fade.value = 0.0;
+            self.tab_fade.velocity = 0.0;
+            self.tab_fade.set_target(1.0);
         }
         self.state = NotchState::Expanded;
         self.active_tab = tab;
@@ -266,18 +326,56 @@ impl NotchStateMachine {
         subtitle: impl Into<String>,
         cfg: &AppConfig,
     ) {
+        self.show_peek(PeekKind::Info, title, subtitle, cfg);
+    }
+
+    /// Shows a transient peek. A peek of the same kind that is already visible
+    /// is updated in place (e.g. holding the volume key) instead of re-animating.
+    pub fn show_peek(
+        &mut self,
+        kind: PeekKind,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        cfg: &AppConfig,
+    ) {
         if self.fullscreen_hidden || self.manual_hidden || self.state == NotchState::Expanded {
             return;
         }
+        let duration_secs = match kind {
+            PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) => 1.6,
+            PeekKind::Media => 3.0,
+            PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) => 5.0,
+            _ => (cfg.peek_duration_ms.max(800) as f32) / 1000.0,
+        };
+        let now = Instant::now();
+        if let (NotchState::Peek, Some(p)) = (self.state, self.peek.as_mut()) {
+            if p.kind.same_slot(&kind) {
+                p.kind = kind;
+                p.title = title.into();
+                p.subtitle = subtitle.into();
+                p.started_at = now;
+                p.duration_secs = duration_secs;
+                self.last_interaction = now;
+                return;
+            }
+        }
         self.state = NotchState::Peek;
         self.peek = Some(PeekBanner {
+            kind,
             title: title.into(),
             subtitle: subtitle.into(),
-            started_at: Instant::now(),
-            duration_secs: (cfg.peek_duration_ms.max(500) as f32) / 1000.0,
+            started_at: now,
+            duration_secs,
         });
-        self.last_interaction = Instant::now();
+        self.last_interaction = now;
         self.apply_targets(cfg);
+    }
+
+    /// Keeps a peek open while the pointer rests on it.
+    pub fn hold_peek(&mut self) {
+        if let Some(p) = self.peek.as_mut() {
+            p.started_at = Instant::now();
+        }
     }
 
     pub fn toggle_manual_hide(&mut self, cfg: &AppConfig) {
@@ -309,6 +407,7 @@ impl NotchStateMachine {
         let now = Instant::now();
         if hovering {
             self.leave_since = None;
+            self.collapse_deadline = None;
             if self.state == NotchState::Collapsed && self.hover_since.is_none() {
                 self.hover_since = Some(now);
             }
@@ -328,6 +427,14 @@ impl NotchStateMachine {
         }
         self.apply_targets(cfg);
         self.last_interaction = now;
+    }
+
+    /// Collapses the expanded panel after `grace` unless the pointer arrives first.
+    pub fn arm_auto_collapse(&mut self, grace: std::time::Duration) {
+        if self.state != NotchState::Expanded || self.pinned_open || self.hover_active {
+            return;
+        }
+        self.collapse_deadline = Some(Instant::now() + grace);
     }
 
     pub fn update_cursor_look(&mut self, cursor_x: f32, notch_center_x: f32) {
@@ -368,6 +475,9 @@ impl NotchStateMachine {
         let mut changed = false;
 
         if self.state == NotchState::Peek {
+            if self.hover_active {
+                self.hold_peek();
+            }
             if let Some(p) = &self.peek {
                 if now.duration_since(p.started_at).as_secs_f32() >= p.duration_secs {
                     self.collapse(cfg);
@@ -388,11 +498,14 @@ impl NotchStateMachine {
             && !self.input_focused
             && !self.pinned_open
         {
-            if let Some(since) = self.leave_since {
-                if now.duration_since(since).as_millis() as u64 >= cfg.hover_collapse_delay_ms {
-                    self.collapse(cfg);
-                    changed = true;
-                }
+            let left = self.leave_since.is_some_and(|since| {
+                now.duration_since(since).as_millis() as u64 >= cfg.hover_collapse_delay_ms
+            });
+            let deadline = self.collapse_deadline.is_some_and(|d| now >= d);
+            if left || deadline {
+                self.collapse_deadline = None;
+                self.collapse(cfg);
+                changed = true;
             }
         }
 
@@ -401,9 +514,11 @@ impl NotchStateMachine {
         let mh = self.height.step(dt, fast);
         let mt = self.top_offset.step(dt, fast);
         let mr = self.corner_radius.step(dt, fast);
-        let anim = mw || mh || mt || mr;
+        let mf = self.tab_fade.step(dt, true);
+        let anim = mw || mh || mt || mr || mf;
         let pending = self.hover_since.is_some()
             || self.leave_since.is_some()
+            || self.collapse_deadline.is_some()
             || self.state == NotchState::Peek;
 
         TickOutcome {

@@ -9,25 +9,42 @@ pub struct TimerState {
     pub running: bool,
     pub round: u32,
     pub total_rounds: u32,
+    pub is_break: bool,
+    pub focus_secs: u64,
+    pub break_secs: u64,
     last_tick: Instant,
 }
 
 impl Default for TimerState {
     fn default() -> Self {
         Self {
-            label: "Pomodoro Focus".into(),
+            label: "Focus".into(),
             total_secs: 25 * 60,
             remaining_secs: (25 * 60) as f64,
             running: false,
             round: 1,
             total_rounds: 4,
+            is_break: false,
+            focus_secs: 25 * 60,
+            break_secs: 5 * 60,
             last_tick: Instant::now(),
         }
     }
 }
 
 impl TimerState {
+    pub fn configure(&mut self, focus_mins: u32, break_mins: u32) {
+        self.focus_secs = focus_mins.max(1) as u64 * 60;
+        self.break_secs = break_mins.max(1) as u64 * 60;
+        if !self.running && self.remaining_secs as u64 == self.total_secs {
+            let secs = if self.is_break { self.break_secs } else { self.focus_secs };
+            self.total_secs = secs;
+            self.remaining_secs = secs as f64;
+        }
+    }
+
     pub fn set_preset(&mut self, secs: u64, label: &str) {
+        self.is_break = label.to_ascii_lowercase().contains("break");
         self.total_secs = secs.max(1);
         self.remaining_secs = self.total_secs as f64;
         self.label = label.to_string();
@@ -37,6 +54,15 @@ impl TimerState {
 
     pub fn toggle(&mut self) {
         self.running = !self.running;
+        self.last_tick = Instant::now();
+    }
+
+    /// Adds (or removes) whole minutes to the current countdown.
+    pub fn adjust_minutes(&mut self, delta: i64) {
+        let new_rem = (self.remaining_secs + (delta * 60) as f64).clamp(60.0, 4.0 * 3600.0);
+        let grow = new_rem - self.remaining_secs;
+        self.remaining_secs = new_rem;
+        self.total_secs = ((self.total_secs as f64 + grow).max(new_rem)) as u64;
         self.last_tick = Instant::now();
     }
 
@@ -57,11 +83,19 @@ impl TimerState {
         self.remaining_secs = (self.remaining_secs - dt).max(0.0);
         if self.remaining_secs <= 0.0 {
             self.running = false;
-            self.round = if self.round >= self.total_rounds {
-                1
+            // Pomodoro cycle: focus -> break -> next focus round.
+            if self.is_break {
+                self.round = if self.round >= self.total_rounds {
+                    1
+                } else {
+                    self.round + 1
+                };
+                let s = self.focus_secs;
+                self.set_preset(s, "Focus");
             } else {
-                self.round + 1
-            };
+                let s = self.break_secs;
+                self.set_preset(s, "Short Break");
+            }
             return true;
         }
         false
