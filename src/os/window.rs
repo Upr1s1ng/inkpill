@@ -51,7 +51,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICONINFO, IDC_ARROW, IDC_HAND, MA_ACTIVATE,
     MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
-    TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TPM_LEFTALIGN, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND,
     WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN,
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
@@ -1156,9 +1156,22 @@ impl WindowInner {
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
             let _ = SetForegroundWindow(self.hwnd);
-            let _ = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), self.hwnd, None);
+            // TPM_RETURNCMD: the window state is borrowed right now, so re-post the
+            // choice instead of letting the menu send WM_COMMAND into a busy wndproc.
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                pt.x,
+                pt.y,
+                Some(0),
+                self.hwnd,
+                None,
+            );
             let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(menu);
+            if cmd.0 != 0 {
+                let _ = PostMessageW(Some(self.hwnd), WM_COMMAND, WPARAM(cmd.0 as usize), LPARAM(0));
+            }
         }
     }
 
