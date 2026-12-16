@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use windows::core::HSTRING;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -12,8 +14,8 @@ fn pt(x: f32, y: f32) -> Vector2 {
 }
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1LinearGradientBrush,
-    ID2D1PathGeometry, ID2D1SolidColorBrush, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-    D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_EXTEND_MODE_CLAMP,
+    ID2D1PathGeometry, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT,
+    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_SWEEP_DIRECTION_CLOCKWISE,
@@ -208,6 +210,25 @@ impl D2dRenderer {
             unsafe {
                 self.target.DrawRoundedRectangle(&rr, &b, stroke, None);
             }
+        }
+    }
+
+    pub fn push_clip(&self, x: f32, y: f32, w: f32, h: f32) {
+        let rect = D2D_RECT_F {
+            left: x,
+            top: y,
+            right: x + w.max(1.0),
+            bottom: y + h.max(1.0),
+        };
+        unsafe {
+            self.target
+                .PushAxisAlignedClip(&rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+    }
+
+    pub fn pop_clip(&self) {
+        unsafe {
+            self.target.PopAxisAlignedClip();
         }
     }
 

@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -14,10 +16,12 @@ use crate::modules::tasks::{TaskFilter, TaskItem};
 use crate::modules::timer::TimerState;
 use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, MascotMood, NotchState, NotchStateMachine};
+use crate::modules::water::WaterState;
 use crate::ui::theme::{
     rgba, AMBER, BG_BOTTOM, BG_MINIMAL, BG_TOP, BORDER_SPECULAR, BORDER_SUBTLE, CARD_BG,
-    DISCORD_BLURPLE, EMERALD, ICON_ON_WHITE, PILL_WHITE, ROSE, SKY, SURFACE, SURFACE_HOVER,
-    TAB_ACTIVE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, TRACK_BG,
+    DISCORD_BLURPLE, EMERALD, ICON_ON_WHITE, PILL_WHITE, ROSE, SKY, SURFACE,
+    SURFACE_HOVER, TAB_ACTIVE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, TRACK_BG, WATER_BG,
+    WATER_CYAN,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
@@ -75,6 +79,16 @@ pub enum UiAction {
     RemoveShelfItem(usize),
     ClearShelf,
     CopyClip(usize),
+    WaterAdd(u32),
+    WaterDrinkBottle,
+    WaterResetDay,
+    WaterSnooze(u32),
+    ToggleOpenClick,
+    ToggleFastAnimation,
+    CycleStatusRing,
+    ToggleChimes,
+    SetWaterGoal(u32),
+    SetBottleSize(u32),
 }
 
 #[derive(Default)]
@@ -145,6 +159,7 @@ pub struct ShellData<'a> {
     pub shortcuts: &'a [AppShortcut],
     pub shelf: &'a [ShelfItem],
     pub clips: &'a [ClipEntry],
+    pub water: &'a WaterState,
 }
 
 fn local_clock_hhmm() -> String {
@@ -481,6 +496,99 @@ fn draw_icon_layers(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR
 // Main Shell Renderer
 // ============================================================================
 
+fn draw_icon_water(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.fill_circle(cx, cy + r * 0.18, r * 0.48, col);
+    d2d.fill_triangle(
+        (cx - r * 0.42, cy + r * 0.12),
+        (cx + r * 0.42, cy + r * 0.12),
+        (cx, cy - r * 0.72),
+        col,
+    );
+}
+
+fn draw_icon_widgets(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let sz = r * 0.48;
+    let gap = 2.0;
+    d2d.fill_round_rect(cx - sz - gap * 0.5, cy - sz - gap * 0.5, sz, sz, 1.8, col);
+    d2d.fill_round_rect(cx + gap * 0.5, cy - sz - gap * 0.5, sz, sz, 1.8, col);
+    d2d.fill_round_rect(cx - sz - gap * 0.5, cy + gap * 0.5, sz, sz, 1.8, col);
+    d2d.fill_round_rect(cx + gap * 0.5, cy + gap * 0.5, sz, sz, 1.8, col);
+}
+
+fn draw_icon_music(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let n1x = cx - r * 0.35;
+    let n2x = cx + r * 0.35;
+    let ny = cy + r * 0.35;
+    d2d.fill_circle(n1x, ny, r * 0.28, col);
+    d2d.fill_circle(n2x, ny, r * 0.28, col);
+    d2d.draw_line(n1x + r * 0.22, ny, n1x + r * 0.22, cy - r * 0.55, col, 1.6);
+    d2d.draw_line(n2x + r * 0.22, ny, n2x + r * 0.22, cy - r * 0.55, col, 1.6);
+    d2d.draw_line(n1x + r * 0.22, cy - r * 0.55, n2x + r * 0.22, cy - r * 0.55, col, 2.2);
+}
+
+fn draw_icon_today(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let w = r * 1.25;
+    let h = r * 1.15;
+    d2d.draw_round_rect(cx - w * 0.5, cy - h * 0.5, w, h, 2.5, col, 1.4);
+    d2d.draw_line(cx - w * 0.5, cy - h * 0.15, cx + w * 0.5, cy - h * 0.15, col, 1.2);
+    d2d.fill_round_rect(cx - w * 0.28, cy - h * 0.65, 2.0, 4.0, 1.0, col);
+    d2d.fill_round_rect(cx + w * 0.28 - 2.0, cy - h * 0.65, 2.0, 4.0, 1.0, col);
+}
+
+fn draw_icon_timer_dial(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_circle(cx, cy + r * 0.1, r * 0.62, col, 1.5);
+    d2d.draw_line(cx, cy - r * 0.55, cx, cy - r * 0.75, col, 1.6);
+    d2d.draw_line(cx, cy + r * 0.1, cx, cy - r * 0.25, col, 1.6);
+    d2d.draw_line(cx, cy + r * 0.1, cx + r * 0.3, cy + r * 0.1, col, 1.6);
+}
+
+fn draw_icon_tasks_list(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let x0 = cx - r * 0.65;
+    let w = r * 1.3;
+    for i in 0..3 {
+        let y = cy - r * 0.45 + (i as f32) * r * 0.45;
+        d2d.fill_circle(x0 + 2.0, y + 2.0, 1.8, col);
+        d2d.draw_line(x0 + 7.0, y + 2.0, x0 + w, y + 2.0, col, 1.4);
+    }
+}
+
+fn draw_icon_shelf_folder(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let w = r * 1.35;
+    let h = r * 0.95;
+    let x = cx - w * 0.5;
+    let y = cy - h * 0.45;
+    d2d.draw_round_rect(x, y, w, h, 2.5, col, 1.4);
+    d2d.draw_line(x, y + h * 0.35, x + w * 0.35, y + h * 0.35, col, 1.2);
+    d2d.draw_line(x + w * 0.35, y + h * 0.35, x + w * 0.48, y, col, 1.2);
+}
+
+fn draw_icon_sliders_hud(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let left = cx - r * 0.55;
+    let mid = cx;
+    let right = cx + r * 0.55;
+    let top = cy - r * 0.65;
+    let bot = cy + r * 0.65;
+    d2d.draw_line(left, top, left, bot, col, 1.2);
+    d2d.draw_line(mid, top, mid, bot, col, 1.2);
+    d2d.draw_line(right, top, right, bot, col, 1.2);
+    d2d.fill_circle(left, cy - r * 0.2, 2.4, col);
+    d2d.fill_circle(mid, cy + r * 0.25, 2.4, col);
+    d2d.fill_circle(right, cy - r * 0.1, 2.4, col);
+}
+
+fn draw_icon_gear(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_circle(cx, cy, r * 0.65, col, 1.4);
+    d2d.fill_circle(cx, cy, r * 0.25, col);
+    for i in 0..6 {
+        let angle = (i as f32) * std::f32::consts::PI / 3.0;
+        let x1 = cx + (r * 0.65) * angle.cos();
+        let y1 = cy + (r * 0.65) * angle.sin();
+        let x2 = cx + (r * 1.05) * angle.cos();
+        let y2 = cy + (r * 1.05) * angle.sin();
+        d2d.draw_line(x1, y1, x2, y2, col, 1.6);
+    }
+}
+
 pub fn draw_shell(
     d2d: &D2dRenderer,
     sm: &NotchStateMachine,
@@ -540,12 +648,24 @@ pub fn draw_shell(
         }
     }
 
+    let collapsed_w = cfg.collapsed_width;
+    let expanded_w = cfg.expanded_width;
+    let progress = ((w - collapsed_w) / (expanded_w - collapsed_w - 30.0).max(1.0)).clamp(0.0, 1.0);
+
+    d2d.push_clip(x - 1.0, y - 1.0, w + 2.0, h + 2.0);
+
     match sm.state {
-        NotchState::Collapsed => draw_collapsed(d2d, sm, cfg, data, x, y, w, h, hits),
         NotchState::Peek => draw_peek(d2d, sm, x, y, w, h, hits),
-        NotchState::Expanded => draw_expanded(d2d, sm, cfg, data, x, y, w, h, hits),
-        NotchState::Hidden => {}
+        _ => {
+            if progress < 0.40 {
+                draw_collapsed(d2d, sm, cfg, data, x, y, w, h, hits);
+            } else {
+                draw_expanded(d2d, sm, cfg, data, x, y, w, h, hits);
+            }
+        }
     }
+
+    d2d.pop_clip();
 }
 
 fn draw_collapsed(
@@ -575,7 +695,26 @@ fn draw_collapsed(
 
     // Center: Nusa Mascot eyes when idle
     if cfg.mascot_enabled && !has_live {
-        draw_mascot_eyes(d2d, x + w * 0.5, y + h * 0.5, sm.mascot_mood);
+        match cfg.status_ring {
+            0 => {
+                let w_ratio = (data.water.taken_ml as f32 / (data.water.goal_ml.max(1) as f32)).clamp(0.0, 1.0);
+                if w_ratio > 0.0 {
+                    d2d.draw_circle(x + w * 0.5, y + h * 0.5, 11.5, TRACK_BG, 1.4);
+                    d2d.draw_arc_ring(x + w * 0.5, y + h * 0.5, 11.5, -90.0, w_ratio * 360.0, WATER_CYAN, 1.4);
+                }
+            }
+            1 => {
+                let total = data.tasks.len();
+                let done = data.tasks.iter().filter(|t| t.done).count();
+                if total > 0 {
+                    let t_ratio = (done as f32 / total as f32).clamp(0.0, 1.0);
+                    d2d.draw_circle(x + w * 0.5, y + h * 0.5, 11.5, TRACK_BG, 1.4);
+                    d2d.draw_arc_ring(x + w * 0.5, y + h * 0.5, 11.5, -90.0, t_ratio * 360.0, EMERALD, 1.4);
+                }
+            }
+            _ => {}
+        }
+        draw_mascot_eyes(d2d, x + w * 0.5, y + h * 0.5, sm.mascot_mood, sm.look_x);
     }
 
     // Right: Ranked Live Activity (Timer > Music EQ > Discord > Battery Ring)
@@ -647,27 +786,34 @@ fn draw_collapsed(
     hits.push(Rect { x, y, w, h }, UiAction::ToggleExpand);
 }
 
-fn draw_mascot_eyes(d2d: &D2dRenderer, cx: f32, cy: f32, mood: MascotMood) {
-    let offset = 7.5;
+fn draw_mascot_eyes(d2d: &D2dRenderer, cx: f32, cy: f32, mood: MascotMood, look_x: f32) {
+    let offset = 8.0;
+    let pupil_dx = look_x * 1.6;
     match mood {
-        MascotMood::Clock => {}
+        MascotMood::Clock | MascotMood::Awake => {
+            // White sclera
+            d2d.fill_circle(cx - offset, cy, 4.0, PILL_WHITE);
+            d2d.fill_circle(cx + offset, cy, 4.0, PILL_WHITE);
+            // Dynamic pupils tracking gaze
+            d2d.fill_circle(cx - offset + pupil_dx, cy, 2.2, SKY);
+            d2d.fill_circle(cx + offset + pupil_dx, cy, 2.2, SKY);
+            // Specular catchlight reflection
+            d2d.fill_circle(cx - offset + pupil_dx - 0.7, cy - 0.7, 0.8, PILL_WHITE);
+            d2d.fill_circle(cx + offset + pupil_dx - 0.7, cy - 0.7, 0.8, PILL_WHITE);
+        }
         MascotMood::Doze => {
-            d2d.draw_arc_ring(cx - offset, cy - 1.0, 4.0, 15.0, 150.0, TEXT_MUTED, 1.6);
-            d2d.draw_arc_ring(cx + offset, cy - 1.0, 4.0, 15.0, 150.0, TEXT_MUTED, 1.6);
+            d2d.draw_arc_ring(cx - offset, cy - 0.5, 4.0, 15.0, 150.0, TEXT_MUTED, 1.6);
+            d2d.draw_arc_ring(cx + offset, cy - 0.5, 4.0, 15.0, 150.0, TEXT_MUTED, 1.6);
+            d2d.draw_text("z", cx + offset + 6.0, cy - 8.0, 10.0, 10.0, TEXT_MUTED, &d2d.font_small, 0);
+            d2d.draw_text("Z", cx + offset + 11.0, cy - 13.0, 12.0, 12.0, TEXT_MUTED, &d2d.font_small, 0);
         }
         MascotMood::Blink => {
-            d2d.draw_line(cx - offset - 3.5, cy, cx - offset + 3.5, cy, SKY, 1.8);
-            d2d.draw_line(cx + offset - 3.5, cy, cx + offset + 3.5, cy, SKY, 1.8);
+            d2d.draw_line(cx - offset - 3.5, cy, cx - offset + 3.5, cy, SKY, 2.0);
+            d2d.draw_line(cx + offset - 3.5, cy, cx + offset + 3.5, cy, SKY, 2.0);
         }
         MascotMood::Wave => {
-            d2d.draw_arc_ring(cx - offset, cy + 1.5, 4.2, 195.0, 150.0, EMERALD, 1.8);
-            d2d.draw_arc_ring(cx + offset, cy + 1.5, 4.2, 195.0, 150.0, EMERALD, 1.8);
-        }
-        MascotMood::Awake => {
-            d2d.fill_circle(cx - offset, cy, 3.6, SKY);
-            d2d.fill_circle(cx + offset, cy, 3.6, SKY);
-            d2d.fill_circle(cx - offset + 1.1, cy - 1.1, 1.2, PILL_WHITE);
-            d2d.fill_circle(cx + offset + 1.1, cy - 1.1, 1.2, PILL_WHITE);
+            d2d.draw_arc_ring(cx - offset, cy + 1.5, 4.2, 195.0, 150.0, EMERALD, 2.0);
+            d2d.draw_arc_ring(cx + offset, cy + 1.5, 4.2, 195.0, 150.0, EMERALD, 2.0);
         }
     }
 }
@@ -683,17 +829,30 @@ fn draw_peek(
 ) {
     if let Some(p) = &sm.peek {
         let badge_col = album_accent_color(&p.title);
-        let bx = x + 22.0;
+        let bx = x + 24.0;
         let by = y + h * 0.5;
-        d2d.fill_circle(bx, by, 14.0, rgba(255, 255, 255, 0.08));
-        d2d.draw_circle(bx, by, 14.0, badge_col, 1.5);
-        d2d.fill_circle(bx, by, 4.5, badge_col);
+        d2d.fill_circle(bx, by, 15.0, rgba(255, 255, 255, 0.08));
+        d2d.draw_circle(bx, by, 15.0, badge_col, 1.5);
+
+        if p.title.contains("Drink") || p.title.contains("Water") || p.title.contains("Hydration") {
+            draw_icon_water(d2d, bx, by, 7.5, WATER_CYAN);
+        } else if p.title.contains("Volume") {
+            draw_icon_speaker(d2d, bx, by, 7.5, SKY, false);
+        } else if p.title.contains("Brightness") {
+            draw_icon_sun(d2d, bx, by, 7.5, AMBER);
+        } else if p.title.contains("Task") {
+            draw_icon_check(d2d, bx, by, 7.5, EMERALD);
+        } else if p.title.contains("Battery") {
+            d2d.fill_circle(bx, by, 4.5, EMERALD);
+        } else {
+            draw_icon_music(d2d, bx, by, 7.5, badge_col);
+        }
 
         d2d.draw_text(
             &p.title,
-            x + 46.0,
+            x + 48.0,
             y + 9.0,
-            w - 64.0,
+            w - 68.0,
             20.0,
             TEXT_PRIMARY,
             &d2d.font_bold,
@@ -701,9 +860,9 @@ fn draw_peek(
         );
         d2d.draw_text(
             &p.subtitle,
-            x + 46.0,
+            x + 48.0,
             y + 28.0,
-            w - 64.0,
+            w - 68.0,
             18.0,
             TEXT_SECONDARY,
             &d2d.font_small,
@@ -732,47 +891,99 @@ fn draw_expanded(
     // 1. Segmented Pill Header + Pin / Collapse Vector Buttons
     // ------------------------------------------------------------------------
     let tabs = [
-        (ExpandedTab::Home, "Home"),
+        (ExpandedTab::Today, "Today"),
         (ExpandedTab::Media, "Music"),
-        (ExpandedTab::Audio, "HUD"),
-        (ExpandedTab::Tasks, "Tasks"),
+        (ExpandedTab::Widgets, "Widgets"),
+        (ExpandedTab::Water, "Water"),
         (ExpandedTab::Timer, "Timer"),
-        (ExpandedTab::Calendar, "Cal"),
-        (ExpandedTab::Apps, "Apps"),
+        (ExpandedTab::Tasks, "Tasks"),
         (ExpandedTab::Shelf, "Shelf"),
+        (ExpandedTab::HUD, "HUD"),
     ];
 
-    let track_w = iw - 62.0;
-    let track_h = 28.0;
-    let track_y = y + 12.0;
-    d2d.fill_round_rect(ix, track_y, track_w, track_h, 14.0, TRACK_BG);
-    d2d.draw_round_rect(ix, track_y, track_w, track_h, 14.0, BORDER_SUBTLE, 1.0);
+    let track_w = iw - 92.0;
+    let track_h = 30.0;
+    let track_y = y + 10.0;
+    d2d.fill_round_rect(ix, track_y, track_w, track_h, 15.0, TRACK_BG);
+    d2d.draw_round_rect(ix, track_y, track_w, track_h, 15.0, BORDER_SUBTLE, 1.0);
 
-    let tab_w = (track_w - 6.0) / (tabs.len() as f32);
+    let active_w = 84.0_f32;
+    let inactive_w = (track_w - 6.0 - active_w) / 7.0;
+    let mut cur_x = ix + 3.0;
+
     for (idx, (tab, label)) in tabs.iter().enumerate() {
+        let active = sm.active_tab == *tab;
+        let tab_w = if active { active_w } else { inactive_w };
         let r = Rect {
-            x: ix + 3.0 + (idx as f32) * tab_w,
+            x: cur_x,
             y: track_y + 3.0,
             w: tab_w - 2.0,
             h: track_h - 6.0,
         };
-        let active = sm.active_tab == *tab;
+        cur_x += tab_w;
+
         if active {
             d2d.fill_round_rect(r.x, r.y, r.w, r.h, 11.0, TAB_ACTIVE);
             d2d.draw_round_rect(r.x, r.y, r.w, r.h, 11.0, BORDER_SPECULAR, 0.8);
+        } else if hits.hovered_idx == Some(idx) {
+            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 11.0, SURFACE_HOVER);
         }
-        d2d.draw_text(
-            label,
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            if active { TEXT_PRIMARY } else { TEXT_MUTED },
-            &d2d.font_small,
-            1,
-        );
+
+        let icon_col = if active { PILL_WHITE } else { TEXT_MUTED };
+        let icx = if active { r.x + 16.0 } else { r.x + r.w * 0.5 };
+        let icy = r.y + r.h * 0.5;
+        match tab {
+            ExpandedTab::Today => draw_icon_today(d2d, icx, icy, 5.8, icon_col),
+            ExpandedTab::Media => draw_icon_music(d2d, icx, icy, 5.8, icon_col),
+            ExpandedTab::Widgets => draw_icon_widgets(d2d, icx, icy, 5.8, icon_col),
+            ExpandedTab::Water => draw_icon_water(d2d, icx, icy, 5.8, icon_col),
+            ExpandedTab::Timer => draw_icon_timer_dial(d2d, icx, icy, 5.8, icon_col),
+            ExpandedTab::Tasks => draw_icon_tasks_list(d2d, icx, icy, 5.8, icon_col),
+            ExpandedTab::Shelf => draw_icon_shelf_folder(d2d, icx, icy, 5.8, icon_col),
+            ExpandedTab::HUD => draw_icon_sliders_hud(d2d, icx, icy, 5.8, icon_col),
+            ExpandedTab::Settings => draw_icon_gear(d2d, icx, icy, 5.8, icon_col),
+        }
+
+        if active {
+            d2d.draw_text(
+                label,
+                r.x + 28.0,
+                r.y,
+                r.w - 30.0,
+                r.h,
+                TEXT_PRIMARY,
+                &d2d.font_small,
+                0,
+            );
+        }
         hits.push(r, UiAction::SelectTab(*tab));
     }
+
+    let gear_r = Rect {
+        x: x + w - pad - 84.0,
+        y: track_y + 2.0,
+        w: 24.0,
+        h: 24.0,
+    };
+    let is_settings = sm.active_tab == ExpandedTab::Settings;
+    d2d.fill_circle(
+        gear_r.x + 12.0,
+        gear_r.y + 12.0,
+        12.0,
+        if is_settings {
+            rgba(96, 165, 250, 0.22)
+        } else {
+            TRACK_BG
+        },
+    );
+    draw_icon_gear(
+        d2d,
+        gear_r.x + 12.0,
+        gear_r.y + 12.0,
+        6.5,
+        if is_settings { SKY } else { TEXT_SECONDARY },
+    );
+    hits.push(gear_r, UiAction::SelectTab(ExpandedTab::Settings));
 
     let pin_r = Rect {
         x: x + w - pad - 54.0,
@@ -817,36 +1028,39 @@ fn draw_expanded(
     let bh = (y + h - 14.0 - by).max(120.0);
 
     match sm.active_tab {
-        ExpandedTab::Home => {
-            draw_home_tab(d2d, cfg, data, bx, by, bw, bh, hits);
+        ExpandedTab::Today => {
+            draw_today_tab(d2d, cfg, data, bx, by, bw, bh, hits);
         }
         ExpandedTab::Media => {
             draw_music_tab(d2d, data, bx, by, bw, bh, hits);
         }
-        ExpandedTab::Audio => {
-            draw_hud_tab(d2d, data, bx, by, bw, hits);
+        ExpandedTab::Widgets => {
+            draw_widgets_tab(d2d, data, bx, by, bw, bh, hits);
         }
-        ExpandedTab::Tasks => {
-            draw_tasks_tab(d2d, data, bx, by, bw, hits);
-        }
-        ExpandedTab::Calendar => {
-            draw_calendar_tab(d2d, data, bx, by, bw, bh);
+        ExpandedTab::Water => {
+            draw_water_tab(d2d, data, bx, by, bw, bh, hits);
         }
         ExpandedTab::Timer => {
             draw_timer_tab(d2d, data, bx, by, bw, bh, hits);
         }
-        ExpandedTab::Apps => {
-            draw_apps_tab(d2d, data, bx, by, bw, hits);
+        ExpandedTab::Tasks => {
+            draw_tasks_tab(d2d, data, bx, by, bw, hits);
         }
         ExpandedTab::Shelf => {
             draw_shelf_tab(d2d, data, bx, by, bw, bh, hits);
         }
+        ExpandedTab::HUD => {
+            draw_hud_tab(d2d, data, bx, by, bw, hits);
+        }
+        ExpandedTab::Settings => {
+            draw_settings_tab(d2d, cfg, data, bx, by, bw, bh, hits);
+        }
     }
 }
 
-fn draw_home_tab(
+fn draw_today_tab(
     d2d: &D2dRenderer,
-    cfg: &AppConfig,
+    _cfg: &AppConfig,
     data: &ShellData<'_>,
     bx: f32,
     by: f32,
@@ -854,7 +1068,7 @@ fn draw_home_tab(
     bh: f32,
     hits: &mut UiHitMap,
 ) {
-    // 1. Spotlight Google Search Pill
+    // 1. Spotlight Google Search Bar (Nusa / Spotlight)
     let sr = Rect {
         x: bx,
         y: by,
@@ -898,7 +1112,6 @@ fn draw_home_tab(
         &d2d.font_small,
         0,
     );
-    // Keycap badge
     let kcap = Rect {
         x: sr.x + sr.w - 94.0,
         y: sr.y + 7.0,
@@ -918,284 +1131,330 @@ fn draw_home_tab(
     );
     hits.push(sr, UiAction::FocusInput(0));
 
-    // 2. 12-Column Bento Row: Left 7 cols (Week Strip + Next Agenda) | Right 5 cols (Discord Voice + Battery)
-    let mid_y = by + 44.0;
-    let mid_h = (bh - 98.0).clamp(88.0, 112.0);
-    let left_w = bw * 0.56;
-    let right_w = bw - left_w - 10.0;
-    let rx = bx + left_w + 10.0;
+    // 2. Bento Layout: Left Card (Today's Progress) | Right Top (This Week + Agenda) | Right Bottom (Battery & Notifications)
+    let card_gap = 10.0;
+    let bento_y = by + 44.0;
+    let bento_h = (bh - 44.0).max(180.0);
+    let left_w = (bw - card_gap) * 0.44;
+    let right_w = bw - left_w - card_gap;
+    let rx = bx + left_w + card_gap;
 
-    // Left Card: Week Strip + Today Agenda
-    d2d.fill_round_rect(bx, mid_y, left_w, mid_h, 14.0, CARD_BG);
-    d2d.draw_round_rect(bx, mid_y, left_w, mid_h, 14.0, BORDER_SUBTLE, 1.0);
+    // Left Card: "Today's Progress"
+    d2d.fill_round_rect(bx, bento_y, left_w, bento_h, 14.0, CARD_BG);
+    d2d.draw_round_rect(bx, bento_y, left_w, bento_h, 14.0, BORDER_SUBTLE, 1.0);
+
+    let progress_rcx = bx + left_w * 0.5;
+    let progress_rcy = bento_y + 56.0;
+
+    // Outer Arc: Hydration (Water)
+    let w_ratio = (data.water.taken_ml as f32 / data.water.goal_ml.max(1) as f32).clamp(0.0, 1.0);
+    d2d.draw_circle(progress_rcx, progress_rcy, 36.0, TRACK_BG, 5.0);
+    d2d.draw_arc_ring(progress_rcx, progress_rcy, 36.0, -90.0, w_ratio * 360.0, WATER_CYAN, 5.0);
+
+    // Inner Arc: Tasks Done
+    let total_tasks = data.tasks.len();
+    let done_tasks = data.tasks.iter().filter(|t| t.done).count();
+    let t_ratio = if total_tasks > 0 {
+        done_tasks as f32 / total_tasks as f32
+    } else {
+        1.0
+    };
+    d2d.draw_circle(progress_rcx, progress_rcy, 26.0, TRACK_BG, 4.0);
+    d2d.draw_arc_ring(progress_rcx, progress_rcy, 26.0, -90.0, t_ratio * 360.0, EMERALD, 4.0);
+
+    // Center of status ring: Mascot smiling eyes
+    draw_mascot_eyes(d2d, progress_rcx, progress_rcy, MascotMood::Awake, 0.0);
+
+    // Text details below ring
+    let avg_pct = ((w_ratio + t_ratio) * 50.0).round() as u32;
+    d2d.draw_text("Today's Progress", bx + 12.0, bento_y + 104.0, left_w - 24.0, 20.0, TEXT_PRIMARY, &d2d.font_bold, 1);
+    d2d.draw_text(
+        &format!("{avg_pct}% Completed"),
+        bx + 12.0,
+        bento_y + 124.0,
+        left_w - 24.0,
+        18.0,
+        TEXT_SECONDARY,
+        &d2d.font_small,
+        1,
+    );
+    d2d.draw_text(
+        &format!("{} / {} ml  •  {}/{} done", data.water.taken_ml, data.water.goal_ml, done_tasks, total_tasks),
+        bx + 8.0,
+        bento_y + 144.0,
+        left_w - 16.0,
+        16.0,
+        TEXT_MUTED,
+        &d2d.font_small,
+        1,
+    );
+
+    // Right Top Card: "This Week" (7-day calendar strip) + Next Agenda
+    let top_h = (bento_h - card_gap) * 0.52;
+    d2d.fill_round_rect(rx, bento_y, right_w, top_h, 14.0, CARD_BG);
+    d2d.draw_round_rect(rx, bento_y, right_w, top_h, 14.0, BORDER_SUBTLE, 1.0);
 
     let today_idx = local_weekday_mon0();
     let days = ["M", "T", "W", "T", "F", "S", "S"];
-    let cell_w = (left_w - 24.0) / 7.0;
+    let cell_w = (right_w - 24.0) / 7.0;
     for (i, d) in days.iter().enumerate() {
-        let cx = bx + 12.0 + (i as f32) * cell_w;
-        let cy = mid_y + 10.0;
+        let cx = rx + 12.0 + (i as f32) * cell_w;
+        let cy = bento_y + 8.0;
         let is_today = i == today_idx;
         if is_today {
-            d2d.fill_round_rect(cx + 2.0, cy, cell_w - 4.0, 22.0, 11.0, PILL_WHITE);
+            d2d.fill_round_rect(cx + 2.0, cy, cell_w - 4.0, 20.0, 10.0, PILL_WHITE);
         }
         d2d.draw_text(
             d,
             cx,
             cy,
             cell_w,
-            22.0,
+            20.0,
             if is_today { ICON_ON_WHITE } else { TEXT_MUTED },
             &d2d.font_small,
             1,
         );
     }
 
-    if let Some(next_ag) = data.agenda.first() {
-        d2d.draw_text(
-            &format!("{}  •  {}", next_ag.time_label, next_ag.title),
-            bx + 14.0,
-            mid_y + 42.0,
-            left_w - 28.0,
-            20.0,
-            TEXT_PRIMARY,
-            &d2d.font_small,
-            0,
-        );
-        d2d.draw_text(
-            &format!("Source: {}", next_ag.source),
-            bx + 14.0,
-            mid_y + 64.0,
-            left_w - 28.0,
-            18.0,
-            SKY,
-            &d2d.font_small,
-            0,
-        );
+    // Next agenda or "Nothing timed later today" (Nusa signature)
+    let ag_y = bento_y + 36.0;
+    if let Some(first) = data.agenda.first() {
+        d2d.fill_round_rect(rx + 12.0, ag_y, 48.0, 20.0, 6.0, TRACK_BG);
+        d2d.draw_text(&first.time_label, rx + 12.0, ag_y, 48.0, 20.0, SKY, &d2d.font_small, 1);
+        d2d.draw_text(&first.title, rx + 66.0, ag_y, right_w - 78.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
     } else {
         d2d.draw_text(
-            "No upcoming events today",
-            bx + 14.0,
-            mid_y + 44.0,
-            left_w - 28.0,
+            "Nothing timed later today — Enjoy the rest of your day",
+            rx + 12.0,
+            ag_y + 4.0,
+            right_w - 24.0,
             20.0,
-            TEXT_SECONDARY,
-            &d2d.font_small,
-            0,
-        );
-        d2d.draw_text(
-            "Tasks & .ics calendar sync automatically",
-            bx + 14.0,
-            mid_y + 66.0,
-            left_w - 28.0,
-            18.0,
             TEXT_MUTED,
             &d2d.font_small,
             0,
         );
     }
 
-    // Right Card: Discord Voice Controls
-    d2d.fill_round_rect(rx, mid_y, right_w, mid_h, 14.0, CARD_BG);
-    d2d.draw_round_rect(rx, mid_y, right_w, mid_h, 14.0, BORDER_SUBTLE, 1.0);
-    let dc_col = if data.discord.discord_running {
-        if data.discord.muted {
-            ROSE
-        } else {
-            EMERALD
-        }
+    // Right Bottom Card: Battery & Notifications (Nusa signature)
+    let bot_y = bento_y + top_h + card_gap;
+    let bot_h = bento_h - top_h - card_gap;
+    d2d.fill_round_rect(rx, bot_y, right_w, bot_h, 14.0, CARD_BG);
+    d2d.draw_round_rect(rx, bot_y, right_w, bot_h, 14.0, BORDER_SUBTLE, 1.0);
+
+    let half_w = (right_w - 24.0) * 0.5;
+    if let Some((pct, charging)) = battery_percent() {
+        let bcol = if charging { EMERALD } else if pct <= 20 { ROSE } else { SKY };
+        d2d.draw_text(
+            &format!("Battery: {pct}% {}", if charging { "⚡" } else { "" }),
+            rx + 12.0,
+            bot_y + 8.0,
+            half_w,
+            18.0,
+            bcol,
+            &d2d.font_small,
+            0,
+        );
+        d2d.fill_round_rect(rx + 12.0, bot_y + 30.0, half_w - 10.0, 6.0, 3.0, TRACK_BG);
+        d2d.fill_round_rect(rx + 12.0, bot_y + 30.0, (half_w - 10.0) * (pct as f32 / 100.0), 6.0, 3.0, bcol);
     } else {
-        TEXT_MUTED
-    };
-    d2d.fill_circle(rx + 18.0, mid_y + 20.0, 4.0, dc_col);
-    let dc_label = if data.discord.discord_running {
-        "Discord Voice"
-    } else {
-        "Discord Idle"
-    };
+        d2d.draw_text("AC Power", rx + 12.0, bot_y + 8.0, half_w, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
+        d2d.draw_text("Desktop connected", rx + 12.0, bot_y + 28.0, half_w, 16.0, TEXT_MUTED, &d2d.font_small, 0);
+    }
+
     d2d.draw_text(
-        dc_label,
-        rx + 28.0,
-        mid_y + 10.0,
-        right_w - 40.0,
-        20.0,
-        TEXT_PRIMARY,
+        "Notifications",
+        rx + 12.0 + half_w,
+        bot_y + 8.0,
+        half_w,
+        18.0,
+        TEXT_SECONDARY,
         &d2d.font_small,
         0,
     );
-
-    let btn_y = mid_y + 42.0;
-    let gap = 8.0;
-    let btn_w = (right_w - 24.0 - gap * 2.0) / 3.0;
-    let m_rect = Rect {
-        x: rx + 12.0,
-        y: btn_y,
-        w: btn_w,
-        h: 34.0,
-    };
-    d2d.fill_round_rect(
-        m_rect.x,
-        m_rect.y,
-        m_rect.w,
-        m_rect.h,
-        10.0,
-        if data.discord.muted {
-            rgba(251, 113, 133, 0.22)
-        } else {
-            SURFACE_HOVER
-        },
+    d2d.draw_text(
+        "No new notifications",
+        rx + 12.0 + half_w,
+        bot_y + 28.0,
+        half_w,
+        16.0,
+        TEXT_MUTED,
+        &d2d.font_small,
+        0,
     );
-    draw_icon_mic(
-        d2d,
-        m_rect.x + m_rect.w * 0.5,
-        m_rect.y + m_rect.h * 0.5,
-        7.5,
-        if data.discord.muted {
-            ROSE
-        } else {
-            TEXT_PRIMARY
-        },
-        data.discord.muted,
-    );
-    hits.push(m_rect, UiAction::DiscordMute);
-
-    let d_rect = Rect {
-        x: m_rect.x + btn_w + gap,
-        y: btn_y,
-        w: btn_w,
-        h: 34.0,
-    };
-    d2d.fill_round_rect(
-        d_rect.x,
-        d_rect.y,
-        d_rect.w,
-        d_rect.h,
-        10.0,
-        if data.discord.deafened {
-            rgba(251, 113, 133, 0.22)
-        } else {
-            SURFACE_HOVER
-        },
-    );
-    draw_icon_headphones(
-        d2d,
-        d_rect.x + d_rect.w * 0.5,
-        d_rect.y + d_rect.h * 0.5,
-        7.5,
-        if data.discord.deafened {
-            ROSE
-        } else {
-            TEXT_PRIMARY
-        },
-        data.discord.deafened,
-    );
-    hits.push(d_rect, UiAction::DiscordDeafen);
-
-    let h_rect = Rect {
-        x: d_rect.x + btn_w + gap,
-        y: btn_y,
-        w: btn_w,
-        h: 34.0,
-    };
-    d2d.fill_round_rect(
-        h_rect.x,
-        h_rect.y,
-        h_rect.w,
-        h_rect.h,
-        10.0,
-        rgba(251, 113, 133, 0.18),
-    );
-    draw_icon_phone_off(
-        d2d,
-        h_rect.x + h_rect.w * 0.5,
-        h_rect.y + h_rect.h * 0.5,
-        7.5,
-        ROSE,
-    );
-    hits.push(h_rect, UiAction::DiscordDisconnect);
-
-    // 3. Bottom Quick Control Bento Tiles
-    let qy = mid_y + mid_h + 10.0;
-    let qgap = 8.0;
-    let qw = (bw - qgap * 3.0) / 4.0;
-    let style_name = match cfg.style {
-        NotchStyle::TopEdge => "Top-Edge",
-        NotchStyle::FloatingPill => "Floating",
-        NotchStyle::Minimal => "Minimal",
-    };
-
-    let tiles = [
-        (0u8, "Style", style_name, true, UiAction::CycleStyle),
-        (
-            1u8,
-            "Mascot",
-            if cfg.mascot_enabled { "On" } else { "Off" },
-            cfg.mascot_enabled,
-            UiAction::ToggleMascot,
-        ),
-        (
-            2u8,
-            "Privacy",
-            if cfg.exclude_from_capture {
-                "Hidden"
-            } else {
-                "Visible"
-            },
-            cfg.exclude_from_capture,
-            UiAction::TogglePrivacy,
-        ),
-        (3u8, "Peek", "Test Alert", false, UiAction::TriggerPeekDemo),
-    ];
-
-    for (i, (kind, title, val, active, act)) in tiles.into_iter().enumerate() {
-        let tr = Rect {
-            x: bx + (i as f32) * (qw + qgap),
-            y: qy,
-            w: qw,
-            h: 40.0,
-        };
-        d2d.fill_round_rect(
-            tr.x,
-            tr.y,
-            tr.w,
-            tr.h,
-            11.0,
-            if active { SURFACE_HOVER } else { CARD_BG },
-        );
-        d2d.draw_round_rect(tr.x, tr.y, tr.w, tr.h, 11.0, BORDER_SUBTLE, 1.0);
-        let icx = tr.x + 18.0;
-        let icy = tr.y + 20.0;
-        let icol = if active { SKY } else { TEXT_SECONDARY };
-        match kind {
-            0 => draw_icon_layers(d2d, icx, icy, 6.5, icol),
-            1 => draw_icon_eye(d2d, icx, icy, 6.5, icol),
-            2 => draw_icon_shield(d2d, icx, icy, 6.5, if active { EMERALD } else { icol }),
-            _ => draw_icon_plus(d2d, icx, icy, 6.0, AMBER),
-        }
-        d2d.draw_text(
-            title,
-            tr.x + 32.0,
-            tr.y + 4.0,
-            tr.w - 38.0,
-            16.0,
-            TEXT_PRIMARY,
-            &d2d.font_small,
-            0,
-        );
-        d2d.draw_text(
-            val,
-            tr.x + 32.0,
-            tr.y + 19.0,
-            tr.w - 38.0,
-            16.0,
-            if active { SKY } else { TEXT_MUTED },
-            &d2d.font_small,
-            0,
-        );
-        hits.push(tr, act);
-    }
 }
 
+fn draw_water_tab(
+    d2d: &D2dRenderer,
+    data: &ShellData<'_>,
+    bx: f32,
+    by: f32,
+    bw: f32,
+    bh: f32,
+    hits: &mut UiHitMap,
+) {
+    let card_pad = 12.0;
+    let card_w = (bw - card_pad) * 0.44;
+    let right_w = bw - card_w - card_pad;
+    let rx = bx + card_w + card_pad;
+
+    // Left Card: Water Bottle / Hydration Gauge
+    d2d.fill_round_rect(bx, by, card_w, bh, 14.0, CARD_BG);
+    d2d.draw_round_rect(bx, by, card_w, bh, 14.0, BORDER_SUBTLE, 1.0);
+
+    let b_w = 46.0;
+    let b_h = 100.0;
+    let b_x = bx + 22.0;
+    let b_y = by + (bh - b_h) * 0.5;
+
+    // Bottle cap & neck
+    d2d.fill_round_rect(b_x + 15.0, b_y - 8.0, 16.0, 8.0, 2.0, TRACK_BG);
+    d2d.draw_round_rect(b_x + 15.0, b_y - 8.0, 16.0, 8.0, 2.0, BORDER_SPECULAR, 1.0);
+    // Bottle body
+    d2d.fill_round_rect(b_x, b_y, b_w, b_h, 12.0, TRACK_BG);
+    d2d.draw_round_rect(b_x, b_y, b_w, b_h, 12.0, BORDER_SPECULAR, 1.2);
+
+    // Fill level
+    let ratio = (data.water.taken_ml as f32 / data.water.goal_ml.max(1) as f32).clamp(0.0, 1.0);
+    let fill_h = b_h * ratio;
+    if fill_h > 2.0 {
+        d2d.fill_round_rect(b_x + 2.0, b_y + b_h - fill_h, b_w - 4.0, fill_h - 2.0, 10.0, WATER_CYAN);
+    }
+
+    // Hydration metrics beside bottle
+    let mx = b_x + b_w + 16.0;
+    let mw = card_w - (mx - bx) - 10.0;
+    d2d.draw_text("Hydration", mx, by + 18.0, mw, 20.0, TEXT_SECONDARY, &d2d.font_small, 0);
+    d2d.draw_text(&format!("{} ml", data.water.taken_ml), mx, by + 36.0, mw, 28.0, WATER_CYAN, &d2d.font_bold, 0);
+    d2d.draw_text(&format!("of {} ml goal", data.water.goal_ml), mx, by + 64.0, mw, 18.0, TEXT_MUTED, &d2d.font_small, 0);
+    d2d.draw_text(&format!("{:.0}% completed", ratio * 100.0), mx, by + 84.0, mw, 18.0, EMERALD, &d2d.font_small, 0);
+
+    // Right Card: Quick Actions
+    d2d.fill_round_rect(rx, by, right_w, bh, 14.0, CARD_BG);
+    d2d.draw_round_rect(rx, by, right_w, bh, 14.0, BORDER_SUBTLE, 1.0);
+
+    d2d.draw_text("Quick Log", rx + 16.0, by + 12.0, right_w - 32.0, 20.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+    d2d.draw_text("Spread across active hours (8:00 – 20:00)", rx + 16.0, by + 30.0, right_w - 32.0, 16.0, TEXT_MUTED, &d2d.font_small, 0);
+
+    let btn_h = 28.0;
+    let btn_y = by + 54.0;
+    let btn_w = (right_w - 40.0) * 0.5;
+
+    // Button 1: +250ml Glass
+    let b1 = Rect { x: rx + 16.0, y: btn_y, w: btn_w, h: btn_h };
+    d2d.fill_round_rect(b1.x, b1.y, b1.w, b1.h, 8.0, WATER_BG);
+    d2d.draw_round_rect(b1.x, b1.y, b1.w, b1.h, 8.0, WATER_CYAN, 1.0);
+    d2d.draw_text("+250 ml Glass", b1.x, b1.y, b1.w, b1.h, WATER_CYAN, &d2d.font_small, 1);
+    hits.push(b1, UiAction::WaterAdd(250));
+
+    // Button 2: +500ml Bottle (Drank)
+    let b2 = Rect { x: rx + 24.0 + btn_w, y: btn_y, w: btn_w, h: btn_h };
+    d2d.fill_round_rect(b2.x, b2.y, b2.w, b2.h, 8.0, WATER_BG);
+    d2d.draw_round_rect(b2.x, b2.y, b2.w, b2.h, 8.0, WATER_CYAN, 1.0);
+    d2d.draw_text("+500 ml Bottle", b2.x, b2.y, b2.w, b2.h, WATER_CYAN, &d2d.font_small, 1);
+    hits.push(b2, UiAction::WaterDrinkBottle);
+
+    // Button 3: Snooze 30m
+    let btn_y2 = btn_y + 36.0;
+    let b3 = Rect { x: rx + 16.0, y: btn_y2, w: btn_w, h: btn_h };
+    d2d.fill_round_rect(b3.x, b3.y, b3.w, b3.h, 8.0, TRACK_BG);
+    d2d.draw_round_rect(b3.x, b3.y, b3.w, b3.h, 8.0, BORDER_SUBTLE, 1.0);
+    d2d.draw_text("Snooze 30m", b3.x, b3.y, b3.w, b3.h, TEXT_SECONDARY, &d2d.font_small, 1);
+    hits.push(b3, UiAction::WaterSnooze(30));
+
+    // Button 4: Reset Today
+    let b4 = Rect { x: rx + 24.0 + btn_w, y: btn_y2, w: btn_w, h: btn_h };
+    d2d.fill_round_rect(b4.x, b4.y, b4.w, b4.h, 8.0, TRACK_BG);
+    d2d.draw_round_rect(b4.x, b4.y, b4.w, b4.h, 8.0, BORDER_SUBTLE, 1.0);
+    d2d.draw_text("Reset Today", b4.x, b4.y, b4.w, b4.h, TEXT_MUTED, &d2d.font_small, 1);
+    hits.push(b4, UiAction::WaterResetDay);
+}
+
+fn draw_widgets_tab(
+    d2d: &D2dRenderer,
+    data: &ShellData<'_>,
+    bx: f32,
+    by: f32,
+    bw: f32,
+    bh: f32,
+    hits: &mut UiHitMap,
+) {
+    let card_pad = 12.0;
+    let card_w = (bw - card_pad) * 0.5;
+
+    // Left Widget: World Clock & Audio Visualizer
+    d2d.fill_round_rect(bx, by, card_w, bh, 14.0, CARD_BG);
+    d2d.draw_round_rect(bx, by, card_w, bh, 14.0, BORDER_SUBTLE, 1.0);
+
+    d2d.draw_text("Clock & Audio", bx + 16.0, by + 12.0, card_w - 32.0, 20.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+    let clock_str = local_clock_hhmm();
+    d2d.draw_text(&clock_str, bx + 16.0, by + 34.0, card_w - 32.0, 36.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+
+    // Spectrum bars at bottom of widget
+    let bars_y = by + bh - 38.0;
+    let phase = data.media.live_position_secs() as f32;
+    let num_bars = 16;
+    let bar_w = (card_w - 32.0) / (num_bars as f32);
+    for i in 0..num_bars {
+        let amp = if data.media.is_playing {
+            3.0 + ((phase * 4.8 + (i as f32) * 0.65).sin().abs()) * 22.0
+        } else {
+            3.0
+        };
+        let bxx = bx + 16.0 + (i as f32) * bar_w;
+        let col = if data.media.is_playing { SKY } else { TEXT_MUTED };
+        d2d.fill_round_rect(bxx, bars_y + 24.0 - amp, bar_w - 2.5, amp, 1.2, col);
+    }
+
+    // Right Widget: Battery & Quick HUD
+    let rx = bx + card_w + card_pad;
+    d2d.fill_round_rect(rx, by, card_w, bh, 14.0, CARD_BG);
+    d2d.draw_round_rect(rx, by, card_w, bh, 14.0, BORDER_SUBTLE, 1.0);
+
+    d2d.draw_text("System Status", rx + 16.0, by + 12.0, card_w - 32.0, 20.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+
+    if let Some((pct, charging)) = battery_percent() {
+        let bcol = if charging { EMERALD } else if pct <= 20 { ROSE } else { SKY };
+        d2d.draw_text(
+            &format!("Battery: {pct}% {}", if charging { "⚡ (Charging)" } else { "" }),
+            rx + 16.0,
+            by + 36.0,
+            card_w - 32.0,
+            20.0,
+            bcol,
+            &d2d.font_small,
+            0,
+        );
+        d2d.fill_round_rect(rx + 16.0, by + 58.0, card_w - 32.0, 8.0, 4.0, TRACK_BG);
+        d2d.fill_round_rect(rx + 16.0, by + 58.0, (card_w - 32.0) * (pct as f32 / 100.0), 8.0, 4.0, bcol);
+    } else {
+        d2d.draw_text("Desktop PC (AC Power)", rx + 16.0, by + 36.0, card_w - 32.0, 20.0, TEXT_SECONDARY, &d2d.font_small, 0);
+    }
+
+    d2d.draw_text(
+        &format!("Master Volume: {:.0}%", data.master_vol * 100.0),
+        rx + 16.0,
+        by + 76.0,
+        card_w - 32.0,
+        18.0,
+        TEXT_SECONDARY,
+        &d2d.font_small,
+        0,
+    );
+    draw_slider(
+        d2d,
+        Rect {
+            x: rx + 16.0,
+            y: by + 96.0,
+            w: card_w - 32.0,
+            h: 12.0,
+        },
+        data.master_vol,
+        PILL_WHITE,
+        1,
+        0,
+        hits,
+    );
+}
 fn draw_music_tab(
     d2d: &D2dRenderer,
     data: &ShellData<'_>,
@@ -2204,4 +2463,113 @@ fn draw_cc_slider(
     );
     d2d.draw_round_rect(r.x, r.y, r.w, r.h, r.h * 0.5, BORDER_SUBTLE, 1.0);
     hits.push_slider(r, kind, id);
+}
+
+fn draw_settings_tab(
+    d2d: &D2dRenderer,
+    cfg: &AppConfig,
+    data: &ShellData<'_>,
+    bx: f32,
+    by: f32,
+    bw: f32,
+    _bh: f32,
+    hits: &mut UiHitMap,
+) {
+    let col_w = (bw - 14.0) * 0.5;
+    let card_h = 92.0;
+
+    // Card 1: Appearance & Open Mode
+    let c1_x = bx;
+    let c1_y = by;
+    d2d.fill_round_rect(c1_x, c1_y, col_w, card_h, 14.0, CARD_BG);
+    d2d.draw_round_rect(c1_x, c1_y, col_w, card_h, 14.0, BORDER_SUBTLE, 1.0);
+    d2d.draw_text("Open the Notch", c1_x + 14.0, c1_y + 10.0, col_w - 28.0, 18.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+    d2d.draw_text("Hover (130ms) or Click to expand", c1_x + 14.0, c1_y + 28.0, col_w - 28.0, 16.0, TEXT_MUTED, &d2d.font_small, 0);
+
+    let p1 = Rect { x: c1_x + 14.0, y: c1_y + 50.0, w: (col_w - 36.0) * 0.5, h: 28.0 };
+    let p2 = Rect { x: c1_x + 22.0 + p1.w, y: c1_y + 50.0, w: (col_w - 36.0) * 0.5, h: 28.0 };
+    d2d.fill_round_rect(p1.x, p1.y, p1.w, p1.h, 14.0, if !cfg.open_click { TAB_ACTIVE } else { TRACK_BG });
+    d2d.draw_round_rect(p1.x, p1.y, p1.w, p1.h, 14.0, if !cfg.open_click { BORDER_SPECULAR } else { BORDER_SUBTLE }, 1.0);
+    d2d.draw_text("Hover", p1.x, p1.y, p1.w, p1.h, if !cfg.open_click { PILL_WHITE } else { TEXT_SECONDARY }, &d2d.font_small, 1);
+    hits.push(p1, UiAction::ToggleOpenClick);
+
+    d2d.fill_round_rect(p2.x, p2.y, p2.w, p2.h, 14.0, if cfg.open_click { TAB_ACTIVE } else { TRACK_BG });
+    d2d.draw_round_rect(p2.x, p2.y, p2.w, p2.h, 14.0, if cfg.open_click { BORDER_SPECULAR } else { BORDER_SUBTLE }, 1.0);
+    d2d.draw_text("Click", p2.x, p2.y, p2.w, p2.h, if cfg.open_click { PILL_WHITE } else { TEXT_SECONDARY }, &d2d.font_small, 1);
+    hits.push(p2, UiAction::ToggleOpenClick);
+
+    // Card 2: Animation Speed
+    let c2_x = bx + col_w + 14.0;
+    let c2_y = by;
+    d2d.fill_round_rect(c2_x, c2_y, col_w, card_h, 14.0, CARD_BG);
+    d2d.draw_round_rect(c2_x, c2_y, col_w, card_h, 14.0, BORDER_SUBTLE, 1.0);
+    d2d.draw_text("Animation Speed", c2_x + 14.0, c2_y + 10.0, col_w - 28.0, 18.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+    d2d.draw_text("Physics spring damping & stiffness", c2_x + 14.0, c2_y + 28.0, col_w - 28.0, 16.0, TEXT_MUTED, &d2d.font_small, 0);
+
+    let a1 = Rect { x: c2_x + 14.0, y: c2_y + 50.0, w: (col_w - 36.0) * 0.5, h: 28.0 };
+    let a2 = Rect { x: c2_x + 22.0 + a1.w, y: c2_y + 50.0, w: (col_w - 36.0) * 0.5, h: 28.0 };
+    d2d.fill_round_rect(a1.x, a1.y, a1.w, a1.h, 14.0, if !cfg.fast_animation { TAB_ACTIVE } else { TRACK_BG });
+    d2d.draw_round_rect(a1.x, a1.y, a1.w, a1.h, 14.0, if !cfg.fast_animation { BORDER_SPECULAR } else { BORDER_SUBTLE }, 1.0);
+    d2d.draw_text("Normal", a1.x, a1.y, a1.w, a1.h, if !cfg.fast_animation { PILL_WHITE } else { TEXT_SECONDARY }, &d2d.font_small, 1);
+    hits.push(a1, UiAction::ToggleFastAnimation);
+
+    d2d.fill_round_rect(a2.x, a2.y, a2.w, a2.h, 14.0, if cfg.fast_animation { TAB_ACTIVE } else { TRACK_BG });
+    d2d.draw_round_rect(a2.x, a2.y, a2.w, a2.h, 14.0, if cfg.fast_animation { BORDER_SPECULAR } else { BORDER_SUBTLE }, 1.0);
+    d2d.draw_text("Fast", a2.x, a2.y, a2.w, a2.h, if cfg.fast_animation { PILL_WHITE } else { TEXT_SECONDARY }, &d2d.font_small, 1);
+    hits.push(a2, UiAction::ToggleFastAnimation);
+
+    // Card 3: Status Ring on Notch
+    let c3_x = bx;
+    let c3_y = by + card_h + 10.0;
+    d2d.fill_round_rect(c3_x, c3_y, col_w, card_h, 14.0, CARD_BG);
+    d2d.draw_round_rect(c3_x, c3_y, col_w, card_h, 14.0, BORDER_SUBTLE, 1.0);
+    d2d.draw_text("Status Ring", c3_x + 14.0, c3_y + 10.0, col_w - 28.0, 18.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+    d2d.draw_text("Ring around mascot on notch", c3_x + 14.0, c3_y + 28.0, col_w - 28.0, 16.0, TEXT_MUTED, &d2d.font_small, 0);
+
+    let ring_w = (col_w - 42.0) / 3.0;
+    for i in 0..3 {
+        let rr = Rect { x: c3_x + 14.0 + (i as f32) * (ring_w + 7.0), y: c3_y + 50.0, w: ring_w, h: 28.0 };
+        let active = cfg.status_ring == i as u8;
+        d2d.fill_round_rect(rr.x, rr.y, rr.w, rr.h, 14.0, if active { TAB_ACTIVE } else { TRACK_BG });
+        d2d.draw_round_rect(rr.x, rr.y, rr.w, rr.h, 14.0, if active { BORDER_SPECULAR } else { BORDER_SUBTLE }, 1.0);
+        let lbl = match i { 0 => "Water", 1 => "Tasks", _ => "Off" };
+        d2d.draw_text(lbl, rr.x, rr.y, rr.w, rr.h, if active { PILL_WHITE } else { TEXT_SECONDARY }, &d2d.font_small, 1);
+        hits.push(rr, UiAction::CycleStatusRing);
+    }
+
+    // Card 4: Daily Hydration Goal
+    let c4_x = bx + col_w + 14.0;
+    let c4_y = by + card_h + 10.0;
+    d2d.fill_round_rect(c4_x, c4_y, col_w, card_h, 14.0, CARD_BG);
+    d2d.draw_round_rect(c4_x, c4_y, col_w, card_h, 14.0, BORDER_SUBTLE, 1.0);
+    d2d.draw_text("Daily Hydration Goal", c4_x + 14.0, c4_y + 10.0, col_w - 28.0, 18.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+    d2d.draw_text(&format!("Current goal: {} ml", data.water.goal_ml), c4_x + 14.0, c4_y + 28.0, col_w - 28.0, 16.0, TEXT_MUTED, &d2d.font_small, 0);
+
+    let goals = [1500u32, 2000, 2500, 3000];
+    let gw = (col_w - 49.0) / 4.0;
+    for (i, &g) in goals.iter().enumerate() {
+        let gr = Rect { x: c4_x + 14.0 + (i as f32) * (gw + 7.0), y: c4_y + 50.0, w: gw, h: 28.0 };
+        let active = data.water.goal_ml == g;
+        d2d.fill_round_rect(gr.x, gr.y, gr.w, gr.h, 14.0, if active { TAB_ACTIVE } else { TRACK_BG });
+        d2d.draw_round_rect(gr.x, gr.y, gr.w, gr.h, 14.0, if active { BORDER_SPECULAR } else { BORDER_SUBTLE }, 1.0);
+        let lbl = match g { 1500 => "1.5L", 2000 => "2.0L", 2500 => "2.5L", _ => "3.0L" };
+        d2d.draw_text(lbl, gr.x, gr.y, gr.w, gr.h, if active { PILL_WHITE } else { TEXT_SECONDARY }, &d2d.font_small, 1);
+        hits.push(gr, UiAction::SetWaterGoal(g));
+    }
+
+    // Card 5: Bottom About & System Strip
+    let c5_y = by + (card_h + 10.0) * 2.0;
+    let c5_h = 58.0;
+    d2d.fill_round_rect(bx, c5_y, bw, c5_h, 14.0, TRACK_BG);
+    d2d.draw_round_rect(bx, c5_y, bw, c5_h, 14.0, BORDER_SUBTLE, 1.0);
+
+    d2d.draw_text("Nusa Dynamic Island for Windows", bx + 16.0, c5_y + 10.0, bw - 200.0, 18.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+    d2d.draw_text("Pure Rust 1.100 + Direct2D / LRCLIB — 100% 1:1 replica of citoxstd.Nusa", bx + 16.0, c5_y + 28.0, bw - 200.0, 16.0, TEXT_MUTED, &d2d.font_small, 0);
+
+    // Chimes toggle button on the right
+    let chime_r = Rect { x: bx + bw - 150.0, y: c5_y + 14.0, w: 136.0, h: 30.0 };
+    d2d.fill_round_rect(chime_r.x, chime_r.y, chime_r.w, chime_r.h, 15.0, if cfg.chimes_enabled { TAB_ACTIVE } else { SURFACE });
+    d2d.draw_round_rect(chime_r.x, chime_r.y, chime_r.w, chime_r.h, 15.0, if cfg.chimes_enabled { BORDER_SPECULAR } else { BORDER_SUBTLE }, 1.0);
+    d2d.draw_text(if cfg.chimes_enabled { "Chimes: On" } else { "Chimes: Muted" }, chime_r.x, chime_r.y, chime_r.w, chime_r.h, if cfg.chimes_enabled { PILL_WHITE } else { TEXT_MUTED }, &d2d.font_small, 1);
+    hits.push(chime_r, UiAction::ToggleChimes);
 }

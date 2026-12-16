@@ -111,6 +111,13 @@ impl TaskManager {
             .collect();
         let path = app_data_dir().join("tasks.json");
         let _ = fs::write(path, json_mini::to_string_pretty(&JsonVal::Arr(arr)));
+
+        let mut lines = Vec::new();
+        for t in &self.items {
+            let mark = if t.done { "x" } else { " " };
+            lines.push(format!("[{}] {}", mark, t.title));
+        }
+        let _ = fs::write(app_data_dir().join("tasks.txt"), lines.join("\n"));
     }
 
     pub fn add_quick(&mut self, raw: &str) {

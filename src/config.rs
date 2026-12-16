@@ -75,6 +75,14 @@ pub struct AppConfig {
     pub hover_collapse_delay_ms: u64,
     pub peek_duration_ms: u64,
     pub mascot_idle_secs: u64,
+    pub open_click: bool,
+    pub fast_animation: bool,
+    pub status_ring: u8, // 0 = Water, 1 = Tasks, 2 = Off
+    pub chimes_enabled: bool,
+    pub daily_goal_ml: u32,
+    pub bottle_size_ml: u32,
+    pub pomodoro_focus_mins: u32,
+    pub pomodoro_short_break_mins: u32,
     pub discord_mute_hotkey: String,
     pub discord_deafen_hotkey: String,
 }
@@ -94,13 +102,21 @@ impl Default for AppConfig {
             minimal_height: 10.0,
             peek_width: 376.0,
             peek_height: 62.0,
-            expanded_width: 560.0,
-            expanded_height: 304.0,
+            expanded_width: 600.0,
+            expanded_height: 380.0,
             top_margin_px: 6.0,
-            hover_expand_delay_ms: 240,
-            hover_collapse_delay_ms: 360,
+            hover_expand_delay_ms: 130,
+            hover_collapse_delay_ms: 260,
             peek_duration_ms: 2500,
-            mascot_idle_secs: 18,
+            mascot_idle_secs: 40,
+            open_click: false,
+            fast_animation: false,
+            status_ring: 0,
+            chimes_enabled: true,
+            daily_goal_ml: 2000,
+            bottle_size_ml: 500,
+            pomodoro_focus_mins: 25,
+            pomodoro_short_break_mins: 5,
             discord_mute_hotkey: "Ctrl+Shift+M".into(),
             discord_deafen_hotkey: "Ctrl+Shift+D".into(),
         }
@@ -153,6 +169,30 @@ impl AppConfig {
         if let Some(s) = map.get("discord_deafen_hotkey").and_then(JsonVal::as_str) {
             cfg.discord_deafen_hotkey = s.to_string();
         }
+        if let Some(b) = map.get("open_click").and_then(JsonVal::as_bool) {
+            cfg.open_click = b;
+        }
+        if let Some(b) = map.get("fast_animation").and_then(JsonVal::as_bool) {
+            cfg.fast_animation = b;
+        }
+        if let Some(n) = map.get("status_ring").and_then(JsonVal::as_f64) {
+            cfg.status_ring = n as u8;
+        }
+        if let Some(b) = map.get("chimes_enabled").and_then(JsonVal::as_bool) {
+            cfg.chimes_enabled = b;
+        }
+        if let Some(n) = map.get("daily_goal_ml").and_then(JsonVal::as_f64) {
+            cfg.daily_goal_ml = n as u32;
+        }
+        if let Some(n) = map.get("bottle_size_ml").and_then(JsonVal::as_f64) {
+            cfg.bottle_size_ml = n as u32;
+        }
+        if let Some(n) = map.get("pomodoro_focus_mins").and_then(JsonVal::as_f64) {
+            cfg.pomodoro_focus_mins = n as u32;
+        }
+        if let Some(n) = map.get("pomodoro_short_break_mins").and_then(JsonVal::as_f64) {
+            cfg.pomodoro_short_break_mins = n as u32;
+        }
         cfg
     }
 
@@ -180,6 +220,14 @@ impl AppConfig {
             "peek_duration_ms".into(),
             JsonVal::Num(self.peek_duration_ms as f64),
         );
+        map.insert("open_click".into(), JsonVal::Bool(self.open_click));
+        map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
+        map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
+        map.insert("chimes_enabled".into(), JsonVal::Bool(self.chimes_enabled));
+        map.insert("daily_goal_ml".into(), JsonVal::Num(self.daily_goal_ml as f64));
+        map.insert("bottle_size_ml".into(), JsonVal::Num(self.bottle_size_ml as f64));
+        map.insert("pomodoro_focus_mins".into(), JsonVal::Num(self.pomodoro_focus_mins as f64));
+        map.insert("pomodoro_short_break_mins".into(), JsonVal::Num(self.pomodoro_short_break_mins as f64));
         map.insert(
             "discord_mute_hotkey".into(),
             JsonVal::Str(self.discord_mute_hotkey.clone()),
@@ -190,5 +238,16 @@ impl AppConfig {
         );
         let path = app_data_dir().join("config.json");
         let _ = fs::write(path, json_mini::to_string_pretty(&JsonVal::Obj(map)));
+
+        // Also write Nusa-compatible settings.txt
+        let txt = format!(
+            "todo_ordered=1\nopen_click={}\nfast_animation={}\nstatus_ring={}\nglass=1\nmascot={}\nhide_fullscreen={}\n",
+            if self.open_click { 1 } else { 0 },
+            if self.fast_animation { 1 } else { 0 },
+            self.status_ring,
+            if self.mascot_enabled { 1 } else { 0 },
+            if self.hide_in_fullscreen { 1 } else { 0 },
+        );
+        let _ = fs::write(app_data_dir().join("settings.txt"), txt);
     }
 }

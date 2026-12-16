@@ -41,13 +41,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, KillTimer, LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage,
     RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
-    GWL_EXSTYLE, HMENU, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, MA_ACTIVATE, MA_NOACTIVATE,
+    GWL_EXSTYLE, HMENU, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, MA_ACTIVATE, MA_NOACTIVATE,
     MB_ICONINFORMATION, MB_OK, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
     SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE,
     WDA_NONE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE,
     WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_TIMER,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_TIMER,
     WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -67,6 +67,7 @@ use crate::modules::shelf::FileShelf;
 use crate::modules::shortcuts::ShortcutManager;
 use crate::modules::system_events::SystemEventMonitor;
 use crate::modules::tasks::{TaskFilter, TaskManager};
+use crate::modules::water::WaterTracker;
 use crate::modules::timer::TimerState;
 use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, NotchState, NotchStateMachine};
@@ -77,6 +78,7 @@ const TIMER_SLOW_ID: usize = 2;
 const HOTKEY_TOGGLE_HIDE: i32 = 1;
 const HOTKEY_SEARCH: i32 = 2;
 const WM_TRAY: u32 = WM_APP + 1;
+const WM_ANIM_TICK: u32 = WM_APP + 2;
 
 const IDM_TOGGLE: usize = 1001;
 const IDM_AUTOSTART: usize = 1002;
@@ -86,6 +88,7 @@ const IDM_STYLE_TOGGLE: usize = 1005;
 const IDM_PRIVACY: usize = 1006;
 const IDM_ABOUT: usize = 1007;
 const IDM_EXIT: usize = 1008;
+const IDM_SETTINGS: usize = 1009;
 
 thread_local! {
     static ACTIVE_WINDOW: RefCell<Option<Rc<RefCell<WindowInner>>>> = const { RefCell::new(None) };
@@ -117,6 +120,7 @@ struct WindowInner {
     shortcuts: ShortcutManager,
     shelf: FileShelf,
     clipboard: ClipboardHistory,
+    water: WaterTracker,
 
     media_snap: MediaSnapshot,
     lyrics_res: LyricsResult,
@@ -285,6 +289,7 @@ impl NotchWindow {
             shortcuts: ShortcutManager::load(),
             shelf: FileShelf::default(),
             clipboard: ClipboardHistory::default(),
+            water: WaterTracker::load(),
             media_snap: MediaSnapshot::default(),
             lyrics_res: LyricsResult::default(),
             lyrics_tx,
@@ -393,7 +398,7 @@ impl WindowInner {
     }
 
     fn sync_backdrop(&self) {
-        if !self.cfg.dual_hwnd_glass || self.sm.state == NotchState::Hidden {
+        if !self.cfg.dual_hwnd_glass || self.sm.state != NotchState::Expanded {
             unsafe {
                 let _ = ShowWindow(self.backdrop_hwnd, SW_HIDE);
             }
@@ -453,6 +458,7 @@ impl WindowInner {
             shortcuts: &self.shortcuts.items,
             shelf: &self.shelf.items,
             clips: &self.clipboard.entries,
+            water: &self.water.state,
         };
         self.d2d.begin_draw();
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, cw, &mut self.hits);
@@ -464,6 +470,11 @@ impl WindowInner {
         self.set_anim_timer(out.needs_timer);
         if out.needs_repaint {
             self.sync_geometry_and_paint();
+            if out.needs_timer {
+                unsafe {
+                    let _ = PostMessageW(Some(self.hwnd), WM_ANIM_TICK, WPARAM(0), LPARAM(0));
+                }
+            }
         }
     }
 
@@ -587,7 +598,7 @@ impl WindowInner {
                 self.sm.expand(tab, &self.cfg);
                 if matches!(
                     tab,
-                    ExpandedTab::Media | ExpandedTab::Audio | ExpandedTab::Home
+                    ExpandedTab::Media | ExpandedTab::HUD | ExpandedTab::Today
                 ) {
                     self.refresh_heavy();
                 }
@@ -711,6 +722,57 @@ impl WindowInner {
                     self.clipboard.copy_to_clipboard(self.hwnd, &c.text);
                 }
             }
+            UiAction::WaterAdd(ml) => {
+                self.water.add_drink(ml);
+                self.sm.trigger_peek(
+                    "Hydration Logged",
+                    format!("+{} ml recorded! Daily: {}/{} ml", ml, self.water.state.taken_ml, self.water.state.goal_ml),
+                    &self.cfg,
+                );
+            }
+            UiAction::WaterDrinkBottle => {
+                self.water.drink_bottle();
+                self.sm.trigger_peek(
+                    "Bottle Drank",
+                    format!("+{} ml bottle logged! Daily: {}/{} ml", self.water.state.bottle_ml, self.water.state.taken_ml, self.water.state.goal_ml),
+                    &self.cfg,
+                );
+            }
+            UiAction::WaterResetDay => {
+                self.water.reset_day();
+            }
+            UiAction::WaterSnooze(mins) => {
+                self.water.snooze(mins);
+                self.sm.collapse(&self.cfg);
+            }
+            UiAction::ToggleOpenClick => {
+                self.cfg.open_click = !self.cfg.open_click;
+                self.cfg.save();
+            }
+            UiAction::ToggleFastAnimation => {
+                self.cfg.fast_animation = !self.cfg.fast_animation;
+                self.cfg.save();
+            }
+            UiAction::CycleStatusRing => {
+                self.cfg.status_ring = (self.cfg.status_ring + 1) % 3;
+                self.cfg.save();
+            }
+            UiAction::ToggleChimes => {
+                self.cfg.chimes_enabled = !self.cfg.chimes_enabled;
+                self.cfg.save();
+            }
+            UiAction::SetWaterGoal(g) => {
+                self.water.state.goal_ml = g;
+                self.water.save();
+                self.cfg.daily_goal_ml = g;
+                self.cfg.save();
+            }
+            UiAction::SetBottleSize(b) => {
+                self.water.state.bottle_ml = b;
+                self.water.save();
+                self.cfg.bottle_size_ml = b;
+                self.cfg.save();
+            }
         }
         self.tick();
         self.sync_geometry_and_paint();
@@ -757,6 +819,7 @@ impl WindowInner {
     fn show_tray_menu(&self) {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
+            let _ = AppendMenuW(menu, MF_STRING, IDM_SETTINGS, w!("Settings..."));
             let _ = AppendMenuW(menu, MF_STRING, IDM_TOGGLE, w!("Expand / Collapse Notch"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(
@@ -865,6 +928,16 @@ fn primary_monitor_rect() -> RECT {
     }
 }
 
+fn play_chime() {
+    unsafe {
+        let _ = windows::Win32::Media::Audio::PlaySoundW(
+            windows::core::w!("Notification.Default"),
+            None,
+            windows::Win32::Media::Audio::SND_ALIAS | windows::Win32::Media::Audio::SND_ASYNC,
+        );
+    }
+}
+
 fn is_autostart_enabled() -> bool {
     unsafe {
         let mut key = Default::default();
@@ -949,6 +1022,41 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     };
 
     match msg {
+        WM_ANIM_TICK => {
+            if w.anim_active {
+                w.tick();
+            }
+            LRESULT(0)
+        }
+        WM_NCHITTEST => {
+            let x_screen = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y_screen = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+
+            if w.sm.state == NotchState::Hidden {
+                return LRESULT(HTTRANSPARENT as isize);
+            }
+
+            let mut win_rc = RECT::default();
+            if GetWindowRect(hwnd, &mut win_rc).is_ok() {
+                let px = (x_screen - win_rc.left) as f32 / w.dpi_scale;
+                let py = (y_screen - win_rc.top) as f32 / w.dpi_scale;
+
+                let (cw, _) = w.canvas_dip();
+                let w_val = w.sm.width.value;
+                let h_val = w.sm.height.value;
+                let pill_x = (cw - w_val) * 0.5;
+                let pill_y = w.sm.top_offset.value;
+
+                let pad = 3.0;
+                if px >= pill_x - pad && px <= pill_x + w_val + pad && py >= pill_y - pad && py <= pill_y + h_val + pad {
+                    LRESULT(HTCLIENT as isize)
+                } else {
+                    LRESULT(HTTRANSPARENT as isize)
+                }
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
         WM_MOUSEACTIVATE => LRESULT(if w.focused_input.is_some() {
             MA_ACTIVATE as isize
         } else {
@@ -977,6 +1085,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             let px = ((lparam.0 & 0xFFFF) as i16) as f32 / w.dpi_scale;
             let py = (((lparam.0 >> 16) & 0xFFFF) as i16) as f32 / w.dpi_scale;
+            let (cw, _) = w.canvas_dip();
+            w.sm.update_cursor_look(px, cw * 0.5);
             let cfg = w.cfg.clone();
             w.sm.on_hover_change(true, &cfg);
             let hovered = w.hits.update_hover(px, py);
@@ -988,6 +1098,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_MOUSELEAVE => {
             w.tracking_mouse = false;
+            w.sm.look_x = 0.0;
             w.hits.hovered_idx = None;
             let cfg = w.cfg.clone();
             w.sm.on_hover_change(false, &cfg);
@@ -1076,16 +1187,31 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if wparam.0 == TIMER_ANIM_ID {
                 w.tick();
             } else if wparam.0 == TIMER_SLOW_ID {
+                if w.water.should_remind() {
+                    let cfg = w.cfg.clone();
+                    w.sm.trigger_peek("Time to Drink", "Stay hydrated! Take a sip of water.", &cfg);
+                    w.water.snooze(45);
+                    w.tick();
+                    if cfg.chimes_enabled {
+                        play_chime();
+                    }
+                }
                 if let Some(due_title) = w.tasks.pop_due_reminder() {
                     let cfg = w.cfg.clone();
                     w.sm.trigger_peek("Task Reminder", due_title, &cfg);
                     w.tick();
+                    if cfg.chimes_enabled {
+                        play_chime();
+                    }
                 }
                 if w.timer.tick() {
                     let cfg = w.cfg.clone();
                     let lbl = w.timer.label.clone();
-                    w.sm.trigger_peek("Timer Done", lbl, &cfg);
+                    w.sm.trigger_peek("Focus Done", format!("{lbl} complete! Take a break."), &cfg);
                     w.tick();
+                    if cfg.chimes_enabled {
+                        play_chime();
+                    }
                 }
                 let (v, _) = w.audio.get_master_volume();
                 if let Some((pt, ps)) = w.sys_events.poll(v) {
@@ -1116,7 +1242,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 w.sync_geometry_and_paint();
             } else if wparam.0 == HOTKEY_SEARCH as usize {
                 w.sm.manual_hidden = false;
-                w.sm.expand(ExpandedTab::Home, &cfg);
+                w.sm.expand(ExpandedTab::Today, &cfg);
                 w.tick();
                 w.set_smart_focus(Some(0));
             }
@@ -1128,6 +1254,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_COMMAND => {
             match wparam.0 & 0xFFFF {
+                IDM_SETTINGS => w.handle_action(UiAction::SelectTab(ExpandedTab::Settings)),
                 IDM_TOGGLE => w.handle_action(UiAction::ToggleExpand),
                 IDM_AUTOSTART => toggle_autostart(),
                 IDM_MASCOT => w.handle_action(UiAction::ToggleMascot),

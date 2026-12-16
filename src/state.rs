@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use std::time::Instant;
 
 use crate::config::{AppConfig, NotchStyle};
@@ -12,38 +14,40 @@ pub enum NotchState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExpandedTab {
-    Home,
+    Today,
     Media,
-    Audio,
-    Tasks,
-    Calendar,
+    Widgets,
+    Water,
     Timer,
-    Apps,
+    Tasks,
     Shelf,
+    HUD,
+    Settings,
 }
 
 impl ExpandedTab {
     pub const ALL: [Self; 8] = [
-        Self::Home,
+        Self::Today,
         Self::Media,
-        Self::Audio,
-        Self::Tasks,
-        Self::Calendar,
+        Self::Widgets,
+        Self::Water,
         Self::Timer,
-        Self::Apps,
+        Self::Tasks,
         Self::Shelf,
+        Self::HUD,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Home => "Home",
+            Self::Today => "Today",
             Self::Media => "Music",
-            Self::Audio => "HUD",
+            Self::Widgets => "Widgets",
+            Self::Water => "Water",
+            Self::Timer => "Focus",
             Self::Tasks => "Tasks",
-            Self::Calendar => "Cal",
-            Self::Timer => "Timer",
-            Self::Apps => "Apps",
             Self::Shelf => "Shelf",
+            Self::HUD => "HUD",
+            Self::Settings => "Settings",
         }
     }
 }
@@ -79,16 +83,25 @@ impl SpringValue {
     }
 
     pub fn is_moving(&self) -> bool {
-        (self.value - self.target).abs() > 0.25 || self.velocity.abs() > 0.5
+        (self.value - self.target).abs() > 0.08 || self.velocity.abs() > 0.15
     }
 
-    pub fn step(&mut self, dt: f32) -> bool {
+    pub fn step(&mut self, dt: f32, fast: bool) -> bool {
         let dt = dt.clamp(0.001, 0.05);
-        let stiffness = 340.0_f32;
-        let damping = 32.0_f32;
-        let accel = stiffness * (self.target - self.value) - damping * self.velocity;
-        self.velocity += accel * dt;
-        self.value += self.velocity * dt;
+        let (stiffness, damping) = if fast {
+            (540.0_f32, 48.0_f32)
+        } else {
+            (380.0_f32, 38.0_f32)
+        };
+        let sub_dt = 0.004166_f32;
+        let mut remaining = dt;
+        while remaining > 0.0 {
+            let step_dt = remaining.min(sub_dt);
+            let accel = stiffness * (self.target - self.value) - damping * self.velocity;
+            self.velocity += accel * step_dt;
+            self.value += self.velocity * step_dt;
+            remaining -= step_dt;
+        }
 
         if !self.is_moving() {
             self.value = self.target;
@@ -126,6 +139,7 @@ pub struct NotchStateMachine {
     pub manual_hidden: bool,
     pub input_focused: bool,
     pub mascot_mood: MascotMood,
+    pub look_x: f32, // -1.0 to 1.0 (relative mouse position)
     pub hover_active: bool,
     hover_since: Option<Instant>,
     leave_since: Option<Instant>,
@@ -139,7 +153,7 @@ impl NotchStateMachine {
         let (w, h, top, rad) = Self::collapsed_targets(cfg);
         Self {
             state: NotchState::Collapsed,
-            active_tab: ExpandedTab::Home,
+            active_tab: ExpandedTab::Today,
             width: SpringValue::new(w),
             height: SpringValue::new(h),
             top_offset: SpringValue::new(top),
@@ -149,7 +163,8 @@ impl NotchStateMachine {
             fullscreen_hidden: false,
             manual_hidden: false,
             input_focused: false,
-            mascot_mood: MascotMood::Clock,
+            mascot_mood: MascotMood::Awake,
+            look_x: 0.0,
             hover_active: false,
             hover_since: None,
             leave_since: None,
@@ -174,7 +189,11 @@ impl NotchStateMachine {
     pub fn apply_targets(&mut self, cfg: &AppConfig) {
         match self.state {
             NotchState::Hidden | NotchState::Collapsed => {
-                let (w, h, top, rad) = Self::collapsed_targets(cfg);
+                let (mut w, mut h, top, rad) = Self::collapsed_targets(cfg);
+                if self.state == NotchState::Collapsed && self.hover_active {
+                    w += 8.0;
+                    h += 2.5;
+                }
                 self.width.set_target(w);
                 self.height.set_target(h);
                 self.top_offset.set_target(top);
@@ -285,7 +304,7 @@ impl NotchStateMachine {
         self.apply_targets(cfg);
     }
 
-    pub fn on_hover_change(&mut self, hovering: bool, _cfg: &AppConfig) {
+    pub fn on_hover_change(&mut self, hovering: bool, cfg: &AppConfig) {
         self.hover_active = hovering;
         let now = Instant::now();
         if hovering {
@@ -293,9 +312,7 @@ impl NotchStateMachine {
             if self.state == NotchState::Collapsed && self.hover_since.is_none() {
                 self.hover_since = Some(now);
             }
-            if self.mascot_mood == MascotMood::Doze {
-                self.mascot_mood = MascotMood::Wave;
-            }
+            self.mascot_mood = MascotMood::Wave;
         } else {
             self.hover_since = None;
             if self.state == NotchState::Expanded
@@ -305,22 +322,39 @@ impl NotchStateMachine {
             {
                 self.leave_since = Some(now);
             }
+            if self.state == NotchState::Collapsed {
+                self.mascot_mood = MascotMood::Awake;
+            }
         }
+        self.apply_targets(cfg);
         self.last_interaction = now;
+    }
+
+    pub fn update_cursor_look(&mut self, cursor_x: f32, notch_center_x: f32) {
+        let diff = ((cursor_x - notch_center_x) / 90.0).clamp(-1.0, 1.0);
+        self.look_x += (diff - self.look_x) * 0.35;
     }
 
     pub fn update_mascot_idle(&mut self, cfg: &AppConfig, has_live_activity: bool) {
         if !cfg.mascot_enabled || has_live_activity || self.state != NotchState::Collapsed {
-            self.mascot_mood = MascotMood::Clock;
+            self.mascot_mood = MascotMood::Awake;
+            return;
+        }
+        if self.hover_active {
+            self.mascot_mood = MascotMood::Wave;
             return;
         }
         let idle = self.last_interaction.elapsed().as_secs();
-        if idle >= cfg.mascot_idle_secs + 12 {
+        if idle >= cfg.mascot_idle_secs {
             self.mascot_mood = MascotMood::Doze;
-        } else if idle >= cfg.mascot_idle_secs {
-            self.mascot_mood = MascotMood::Awake;
         } else {
-            self.mascot_mood = MascotMood::Clock;
+            let elapsed_f = self.last_interaction.elapsed().as_secs_f32();
+            // Natural blink cycle: blinks every 3.6s for 0.18s
+            if (elapsed_f % 3.6) < 0.18 {
+                self.mascot_mood = MascotMood::Blink;
+            } else {
+                self.mascot_mood = MascotMood::Awake;
+            }
         }
     }
 
@@ -342,7 +376,7 @@ impl NotchStateMachine {
             }
         }
 
-        if self.state == NotchState::Collapsed && self.hover_active {
+        if self.state == NotchState::Collapsed && self.hover_active && !cfg.open_click {
             if let Some(since) = self.hover_since {
                 if now.duration_since(since).as_millis() as u64 >= cfg.hover_expand_delay_ms {
                     self.expand(self.active_tab, cfg);
@@ -362,10 +396,11 @@ impl NotchStateMachine {
             }
         }
 
-        let mw = self.width.step(dt);
-        let mh = self.height.step(dt);
-        let mt = self.top_offset.step(dt);
-        let mr = self.corner_radius.step(dt);
+        let fast = cfg.fast_animation;
+        let mw = self.width.step(dt, fast);
+        let mh = self.height.step(dt, fast);
+        let mt = self.top_offset.step(dt, fast);
+        let mr = self.corner_radius.step(dt, fast);
         let anim = mw || mh || mt || mr;
         let pending = self.hover_since.is_some()
             || self.leave_since.is_some()

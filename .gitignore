@@ -5,3 +5,6 @@
 *.pdb
 *.lnk
 .DS_Store
+PROJECT_MEMORY.md
+# Local AI agent files (never commit/distribute)
+CLAUDE.md
