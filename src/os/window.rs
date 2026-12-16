@@ -132,6 +132,8 @@ struct WindowInner {
     focused_input: Option<u8>,
     drag_active: bool,
     sensors: SensorUse,
+    /// Reminders that fired while hidden; shown when the island comes back.
+    missed: Vec<(PeekKind, String, String)>,
     tracking_mouse: bool,
     tray_added: bool,
     tray_icon: HICON,
@@ -284,6 +286,7 @@ impl NotchWindow {
             focused_input: None,
             drag_active: false,
             sensors: SensorUse::default(),
+            missed: Vec::new(),
             tracking_mouse: false,
             tray_added: false,
             tray_icon,
@@ -688,6 +691,17 @@ impl WindowInner {
         }
     }
 
+    /// Shows a reminder now, or keeps it for when the island is visible again.
+    fn important_peek(&mut self, kind: PeekKind, title: String, subtitle: String) {
+        if self.sm.state == NotchState::Hidden {
+            self.missed.retain(|(k, _, _)| *k != kind);
+            self.missed.push((kind, title, subtitle));
+        } else {
+            let cfg = self.cfg.clone();
+            self.sm.show_peek(kind, title, subtitle, &cfg);
+        }
+    }
+
     fn check_fullscreen(&mut self) {
         let fs = self.cfg.hide_in_fullscreen && self.foreground_is_fullscreen();
         let cfg = self.cfg.clone();
@@ -699,6 +713,12 @@ impl WindowInner {
             }
             self.set_visible(false);
         } else if was == NotchState::Hidden {
+            if let Some((kind, title, sub)) = self.missed.pop() {
+                let sub = if self.missed.is_empty() { sub } else { format!("{sub} · +{} more", self.missed.len()) };
+                self.missed.clear();
+                self.sm.show_peek(kind, title, sub, &cfg);
+                self.tick();
+            }
             self.paint();
         }
     }
@@ -971,7 +991,7 @@ impl WindowInner {
             chime = true;
         }
         if let Some(title) = self.tasks.pop_due_reminder() {
-            self.sm.show_peek(PeekKind::Task, "Reminder", title, &cfg);
+            self.important_peek(PeekKind::Task, "Reminder".into(), title);
             chime = true;
         }
         let was_break = self.timer.is_break;
@@ -981,7 +1001,7 @@ impl WindowInner {
             } else {
                 ("Focus session done", "Nice work — take a short break")
             };
-            self.sm.show_peek(PeekKind::Timer, t, s, &cfg);
+            self.important_peek(PeekKind::Timer, t.into(), s.into());
             chime = true;
         }
         if chime && cfg.chimes_enabled && self.sm.state != NotchState::Hidden {
