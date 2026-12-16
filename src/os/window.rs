@@ -1486,6 +1486,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             w.show_tray_menu();
             LRESULT(0)
         }
+        WM_MOUSEWHEEL if matches!(w.sm.state, NotchState::Collapsed | NotchState::Peek) => {
+            // Scroll over the island = volume, like a hardware knob.
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            let v = (w.master_vol + delta * 0.02).clamp(0.0, 1.0);
+            w.audio.set_master_volume(v);
+            w.master_vol = v;
+            if v > 0.0 {
+                w.master_muted = false;
+            }
+            w.vol_suppress_until = Instant::now() + Duration::from_millis(600);
+            let cfg = w.cfg.clone();
+            let muted = w.master_muted;
+            w.sm.show_peek(PeekKind::Volume { level: v, muted }, "Volume", "", &cfg);
+            w.tick();
+            w.paint();
+            LRESULT(0)
+        }
         WM_MOUSEWHEEL if w.sm.state == NotchState::Expanded => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
             let mut pt = POINT {

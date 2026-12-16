@@ -53,6 +53,7 @@ Like **Nusa** (`citoxstd.Nusa` on the Microsoft Store), Windows 11 **Smart App C
 | Expand / collapse | Hover the island (or click, if "Open on hover" is off), `Ctrl + Alt + N` |
 | Hide / show the island | `Ctrl + Alt + D` |
 | Web search | `Ctrl + Alt + Space` |
+| Change volume | Scroll over the collapsed island |
 | Switch tabs | Scroll over the tab bar |
 | Adjust a slider | Drag it, or scroll over it |
 | Pin open | Pin icon in the header |
