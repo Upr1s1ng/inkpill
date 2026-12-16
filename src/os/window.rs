@@ -712,6 +712,20 @@ impl WindowInner {
         }
     }
 
+    /// Shows the latest reminder that fired while the island was hidden.
+    fn replay_missed(&mut self) {
+        if self.sm.state == NotchState::Hidden {
+            return;
+        }
+        if let Some((kind, title, sub)) = self.missed.pop() {
+            let sub = if self.missed.is_empty() { sub } else { format!("{sub} · +{} more", self.missed.len()) };
+            self.missed.clear();
+            let cfg = self.cfg.clone();
+            self.sm.show_peek(kind, title, sub, &cfg);
+            self.tick();
+        }
+    }
+
     fn check_fullscreen(&mut self) {
         let fs = self.cfg.hide_in_fullscreen && self.foreground_is_fullscreen();
         let cfg = self.cfg.clone();
@@ -723,12 +737,7 @@ impl WindowInner {
             }
             self.set_visible(false);
         } else if was == NotchState::Hidden {
-            if let Some((kind, title, sub)) = self.missed.pop() {
-                let sub = if self.missed.is_empty() { sub } else { format!("{sub} · +{} more", self.missed.len()) };
-                self.missed.clear();
-                self.sm.show_peek(kind, title, sub, &cfg);
-                self.tick();
-            }
+            self.replay_missed();
             self.paint();
         }
     }
@@ -1642,6 +1651,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match wparam.0 as i32 {
                 HOTKEY_TOGGLE_HIDE => {
                     w.sm.toggle_manual_hide(&cfg);
+                    w.replay_missed();
                     w.tick();
                     w.paint();
                 }
@@ -1697,6 +1707,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 IDM_HIDE => {
                     let cfg = w.cfg.clone();
                     w.sm.toggle_manual_hide(&cfg);
+                    w.replay_missed();
                     w.tick();
                     w.paint();
                 }
