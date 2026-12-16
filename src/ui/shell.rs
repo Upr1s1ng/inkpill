@@ -205,6 +205,8 @@ pub struct ShellData<'a> {
     pub power: Option<PowerInfo>,
     pub autostart: bool,
     pub scroll: usize,
+    /// Files are being dragged over the island.
+    pub drag_active: bool,
 }
 
 impl ShellData<'_> {
@@ -1165,7 +1167,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
                 d2d.fill_round_rect(rr.x - 6.0, rr.y + 1.0, rr.w + 12.0, rr.h - 2.0, 8.0, rgba(255, 255, 255, 0.05));
             }
             d2d.draw_text(
-                &line.text,
+                if line.text.is_empty() { "♪" } else { &line.text },
                 rr.x,
                 rr.y,
                 rr.w,
@@ -1403,13 +1405,19 @@ fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         button(d2d, hits, Rect::new(left.x + left.w - 66.0, left.y + 8.0, 54.0, 22.0), "Clear", Btn::Secondary, UiAction::ClearShelf);
     }
     let lr = Rect::new(left.x + 8.0, left.y + 38.0, left.w - 16.0, left.h - 46.0);
-    if data.shelf.is_empty() {
-        // Drop zone
+    if data.shelf.is_empty() || data.drag_active {
+        // Drop zone (lit up while files are being dragged over the island)
         let dz = Rect::new(lr.x + 4.0, lr.y, lr.w - 8.0, lr.h - 4.0);
-        d2d.fill_round_rect(dz.x, dz.y, dz.w, dz.h, 14.0, rgba(255, 255, 255, 0.03));
-        d2d.draw_round_rect(dz.x, dz.y, dz.w, dz.h, 14.0, rgba(255, 255, 255, 0.14), 1.2);
-        draw_icon_shelf_folder(d2d, dz.cx(), dz.cy() - 16.0, 11.0, TEXT_MUTED);
-        d2d.draw_text("Drop files on the notch", dz.x, dz.cy() + 2.0, dz.w, 18.0, TEXT_SECONDARY, &d2d.font_small, 1);
+        let (fill, edge, icon, line1) = if data.drag_active {
+            let pulse = 0.5 + 0.5 * (data.anim_t * 4.0).sin();
+            (with_alpha(SKY, 0.10 + 0.05 * pulse), with_alpha(SKY, 0.75), SKY, "Release to add")
+        } else {
+            (rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.14), TEXT_MUTED, "Drop files on the notch")
+        };
+        d2d.fill_round_rect(dz.x, dz.y, dz.w, dz.h, 14.0, fill);
+        d2d.draw_round_rect(dz.x, dz.y, dz.w, dz.h, 14.0, edge, 1.4);
+        draw_icon_shelf_folder(d2d, dz.cx(), dz.cy() - 16.0, 11.0, icon);
+        d2d.draw_text(line1, dz.x, dz.cy() + 2.0, dz.w, 18.0, TEXT_SECONDARY, &d2d.font_small, 1);
         d2d.draw_text("Kept as links — nothing is copied", dz.x, dz.cy() + 20.0, dz.w, 16.0, TEXT_MUTED, &d2d.font_tiny, 1);
     } else {
         let row_h = 32.0;

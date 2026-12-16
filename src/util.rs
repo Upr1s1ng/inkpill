@@ -75,3 +75,26 @@ pub fn fmt_duration(secs: f64) -> String {
         format!("{}:{:02}", s / 60, s % 60)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations() {
+        assert_eq!(fmt_duration(0.0), "0:00");
+        assert_eq!(fmt_duration(65.9), "1:05");
+        assert_eq!(fmt_duration(3725.0), "1:02:05");
+        assert_eq!(fmt_duration(-5.0), "0:00");
+    }
+
+    #[test]
+    fn next_hhmm_is_within_a_day_and_round_trips() {
+        for (h, m) in [(0, 0), (9, 5), (23, 59)] {
+            let (ts, _) = next_local_hhmm(h, m);
+            let now = unix_now();
+            assert!(ts > now && ts <= now + 86_400);
+            assert_eq!(local_hhmm_of(ts), format!("{h:02}:{m:02}"));
+        }
+    }
+}

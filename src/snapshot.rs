@@ -77,11 +77,9 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ..Default::default()
     };
     let now = crate::util::unix_now();
-    let tasks_owned = vec![
-        TaskItem { id: 1, title: "Send the design review notes".into(), done: false, due_label: "15:30".into(), due_ts: Some(now + 3600), reminder_fired: false },
+    let tasks_owned = [TaskItem { id: 1, title: "Send the design review notes".into(), done: false, due_label: "15:30".into(), due_ts: Some(now + 3600), reminder_fired: false },
         TaskItem { id: 2, title: "Call the dentist".into(), done: false, due_label: String::new(), due_ts: None, reminder_fired: false },
-        TaskItem { id: 3, title: "Water the plants".into(), done: true, due_label: String::new(), due_ts: None, reminder_fired: false },
-    ];
+        TaskItem { id: 3, title: "Water the plants".into(), done: true, due_label: String::new(), due_ts: None, reminder_fired: false }];
     let tasks: Vec<&TaskItem> = tasks_owned.iter().collect();
     let mut timer = TimerState::default();
     timer.configure(25, 5);
@@ -130,6 +128,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             power: Some(PowerInfo { has_battery: true, pct: 78, charging: false, ac: false }),
             autostart: true,
             scroll: 0,
+            drag_active: name.contains("drag"),
         };
         let mut hits = UiHitMap::default();
         d2d.begin_draw();
@@ -207,6 +206,13 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.hover_active = true;
         let t = if tab == ExpandedTab::Timer { &timer } else { &stopped };
         render(&format!("tab_{}", tab.label().to_lowercase()), &sm, &cfg, &media, t, true);
+    }
+
+    {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.expand(ExpandedTab::Shelf, &cfg);
+        settle(&mut sm);
+        render("tab_shelf_drag", &sm, &cfg, &media, &stopped, true);
     }
 
     // Expand animation filmstrip (60 fps steps).

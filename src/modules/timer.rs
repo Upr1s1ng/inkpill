@@ -110,7 +110,7 @@ impl TimerState {
         unsafe {
             let lt = GetLocalTime();
             let now_mins = (lt.wHour as u64) * 60 + (lt.wMinute as u64);
-            let add_mins = (self.remaining_secs.ceil() as u64 + 59) / 60;
+            let add_mins = (self.remaining_secs.ceil() as u64).div_ceil(60);
             let done_mins = (now_mins + add_mins) % (24 * 60);
             format!("{:02}:{:02}", done_mins / 60, done_mins % 60)
         }

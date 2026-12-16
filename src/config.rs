@@ -89,6 +89,8 @@ pub struct AppConfig {
     pub hud_enabled: bool,
     /// Peek with album art when the track changes.
     pub media_peek: bool,
+    /// Lyrics panel + collapsed lyric ticker.
+    pub show_lyrics: bool,
 }
 
 impl Default for AppConfig {
@@ -125,6 +127,7 @@ impl Default for AppConfig {
             discord_deafen_hotkey: "Ctrl+Shift+D".into(),
             hud_enabled: true,
             media_peek: true,
+            show_lyrics: true,
         }
     }
 }
@@ -177,6 +180,9 @@ impl AppConfig {
         }
         if let Some(b) = map.get("hud_enabled").and_then(JsonVal::as_bool) {
             cfg.hud_enabled = b;
+        }
+        if let Some(b) = map.get("show_lyrics").and_then(JsonVal::as_bool) {
+            cfg.show_lyrics = b;
         }
         if let Some(b) = map.get("media_peek").and_then(JsonVal::as_bool) {
             cfg.media_peek = b;
@@ -234,6 +240,7 @@ impl AppConfig {
         );
         map.insert("hud_enabled".into(), JsonVal::Bool(self.hud_enabled));
         map.insert("media_peek".into(), JsonVal::Bool(self.media_peek));
+        map.insert("show_lyrics".into(), JsonVal::Bool(self.show_lyrics));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));

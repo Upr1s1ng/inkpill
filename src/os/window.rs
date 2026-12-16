@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
 };
@@ -93,6 +93,9 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_ANIM_TICK: u32 = WM_APP + 2;
 const WM_MEDIA_UPDATE: u32 = WM_APP + 3;
 const WM_BRIGHT_UPDATE: u32 = WM_APP + 4;
+const WM_DRAG_ENTER: u32 = WM_APP + 5;
+const WM_DRAG_LEAVE: u32 = WM_APP + 6;
+const WM_DRAG_DROP: u32 = WM_APP + 7;
 
 const IDM_TOGGLE: usize = 1001;
 const IDM_AUTOSTART: usize = 1002;
@@ -126,6 +129,7 @@ struct WindowInner {
     ambient_active: bool,
     ambient_ms: u32,
     focused_input: Option<u8>,
+    drag_active: bool,
     tracking_mouse: bool,
     tray_added: bool,
     tray_icon: HICON,
@@ -181,11 +185,13 @@ impl NotchWindow {
         }
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            // OLE (not just COM) so the window can be a drag-and-drop target.
+            let _ = OleInitialize(None);
             TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
         }
 
         let cfg = AppConfig::load();
+        let cfg_show_lyrics = cfg.show_lyrics;
         let sm = NotchStateMachine::new(&cfg);
         let hinst = unsafe { GetModuleHandleW(None)? };
         let tray_icon = make_notch_icon();
@@ -232,6 +238,7 @@ impl NotchWindow {
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             }
             DragAcceptFiles(hwnd, true);
+            let _ = RegisterDragDrop(hwnd, &crate::os::drop::DropTarget::create(hwnd, WM_DRAG_ENTER, WM_DRAG_LEAVE, WM_DRAG_DROP));
             let _ = AddClipboardFormatListener(hwnd);
         }
 
@@ -273,6 +280,7 @@ impl NotchWindow {
             ambient_active: false,
             ambient_ms: 33,
             focused_input: None,
+            drag_active: false,
             tracking_mouse: false,
             tray_added: false,
             tray_icon,
@@ -304,7 +312,7 @@ impl NotchWindow {
             lyrics_tx,
             lyrics_rx,
             last_track_key: String::new(),
-            show_lyrics: true,
+            show_lyrics: cfg_show_lyrics,
             master_vol,
             master_muted,
             vol_suppress_until: now,
@@ -341,7 +349,7 @@ impl NotchWindow {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            CoUninitialize();
+            OleUninitialize();
         }
         Ok(())
     }
@@ -401,6 +409,7 @@ impl WindowInner {
                 NotchState::Expanded => match self.sm.active_tab {
                     ExpandedTab::Media | ExpandedTab::Today => playing || self.seek_preview.is_some(),
                     ExpandedTab::Water => true,
+                    ExpandedTab::Shelf => self.drag_active,
                     _ => false,
                 },
                 NotchState::Hidden => false,
@@ -570,6 +579,7 @@ impl WindowInner {
             power: power_info(),
             autostart: self.autostart,
             scroll: self.scroll,
+            drag_active: self.drag_active,
         };
         self.d2d.begin_draw();
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, cw, &mut self.hits);
@@ -811,7 +821,11 @@ impl WindowInner {
             UiAction::MediaNext => self.media.send(MediaCmd::Next),
             UiAction::MediaPrev => self.media.send(MediaCmd::Prev),
             UiAction::MediaCycleSource => self.media.send(MediaCmd::CycleSource),
-            UiAction::MediaToggleLyrics => self.show_lyrics = !self.show_lyrics,
+            UiAction::MediaToggleLyrics => {
+                self.show_lyrics = !self.show_lyrics;
+                self.cfg.show_lyrics = self.show_lyrics;
+                self.cfg.save();
+            }
             UiAction::SeekLyric(ms) => {
                 let secs = ms as f64 / 1000.0;
                 self.media.send(MediaCmd::Seek(secs));
@@ -917,10 +931,10 @@ impl WindowInner {
         self.slow_ticks += 1;
         let cfg = self.cfg.clone();
         self.check_fullscreen();
-        if self.slow_ticks % 2 == 0 {
+        if self.slow_ticks.is_multiple_of(2) {
             self.audio.refresh_device();
         }
-        if self.visible && self.slow_ticks % 5 == 0 {
+        if self.visible && self.slow_ticks.is_multiple_of(5) {
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
@@ -962,7 +976,7 @@ impl WindowInner {
                 SysEvent::CapsLock(_) => {}
             }
         }
-        if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD && self.slow_ticks % 2 == 0 {
+        if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD && self.slow_ticks.is_multiple_of(2) {
             self.app_sessions = self.audio.list_app_sessions();
         }
         let has_live = self.media_snap.is_playing || self.timer.running;
@@ -1130,6 +1144,7 @@ impl WindowInner {
         self.remove_tray_icon();
         unsafe {
             let _ = RemoveClipboardFormatListener(self.hwnd);
+            let _ = RevokeDragDrop(self.hwnd);
             for id in [TIMER_SLOW_ID, TIMER_FAST_ID, TIMER_AMBIENT_ID] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
@@ -1317,6 +1332,34 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             w.handle_media_update();
             LRESULT(0)
         }
+        WM_DRAG_ENTER => {
+            if w.sm.state != NotchState::Hidden {
+                w.drag_active = true;
+                w.select_tab(ExpandedTab::Shelf);
+                let cfg = w.cfg.clone();
+                w.sm.on_hover_change(true, &cfg);
+                w.tick();
+                w.paint();
+            }
+            LRESULT(0)
+        }
+        WM_DRAG_LEAVE | WM_DRAG_DROP => {
+            w.drag_active = false;
+            let paths = crate::os::drop::DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+            if !paths.is_empty() {
+                w.shelf.add_paths(&paths);
+                w.select_tab(ExpandedTab::Shelf);
+            }
+            let cfg = w.cfg.clone();
+            w.sm.on_hover_change(false, &cfg);
+            if msg == WM_DRAG_DROP {
+                // Let the user see what landed before tucking away.
+                w.sm.arm_auto_collapse(Duration::from_millis(2500));
+            }
+            w.tick();
+            w.paint();
+            LRESULT(0)
+        }
         WM_BRIGHT_UPDATE => {
             w.on_brightness_update();
             LRESULT(0)
@@ -1501,11 +1544,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 TIMER_ANIM_ID => w.tick(),
                 TIMER_SLOW_ID => w.on_slow_timer(),
                 TIMER_FAST_ID => w.on_fast_timer(),
-                TIMER_AMBIENT_ID => {
-                    if w.visible && !w.anim_active {
+                TIMER_AMBIENT_ID
+                    if w.visible && !w.anim_active => {
                         w.paint();
                     }
-                }
                 _ => {}
             }
             LRESULT(0)

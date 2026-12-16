@@ -311,7 +311,7 @@ impl WorkerState {
         if let Some(pinned) = &self.pinned_source {
             if let Some(s) = sessions.iter().find(|s| {
                 s.SourceAppUserModelId()
-                    .map(|h| h.to_string() == *pinned)
+                    .map(|h| h == *pinned)
                     .unwrap_or(false)
             }) {
                 return (Some(s.clone()), count);
@@ -523,7 +523,7 @@ pub fn decode_image(wic: &IWICImagingFactory, bytes: &[u8], max_dim: u32) -> Opt
 /// Picks a vivid, readable accent color from BGRA pixels (saturation-weighted average).
 pub fn accent_color(bgra: &[u8]) -> (u8, u8, u8) {
     let (mut r, mut g, mut b, mut wsum) = (0f64, 0f64, 0f64, 0f64);
-    for px in bgra.chunks_exact(4).step_by(3) {
+    for px in bgra.as_chunks::<4>().0.iter().step_by(3) {
         let (pb, pg, pr) = (px[0] as f64, px[1] as f64, px[2] as f64);
         let mx = pr.max(pg).max(pb);
         let mn = pr.min(pg).min(pb);

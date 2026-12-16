@@ -97,10 +97,21 @@ pub fn parse_due(raw: &str) -> (String, Option<u64>, String) {
             } else {
                 format!("{h:02}:{m:02}")
             };
-            return (left.to_string(), Some(due), label);
+            return (strip_at(left), Some(due), label);
         }
     }
     (text.to_string(), None, String::new())
+}
+
+/// "Call Alex at" -> "Call Alex" (the time word already went into the due date).
+fn strip_at(title: &str) -> String {
+    let t = title.trim_end();
+    for suffix in [" at", " @", " by"] {
+        if t.len() > suffix.len() && t.to_ascii_lowercase().ends_with(suffix) {
+            return t[..t.len() - suffix.len()].trim_end().to_string();
+        }
+    }
+    t.to_string()
 }
 
 impl TaskManager {
@@ -269,5 +280,42 @@ impl TaskManager {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_title_has_no_due() {
+        assert_eq!(parse_due("Buy milk"), ("Buy milk".into(), None, String::new()));
+        assert_eq!(parse_due("Room 101"), ("Room 101".into(), None, String::new()));
+    }
+
+    #[test]
+    fn absolute_times() {
+        let (t, due, label) = parse_due("Call Alex at 15:30");
+        assert_eq!(t, "Call Alex");
+        assert!(due.is_some());
+        assert!(label.ends_with("15:30"));
+        let (_, _, l2) = parse_due("Gym 7pm");
+        assert!(l2.ends_with("19:00"));
+        let (_, _, l3) = parse_due("Standup 12am");
+        assert!(l3.ends_with("00:00"));
+        assert_eq!(parse_due("Bad 13pm").1, None);
+        assert_eq!(parse_due("Bad 25:00").1, None);
+    }
+
+    #[test]
+    fn relative_times() {
+        let now = now_unix();
+        let (t, due, _) = parse_due("Stretch in 20m");
+        assert_eq!(t, "Stretch");
+        let d = due.unwrap() - now;
+        assert!((1199..=1201).contains(&d));
+        let (_, due2, _) = parse_due("Ship it in 2h");
+        assert!((due2.unwrap() - now).abs_diff(7200) <= 1);
+        assert_eq!(parse_due("in 20m").1, None);
     }
 }

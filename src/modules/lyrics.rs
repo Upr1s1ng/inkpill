@@ -31,28 +31,32 @@ pub struct LyricsResult {
 pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
     let mut out = Vec::new();
     for line in raw.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix('[') {
-            if let Some((ts, txt)) = rest.split_once(']') {
-                if let Some((mm_s, ss_s)) = ts.split_once(':') {
-                    if let (Ok(mm), Ok(ss)) = (mm_s.parse::<f64>(), ss_s.parse::<f64>()) {
-                        let text = txt.trim().to_string();
-                        if !text.is_empty() {
-                            out.push(LrcLine {
-                                time_secs: mm * 60.0 + ss,
-                                text,
-                            });
-                        }
-                    }
-                }
+        // A line may carry several stamps: "[00:10.00][01:20.00]chorus".
+        let mut rest = line.trim();
+        let mut stamps = Vec::new();
+        while let Some(r) = rest.strip_prefix('[') {
+            let Some((ts, after)) = r.split_once(']') else { break };
+            let parsed = ts.split_once(':').and_then(|(m, s)| {
+                Some(m.trim().parse::<f64>().ok()? * 60.0 + s.trim().parse::<f64>().ok()?)
+            });
+            match parsed {
+                Some(t) if t >= 0.0 => stamps.push(t),
+                _ => break, // metadata tag like [ar:Artist]
             }
+            rest = after;
+        }
+        let text = rest.trim();
+        for t in stamps {
+            // Empty text is kept: it marks an instrumental gap.
+            out.push(LrcLine { time_secs: t, text: text.to_string() });
         }
     }
-    out.sort_by(|a, b| {
-        a.time_secs
-            .partial_cmp(&b.time_secs)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    out.sort_by(|a, b| a.time_secs.partial_cmp(&b.time_secs).unwrap_or(std::cmp::Ordering::Equal));
+    // Collapse runs of gaps and drop leading gaps.
+    out.dedup_by(|b, a| a.text.is_empty() && b.text.is_empty());
+    while out.first().is_some_and(|l| l.text.is_empty()) {
+        out.remove(0);
+    }
     out
 }
 
@@ -240,4 +244,40 @@ fn decode_lrclib_json(track_key: &str, raw: &str) -> Option<LyricsResult> {
         loading: false,
         error: String::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_basic_and_sorts() {
+        let l = parse_lrc("[ar:Someone]\n[00:12.50]Second\n[00:02.00]First\n");
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].text, "First");
+        assert!((l[1].time_secs - 12.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn expands_multi_stamp_lines() {
+        let l = parse_lrc("[00:10.00][01:20.00]Chorus\n[00:30.00]Verse");
+        let texts: Vec<_> = l.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(texts, ["Chorus", "Verse", "Chorus"]);
+    }
+
+    #[test]
+    fn keeps_single_gap_markers() {
+        let l = parse_lrc("[00:01.00]\n[00:05.00]A\n[00:09.00]\n[00:10.00]\n[00:15.00]B");
+        let texts: Vec<_> = l.iter().map(|x| x.text.as_str()).collect();
+        assert_eq!(texts, ["A", "", "B"]);
+    }
+
+    #[test]
+    fn active_line_tracks_position() {
+        let l = parse_lrc("[00:05.00]A\n[00:10.00]B");
+        assert_eq!(active_line_index(&l, 0.0), Some(0));
+        assert_eq!(active_line_index(&l, 9.0), Some(0));
+        assert_eq!(active_line_index(&l, 10.0), Some(1));
+        assert_eq!(active_line_index(&[], 3.0), None);
+    }
 }
