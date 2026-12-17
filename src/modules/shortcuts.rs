@@ -80,7 +80,7 @@ impl ShortcutManager {
             })
             .collect();
         let path = app_data_dir().join("shortcuts.json");
-        let _ = fs::write(path, json_mini::to_string_pretty(&JsonVal::Arr(arr)));
+        let _ = crate::util::write_atomic(path, json_mini::to_string_pretty(&JsonVal::Arr(arr)));
     }
 
     pub fn pin(&mut self, target: &str, name: Option<&str>) {

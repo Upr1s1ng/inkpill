@@ -528,7 +528,9 @@ impl NotchStateMachine {
 
         TickOutcome {
             needs_timer: anim || pending,
-            needs_repaint: anim || changed || self.state == NotchState::Peek,
+            // A settled peek is static (HUD values repaint explicitly when they change),
+            // so it only needs the timer for its expiry, not a repaint every frame.
+            needs_repaint: anim || changed,
         }
     }
 }

@@ -31,6 +31,7 @@ use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetQueueStatus, IsWindow, QS_INPUT, WM_CAPTURECHANGED};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
@@ -133,6 +134,8 @@ struct WindowInner {
     ambient_active: bool,
     ambient_ms: u32,
     focused_input: Option<u8>,
+    /// Window that had focus before a text box on the island took it.
+    prev_foreground: HWND,
     drag_active: bool,
     sensors: SensorUse,
     /// Reminders that fired while hidden; shown when the island comes back.
@@ -141,6 +144,7 @@ struct WindowInner {
     ticker_width: f32,
     /// A self-posted animation frame is queued (vsync-paced loop; the timer is only a fallback).
     frame_pending: bool,
+    frame_posted_at: Instant,
     tracking_mouse: bool,
     tray_added: bool,
     tray_icon: HICON,
@@ -298,11 +302,13 @@ impl NotchWindow {
             ambient_active: false,
             ambient_ms: 33,
             focused_input: None,
+            prev_foreground: HWND::default(),
             drag_active: false,
             sensors: SensorUse::default(),
             missed: Vec::new(),
             ticker_width: 400.0,
             frame_pending: false,
+            frame_posted_at: now,
             tracking_mouse: false,
             tray_added: false,
             tray_icon,
@@ -729,10 +735,14 @@ impl WindowInner {
         self.set_anim_timer(out.needs_timer && self.visible);
         if out.needs_repaint {
             self.paint();
-            if out.needs_timer && self.anim_active && self.visible && !self.frame_pending {
+            // Posted messages are dequeued before input, so never chain while input
+            // is waiting: the 16 ms timer carries the animation for that frame.
+            let input_waiting = unsafe { (GetQueueStatus(QS_INPUT) >> 16) != 0 };
+            if out.needs_timer && self.anim_active && self.visible && !self.frame_pending && !input_waiting {
                 // EndDraw blocks on vsync, so chaining frames keeps a steady cadence
                 // (WM_TIMER is low priority and jitters, which showed as stutter).
                 self.frame_pending = true;
+                self.frame_posted_at = Instant::now();
                 unsafe {
                     let _ = PostMessageW(Some(self.hwnd), WM_ANIM_TICK, WPARAM(2), LPARAM(0));
                 }
@@ -758,10 +768,20 @@ impl WindowInner {
             if enabled {
                 SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex & !(WS_EX_NOACTIVATE.0 as isize));
                 let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, flags);
+                let fg = GetForegroundWindow();
+                if fg != self.hwnd {
+                    self.prev_foreground = fg;
+                }
                 let _ = SetForegroundWindow(self.hwnd);
             } else {
                 SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 as isize));
                 let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, flags | SWP_NOACTIVATE);
+                // Esc / Enter: hand the keyboard back to the app the user was in
+                // (only if we still own it; a click elsewhere already moved it).
+                let prev = std::mem::take(&mut self.prev_foreground);
+                if GetForegroundWindow() == self.hwnd && !prev.is_invalid() && IsWindow(Some(prev)).as_bool() {
+                    let _ = SetForegroundWindow(prev);
+                }
                 if !self.sm.hover_active {
                     self.sm.arm_auto_collapse(Duration::from_millis(700));
                 }
@@ -818,7 +838,9 @@ impl WindowInner {
 
     /// Shows a reminder now, or keeps it for when the island is visible again.
     fn important_peek(&mut self, kind: PeekKind, title: String, subtitle: String) {
-        if self.sm.state == NotchState::Hidden {
+        // While hidden (fullscreen game) or expanded a peek can't show, so keep it
+        // for when the island is back to its resting state.
+        if matches!(self.sm.state, NotchState::Hidden | NotchState::Expanded) {
             self.missed.retain(|(k, _, _)| *k != kind);
             self.missed.push((kind, title, subtitle));
         } else {
@@ -1132,10 +1154,14 @@ impl WindowInner {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
         }
+        if self.sm.state == NotchState::Collapsed && !self.missed.is_empty() {
+            self.replay_missed();
+        }
         self.water.roll_day();
         let mut chime = false;
         if self.water.should_remind() {
-            self.sm.show_peek(PeekKind::Water, "Time to drink", format!("{} of {} ml today", self.water.state.taken_ml, self.water.state.goal_ml), &cfg);
+            let sub = format!("{} of {} ml today", self.water.state.taken_ml, self.water.state.goal_ml);
+            self.important_peek(PeekKind::Water, "Time to drink".into(), sub);
             self.water.snooze(45);
             chime = true;
         }
@@ -1625,6 +1651,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             w.set_smart_focus(None);
             LRESULT(0)
         }
+        WM_CAPTURECHANGED if w.drag.is_some() => {
+            // Capture lost mid-drag (Win key, Alt+Tab, UAC): end the drag cleanly.
+            w.drag = None;
+            w.seek_preview = None;
+            w.tick();
+            w.paint();
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             if !w.tracking_mouse {
                 let mut tme = TRACKMOUSEEVENT {
@@ -1822,7 +1856,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER => {
             match wparam.0 {
-                TIMER_ANIM_ID if !w.frame_pending => w.tick(),
+                // A queued frame can be lost (e.g. dropped by the borrow guard during a
+                // modal menu loop); don't let a stale flag stall the animation.
+                TIMER_ANIM_ID if !w.frame_pending || w.frame_posted_at.elapsed() > Duration::from_millis(100) => {
+                    w.frame_pending = false;
+                    w.tick();
+                }
                 TIMER_SLOW_ID => w.on_slow_timer(),
                 TIMER_FAST_ID => w.on_fast_timer(),
                 TIMER_AMBIENT_ID

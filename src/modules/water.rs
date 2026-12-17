@@ -133,7 +133,7 @@ impl WaterTracker {
         map.insert("start_hour".into(), JsonVal::Num(self.state.start_hour as f64));
         map.insert("end_hour".into(), JsonVal::Num(self.state.end_hour as f64));
         let path = app_data_dir().join("water.json");
-        let _ = fs::write(path, json_mini::to_string_pretty(&JsonVal::Obj(map)));
+        let _ = crate::util::write_atomic(path, json_mini::to_string_pretty(&JsonVal::Obj(map)));
 
     }
 

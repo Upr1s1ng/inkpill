@@ -170,29 +170,57 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn hex4(&mut self) -> Result<u32, String> {
+        let h = self.b.get(self.i..self.i + 4).ok_or("eof in \\u escape")?;
+        let s = std::str::from_utf8(h).map_err(|_| "bad \\u escape")?;
+        let v = u32::from_str_radix(s, 16).map_err(|_| "bad \\u escape")?;
+        self.i += 4;
+        Ok(v)
+    }
+
     fn str_lit(&mut self) -> Result<String, String> {
         self.i += 1;
-        let mut out = String::new();
+        // Collect raw bytes so multi-byte UTF-8 survives, then validate once.
+        let mut out: Vec<u8> = Vec::new();
         while self.i < self.b.len() {
             let c = self.b[self.i];
             self.i += 1;
             if c == b'"' {
-                return Ok(out);
+                return String::from_utf8(out).map_err(|_| "invalid utf-8 in string".into());
             }
             if c == b'\\' {
                 let esc = *self.b.get(self.i).ok_or("eof in escape")?;
                 self.i += 1;
-                match esc {
-                    b'"' => out.push('"'),
-                    b'\\' => out.push('\\'),
-                    b'/' => out.push('/'),
-                    b'n' => out.push('\n'),
-                    b'r' => out.push('\r'),
-                    b't' => out.push('\t'),
-                    _ => out.push(esc as char),
-                }
+                let ch = match esc {
+                    b'"' => '"',
+                    b'\\' => '\\',
+                    b'/' => '/',
+                    b'n' => '\n',
+                    b'r' => '\r',
+                    b't' => '\t',
+                    b'b' => '\u{8}',
+                    b'f' => '\u{c}',
+                    b'u' => {
+                        let hi = self.hex4()?;
+                        let code = if (0xD800..0xDC00).contains(&hi) && self.b.get(self.i..self.i + 2) == Some(b"\\u") {
+                            self.i += 2;
+                            let lo = self.hex4()?;
+                            if (0xDC00..0xE000).contains(&lo) {
+                                0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                            } else {
+                                0xFFFD
+                            }
+                        } else {
+                            hi
+                        };
+                        char::from_u32(code).unwrap_or('\u{FFFD}')
+                    }
+                    other => other as char,
+                };
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
             } else {
-                out.push(c as char);
+                out.push(c);
             }
         }
         Err("unterminated string".into())
@@ -268,6 +296,30 @@ impl<'a> Parser<'a> {
                 }
                 _ => return Err("expected , or }".into()),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf8_and_escapes_round_trip() {
+        for s in ["José — café ☕ 🎵", "tab\there \"quoted\" back\\slash", "line\nbreak"] {
+            let enc = escape_str(s);
+            match parse(&enc) {
+                Ok(JsonVal::Str(back)) => assert_eq!(back, s),
+                other => panic!("bad parse {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn unicode_escapes() {
+        match parse(r#""café 🎵""#) {
+            Ok(JsonVal::Str(s)) => assert_eq!(s, "café 🎵"),
+            other => panic!("bad parse {other:?}"),
         }
     }
 }

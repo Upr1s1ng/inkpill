@@ -21,6 +21,7 @@ pub struct SystemEventMonitor {
     low_bat_warned: bool,
     /// Battery % at the previous poll (255 = unknown), for the "fully charged" edge.
     last_pct: u8,
+    full_armed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -98,6 +99,7 @@ impl SystemEventMonitor {
             last_ac_line: ac,
             low_bat_warned: false,
             last_pct: 255,
+            full_armed: true,
         }
     }
 
@@ -140,9 +142,14 @@ impl SystemEventMonitor {
             if p.ac || p.pct > 20 {
                 self.low_bat_warned = false;
             }
-            // Edge-triggered: only when we saw it below 100% while plugged in.
+            // Edge-triggered, with hysteresis: batteries that hover 99<->100% on AC
+            // would otherwise re-announce. Re-armed after unplugging or < 95%.
             let prev = std::mem::replace(&mut self.last_pct, p.pct);
-            if p.has_battery && p.ac && p.pct >= 100 && prev != 255 && prev < 100 {
+            if !p.ac || p.pct < 95 {
+                self.full_armed = true;
+            }
+            if p.has_battery && p.ac && p.pct >= 100 && prev != 255 && prev < 100 && self.full_armed {
+                self.full_armed = false;
                 return Some(SysEvent::FullyCharged);
             }
         }

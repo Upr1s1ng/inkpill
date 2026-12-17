@@ -49,6 +49,27 @@ pub fn local_hhmm_of(ts: u64) -> String {
     format!("{:02}:{:02}", secs / 3600, (secs / 60) % 60)
 }
 
+/// Local due-time label for a timestamp, relative to today:
+/// "15:30", "Tmrw 09:00", "Yday 18:00", or "Fri 09:00" within the week.
+pub fn due_label_of(ts: u64) -> String {
+    let now = unix_now() as i64;
+    let since_midnight = local_secs_of_day() as i64;
+    let rel = since_midnight + (ts as i64 - now);
+    let day = rel.div_euclid(86_400);
+    let secs = rel.rem_euclid(86_400);
+    let hhmm = format!("{:02}:{:02}", secs / 3600, (secs / 60) % 60);
+    match day {
+        0 => hhmm,
+        1 => format!("Tmrw {hhmm}"),
+        -1 => format!("Yday {hhmm}"),
+        2..=6 => {
+            let wd = (local_now().wDayOfWeek as i64 + day).rem_euclid(7) as usize;
+            format!("{} {hhmm}", &WEEKDAYS[wd][..3])
+        }
+        _ => hhmm,
+    }
+}
+
 pub const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 pub const MONTHS: [&str; 12] = [
     "January", "February", "March", "April", "May", "June", "July", "August", "September",
@@ -81,6 +102,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn due_labels_are_relative_to_today() {
+        let now = unix_now();
+        let into_day = local_secs_of_day() as u64;
+        let today_noonish = now - into_day + 12 * 3600 + 30 * 60;
+        assert_eq!(due_label_of(today_noonish), "12:30");
+        assert_eq!(due_label_of(today_noonish + 86_400), "Tmrw 12:30");
+        assert_eq!(due_label_of(today_noonish - 86_400), "Yday 12:30");
+        assert!(due_label_of(today_noonish + 3 * 86_400).ends_with(" 12:30"));
+    }
+
+    #[test]
     fn durations() {
         assert_eq!(fmt_duration(0.0), "0:00");
         assert_eq!(fmt_duration(65.9), "1:05");
@@ -97,4 +129,14 @@ mod tests {
             assert_eq!(local_hhmm_of(ts), format!("{h:02}:{m:02}"));
         }
     }
+}
+
+/// Writes a file via a temp file + rename, so a crash or power loss mid-save
+/// never leaves a truncated file behind (which would load as empty defaults).
+pub fn write_atomic(path: impl AsRef<std::path::Path>, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    std::fs::write(&tmp, contents)?;
+    std::fs::rename(&tmp, path)
 }

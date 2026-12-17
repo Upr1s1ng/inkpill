@@ -184,17 +184,42 @@ pub fn fetch_lyrics_async(
                 return;
             }
         }
-        let query = format!(
-            "/api/get?track_name={}&artist_name={}&album_name={}&duration={}",
+        // Browsers often report no duration; lrclib's /api/get treats duration
+        // as an exact match, so leave it out rather than sending 0.
+        let mut query = format!(
+            "/api/get?track_name={}&artist_name={}&album_name={}",
             url_encode(&title),
             url_encode(&artist),
             url_encode(&album),
-            duration_secs.round() as i64
         );
-        match winhttp_get("lrclib.net", &query) {
-            Ok(body) => {
-                let _ = fs::write(&cpath, &body);
-                if let Some(res) = decode_lrclib_json(&key, &body) {
+        if duration_secs >= 1.0 {
+            query.push_str(&format!("&duration={}", duration_secs.round() as i64));
+        }
+        let search = format!(
+            "/api/search?track_name={}&artist_name={}",
+            url_encode(&title),
+            url_encode(&artist),
+        );
+        let mut result = winhttp_get("lrclib.net", &query);
+        let mut found = result.as_ref().ok().and_then(|b| decode_lrclib_json(&key, b).map(|r| (b.clone(), r)));
+        if found.is_none() {
+            // Exact match failed (different album name, duration off by a few
+            // seconds...): fall back to the fuzzy search and take the first hit.
+            if let Ok(body) = winhttp_get("lrclib.net", &search) {
+                if let Ok(JsonVal::Arr(items)) = json_mini::parse(&body) {
+                    found = items.iter().find_map(|it| {
+                        let raw = json_mini::to_string_pretty(it);
+                        decode_lrclib_json(&key, &raw).map(|r| (raw, r))
+                    });
+                }
+                result = Ok(body);
+            }
+        }
+        match result {
+            Ok(_) => {
+                if let Some((raw, res)) = found {
+                    // Only real lyrics are cached, never 404 / error bodies.
+                    let _ = crate::util::write_atomic(&cpath, &raw);
                     let _ = tx.send(res);
                 } else {
                     let _ = tx.send(LyricsResult {

@@ -265,6 +265,6 @@ impl AppConfig {
             JsonVal::Str(self.discord_deafen_hotkey.clone()),
         );
         let path = app_data_dir().join("config.json");
-        let _ = fs::write(path, json_mini::to_string_pretty(&JsonVal::Obj(map)));
+        let _ = crate::util::write_atomic(path, json_mini::to_string_pretty(&JsonVal::Obj(map)));
     }
 }

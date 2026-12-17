@@ -52,7 +52,7 @@ impl FileShelf {
 
     fn save(&self) {
         let arr = JsonVal::Arr(self.items.iter().map(|i| JsonVal::Str(i.path.clone())).collect());
-        let _ = fs::write(app_data_dir().join("shelf.json"), json_mini::to_string_pretty(&arr));
+        let _ = crate::util::write_atomic(app_data_dir().join("shelf.json"), json_mini::to_string_pretty(&arr));
         let _ = BTreeMap::<String, JsonVal>::new();
     }
 

@@ -714,7 +714,8 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     let lines = &data.lyrics.synced;
     // Lead slightly so the line lands as it's sung, not after.
     let pos = data.media.live_position_secs() + 0.15;
-    let Some(idx) = active_line_index(lines, pos) else {
+    // (active_line_index applies the same lead itself.)
+    let Some(idx) = active_line_index(lines, data.media.live_position_secs()) else {
         return false;
     };
     // Instrumental gaps show the track title instead of an empty bar.
@@ -1054,7 +1055,7 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
     let row_y = rt.y + 42.0;
     if let Some(task) = data.next_task {
         d2d.fill_round_rect(rt.x + 12.0, row_y, 64.0, 22.0, 11.0, with_alpha(SKY, 0.16));
-        d2d.draw_text(&task.due_label, rt.x + 12.0, row_y, 64.0, 22.0, SKY, &d2d.font_semibold, 1);
+        d2d.draw_text(&task.due_text(), rt.x + 12.0, row_y, 64.0, 22.0, SKY, &d2d.font_semibold, 1);
         d2d.draw_text(&task.title, rt.x + 84.0, row_y, rt.w - 96.0, 22.0, TEXT_PRIMARY, &d2d.font_small, 0);
     } else {
         d2d.draw_text("Nothing scheduled — enjoy the day", rt.x + 14.0, row_y, rt.w - 28.0, 22.0, TEXT_SECONDARY, &d2d.font_small, 0);
@@ -1301,7 +1302,7 @@ fn draw_tasks_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         }
         if !t.due_label.is_empty() {
             let overdue = !t.done && t.reminder_fired;
-            d2d.draw_text(&t.due_label, row.x + row.w - 120.0, row.y, 80.0, row.h, if overdue { ROSE } else { SKY }, &d2d.font_small, 2);
+            d2d.draw_text(&t.due_text(), row.x + row.w - 120.0, row.y, 80.0, row.h, if overdue { ROSE } else { SKY }, &d2d.font_small, 2);
         }
         hits.push(Rect::new(row.x, row.y, row.w - 36.0, row.h), UiAction::ToggleTask(t.id));
         let del = Rect::new(row.x + row.w - 32.0, row.y + 3.0, 24.0, row.h - 6.0);

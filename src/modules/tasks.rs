@@ -22,6 +22,16 @@ pub struct TaskItem {
     pub reminder_fired: bool,
 }
 
+impl TaskItem {
+    /// Due label computed now (a stored "Tmrw 09:00" would be wrong after midnight).
+    pub fn due_text(&self) -> String {
+        match self.due_ts {
+            Some(ts) => crate::util::due_label_of(ts),
+            None => self.due_label.clone(),
+        }
+    }
+}
+
 pub struct TaskManager {
     pub items: Vec<TaskItem>,
     next_id: u64,
@@ -190,14 +200,14 @@ impl TaskManager {
             })
             .collect();
         let path = app_data_dir().join("tasks.json");
-        let _ = fs::write(path, json_mini::to_string_pretty(&JsonVal::Arr(arr)));
+        let _ = crate::util::write_atomic(path, json_mini::to_string_pretty(&JsonVal::Arr(arr)));
 
         let mut lines = Vec::new();
         for t in &self.items {
             let mark = if t.done { "x" } else { " " };
             lines.push(format!("[{}] {}", mark, t.title));
         }
-        let _ = fs::write(app_data_dir().join("tasks.txt"), lines.join("\n"));
+        let _ = crate::util::write_atomic(app_data_dir().join("tasks.txt"), lines.join("\n"));
     }
 
     pub fn add_quick(&mut self, raw: &str) {
