@@ -84,7 +84,8 @@ fn set_effect(p: *mut DROPEFFECT, e: DROPEFFECT) {
 
 impl IDropTarget_Impl for DropTarget_Impl {
     fn DragEnter(&self, obj: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &POINTL, effect: *mut DROPEFFECT) -> windows_core::Result<()> {
-        let ok = obj.as_ref().map(has_files).unwrap_or(false);
+        let own = DRAGGING_OUT.with(|d| d.get());
+        let ok = !own && obj.as_ref().map(has_files).unwrap_or(false);
         self.accepts.set(ok);
         set_effect(effect, if ok { DROPEFFECT_COPY } else { DROPEFFECT_NONE });
         if ok {
@@ -113,4 +114,48 @@ impl IDropTarget_Impl for DropTarget_Impl {
         self.post(self.msg_drop);
         Ok(())
     }
+}
+
+thread_local! {
+    /// True while the island itself is the drag source, so it ignores its own drag.
+    pub static DRAGGING_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Starts a shell drag of `paths` (Explorer, mail, chat apps...). Blocks in a
+/// modal loop until the drop finishes, so the caller must not hold any borrow
+/// of window state. Files are offered for copy or link, never move, so the
+/// shelf's references stay valid.
+pub fn drag_out(hwnd: HWND, paths: &[String]) -> bool {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Ole::DROPEFFECT_LINK;
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{
+        BHID_DataObject, ILFree, SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
+    };
+
+    let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
+    for p in paths {
+        let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        if unsafe { SHParseDisplayName(&HSTRING::from(p.as_str()), None, &mut pidl, 0, None) }.is_ok() && !pidl.is_null() {
+            pidls.push(pidl);
+        }
+    }
+    if pidls.is_empty() {
+        return false;
+    }
+    let ok = unsafe {
+        let consts: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const _).collect();
+        let started = SHCreateShellItemArrayFromIDLists(&consts)
+            .and_then(|arr| arr.BindToHandler::<_, IDataObject>(None, &BHID_DataObject))
+            .map(|obj| {
+                DRAGGING_OUT.with(|d| d.set(true));
+                let _ = SHDoDragDrop(Some(hwnd), &obj, None, DROPEFFECT_COPY | DROPEFFECT_LINK);
+                DRAGGING_OUT.with(|d| d.set(false));
+            });
+        started.is_ok()
+    };
+    for p in pidls {
+        unsafe { ILFree(Some(p as *const _)) };
+    }
+    ok
 }

@@ -363,6 +363,19 @@ pub fn draw_icon_shelf_folder(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: 
     d2d.draw_line(x + w * 0.35, y + h * 0.35, x + w * 0.48, y, col, 1.2);
 }
 
+/// Arrow into a tray.
+pub fn draw_icon_download(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let top = cy - r * 0.85;
+    let tip = cy + r * 0.25;
+    d2d.draw_line(cx, top, cx, tip, col, 1.8);
+    d2d.draw_line(cx - r * 0.45, tip - r * 0.45, cx, tip, col, 1.8);
+    d2d.draw_line(cx + r * 0.45, tip - r * 0.45, cx, tip, col, 1.8);
+    let by = cy + r * 0.75;
+    d2d.draw_line(cx - r * 0.8, cy + r * 0.3, cx - r * 0.8, by, col, 1.6);
+    d2d.draw_line(cx - r * 0.8, by, cx + r * 0.8, by, col, 1.6);
+    d2d.draw_line(cx + r * 0.8, by, cx + r * 0.8, cy + r * 0.3, col, 1.6);
+}
+
 pub fn draw_icon_sliders_hud(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
     let left = cx - r * 0.55;
     let mid = cx;

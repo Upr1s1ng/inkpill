@@ -59,6 +59,10 @@ pub enum UiAction {
     ToggleAutostart,
     ToggleHud,
     ToggleMediaPeek,
+    ToggleDownloadAlerts,
+    /// Opens / reveals the most recent finished download.
+    OpenDownload,
+    RevealDownload,
     FocusInput(u8), // 0 = search, 1 = task input, 2 = shortcut input
     SubmitSearch,
     DiscordMute,
@@ -823,6 +827,15 @@ fn draw_peek(
             d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(ROSE, 0.16));
             draw_battery_glyph(d2d, lead.cx() - 11.0, lead.cy(), 22.0, *pct, false);
         }
+        PeekKind::Download => {
+            d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(EMERALD, 0.16));
+            draw_icon_download(d2d, lead.cx(), lead.cy(), 8.5, EMERALD);
+            // Whole peek reveals the file in Explorer; the pill opens it.
+            hits.push(Rect::new(x, y, w, h), UiAction::RevealDownload);
+            let open = Rect::new(x + w - 70.0, cy - 14.0, 56.0, 28.0);
+            button(d2d, hits, open, "Open", Btn::Secondary, UiAction::OpenDownload);
+            trailing_w = 80.0;
+        }
         kind => {
             let (col, icon): (D2D1_COLOR_F, fn(&D2dRenderer, f32, f32, f32, D2D1_COLOR_F)) = match kind {
                 PeekKind::Water => (WATER_CYAN, draw_icon_water),
@@ -831,6 +844,7 @@ fn draw_peek(
                 PeekKind::Layout => (VIOLET, draw_icon_keyboard),
                 PeekKind::AudioDevice(true) => (VIOLET, |d, x, y, r, c| draw_icon_headphones(d, x, y, r, c, false)),
                 PeekKind::AudioDevice(false) => (SKY, |d, x, y, r, c| draw_icon_speaker(d, x, y, r, c, false)),
+                PeekKind::Download => (EMERALD, draw_icon_download),
                 _ => (SKY, draw_icon_widgets),
             };
             d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(col, 0.16));
@@ -1434,7 +1448,7 @@ fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         d2d.draw_round_rect(dz.x, dz.y, dz.w, dz.h, 14.0, edge, 1.4);
         draw_icon_shelf_folder(d2d, dz.cx(), dz.cy() - 16.0, 11.0, icon);
         d2d.draw_text(line1, dz.x, dz.cy() + 2.0, dz.w, 18.0, TEXT_SECONDARY, &d2d.font_small, 1);
-        d2d.draw_text("Kept as links — nothing is copied", dz.x, dz.cy() + 20.0, dz.w, 16.0, TEXT_MUTED, &d2d.font_tiny, 1);
+        d2d.draw_text("Kept as links · drag out to share", dz.x, dz.cy() + 20.0, dz.w, 16.0, TEXT_MUTED, &d2d.font_tiny, 1);
     } else {
         let row_h = 32.0;
         let rows = (lr.h / row_h).floor().max(1.0) as usize;
@@ -1599,15 +1613,16 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
 
     let rx = right.x + 14.0;
     let rw = right.w - 28.0;
-    let rows2: [(&str, bool, UiAction); 3] = [
+    let rows2: [(&str, bool, UiAction); 4] = [
         ("Show track changes", cfg.media_peek, UiAction::ToggleMediaPeek),
+        ("Download alerts", cfg.download_alerts, UiAction::ToggleDownloadAlerts),
         ("Sound on reminders", cfg.chimes_enabled, UiAction::ToggleChimes),
         ("Mascot eyes", cfg.mascot_enabled, UiAction::ToggleMascot),
     ];
     for (i, (lbl, on, act)) in rows2.iter().enumerate() {
         switch(d2d, hits, Rect::new(rx, right.y + 6.0 + i as f32 * row_h, rw, row_h), lbl, *on, *act);
     }
-    let sy = right.y + 6.0 + 3.0 * row_h + 6.0;
+    let sy = right.y + 6.0 + 4.0 * row_h + 6.0;
     d2d.draw_text("Style", rx, sy, 60.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
     let styles = [NotchStyle::TopEdge, NotchStyle::FloatingPill, NotchStyle::Minimal];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);

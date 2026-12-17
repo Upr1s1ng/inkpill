@@ -124,6 +124,8 @@ pub enum PeekKind {
     Timer,
     /// Default audio output changed; true when it looks like headphones.
     AudioDevice(bool),
+    /// A download finished (the file was added to the shelf).
+    Download,
 }
 
 impl PeekKind {
@@ -336,6 +338,7 @@ impl NotchStateMachine {
             PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) => 1.6,
             PeekKind::Media => 3.0,
             PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) => 5.0,
+            PeekKind::Download => 4.5,
             _ => (cfg.peek_duration_ms.max(800) as f32) / 1000.0,
         };
         let now = Instant::now();

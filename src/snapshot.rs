@@ -191,6 +191,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_charging", PeekKind::Charging { pct: 78, plugged: true }, "Charging", "Power adapter connected"),
         ("peek_water", PeekKind::Water, "Time to drink", "1250 of 2500 ml today"),
         ("peek_device", PeekKind::AudioDevice(true), "Headphones", "AirPods Pro"),
+        ("peek_download", PeekKind::Download, "Download complete", "Notch_x64.msix"),
         ("peek_timer", PeekKind::Timer, "Focus session done", "Nice work — take a short break"),
     ];
     for (name, kind, t, s) in peeks {

@@ -67,6 +67,7 @@ use crate::modules::privacy::{sensors_in_use, SensorUse};
 use crate::modules::brightness::{BrightnessState, BrightnessWorker};
 use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
 use crate::modules::discord::DiscordController;
+use crate::modules::downloads::DownloadWatcher;
 use crate::modules::lyrics::{fetch_lyrics_async, LyricsResult};
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
 use crate::modules::search::open_google_search;
@@ -97,6 +98,7 @@ const WM_BRIGHT_UPDATE: u32 = WM_APP + 4;
 const WM_DRAG_ENTER: u32 = WM_APP + 5;
 const WM_DRAG_LEAVE: u32 = WM_APP + 6;
 const WM_DRAG_DROP: u32 = WM_APP + 7;
+const WM_DOWNLOAD_DONE: u32 = WM_APP + 8;
 
 const IDM_TOGGLE: usize = 1001;
 const IDM_AUTOSTART: usize = 1002;
@@ -145,6 +147,8 @@ struct WindowInner {
     started: Instant,
     slow_ticks: u64,
     drag: Option<(u8, u32)>,
+    /// Button pressed on a shelf row (DIP position, index): moving far enough drags the file out.
+    shelf_press: Option<(f32, f32, usize)>,
     seek_preview: Option<f32>,
     pending_surrogate: Option<u16>,
     scroll: usize,
@@ -157,6 +161,8 @@ struct WindowInner {
     bright_seen: bool,
     bright_suppress_until: Instant,
     discord: DiscordController,
+    downloads: DownloadWatcher,
+    last_download: Option<String>,
     sys_events: SystemEventMonitor,
     tasks: TaskManager,
     timer: TimerState,
@@ -300,6 +306,7 @@ impl NotchWindow {
             started: now,
             slow_ticks: 0,
             drag: None,
+            shelf_press: None,
             seek_preview: None,
             pending_surrogate: None,
             scroll: 0,
@@ -311,6 +318,8 @@ impl NotchWindow {
             bright_seen: false,
             bright_suppress_until: now,
             discord,
+            downloads: DownloadWatcher::spawn(hwnd, WM_DOWNLOAD_DONE),
+            last_download: None,
             sys_events: SystemEventMonitor::new(),
             tasks: TaskManager::load(),
             timer,
@@ -886,6 +895,20 @@ impl WindowInner {
                 self.cfg.media_peek = !self.cfg.media_peek;
                 self.cfg.save();
             }
+            UiAction::ToggleDownloadAlerts => {
+                self.cfg.download_alerts = !self.cfg.download_alerts;
+                self.cfg.save();
+            }
+            UiAction::OpenDownload | UiAction::RevealDownload => {
+                if let Some(path) = self.last_download.clone() {
+                    if act == UiAction::OpenDownload {
+                        self.shelf.open_item(&path);
+                    } else {
+                        self.shelf.reveal_item(&path);
+                    }
+                }
+                self.sm.collapse(&cfg);
+            }
             UiAction::FocusInput(id) => self.set_smart_focus(Some(id)),
             UiAction::SubmitSearch => {
                 let q = self.search_text.trim().to_string();
@@ -1107,6 +1130,28 @@ impl WindowInner {
         }
         if changed || caps.is_some() {
             self.tick();
+            self.paint();
+        }
+    }
+
+    fn on_downloads(&mut self) {
+        let done = self.downloads.drain();
+        if done.is_empty() || !self.cfg.download_alerts {
+            return;
+        }
+        let paths: Vec<String> = done.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        self.shelf.add_paths(&paths);
+        let name = done
+            .last()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let subtitle = if done.len() > 1 { format!("{name} and {} more", done.len() - 1) } else { name };
+        self.last_download = paths.last().cloned();
+        let cfg = self.cfg.clone();
+        self.sm.show_peek(PeekKind::Download, "Download complete", subtitle, &cfg);
+        self.tick();
+        if self.visible {
             self.paint();
         }
     }
@@ -1479,6 +1524,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             w.paint();
             LRESULT(0)
         }
+        WM_DOWNLOAD_DONE => {
+            w.on_downloads();
+            LRESULT(0)
+        }
         WM_BRIGHT_UPDATE => {
             w.on_brightness_update();
             LRESULT(0)
@@ -1537,6 +1586,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     w.apply_slider(kind, id, r, false);
                 }
             }
+            if let Some((sx, sy, i)) = w.shelf_press {
+                const MK_LBUTTON: usize = 0x0001;
+                if wparam.0 & MK_LBUTTON == 0 {
+                    w.shelf_press = None;
+                } else if (px - sx).abs() + (py - sy).abs() > 8.0 {
+                    w.shelf_press = None;
+                    if let Some(path) = w.shelf.items.get(i).map(|it| it.path.clone()) {
+                        // The drag runs a modal loop that dispatches messages to this
+                        // window, so release the borrow first.
+                        drop(w);
+                        crate::os::drop::drag_out(hwnd, &[path]);
+                        let _ = PostMessageW(Some(hwnd), WM_ANIM_TICK, WPARAM(1), LPARAM(0));
+                        return LRESULT(0);
+                    }
+                }
+            }
             w.tick();
             if prev != w.hits.mouse && (w.sm.state == NotchState::Expanded || w.drag.is_some()) {
                 w.paint();
@@ -1563,11 +1628,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let ratio = ((px - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
                 w.apply_slider(kind, id, ratio, false);
                 w.paint();
+            } else if let Some(UiAction::OpenShelfItem(i)) = w.hits.hit_test(px, py) {
+                w.shelf_press = Some((px, py, i));
             }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let (px, py) = w.mouse_dip(lparam);
+            w.shelf_press = None;
             if let Some((kind, id)) = w.drag.take() {
                 let _ = ReleaseCapture();
                 if let Some(r) = w.slider_ratio(kind, id, px) {

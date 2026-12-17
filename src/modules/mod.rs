@@ -3,6 +3,7 @@ pub mod audio;
 pub mod brightness;
 pub mod clipboard;
 pub mod discord;
+pub mod downloads;
 pub mod lyrics;
 pub mod media;
 pub mod privacy;

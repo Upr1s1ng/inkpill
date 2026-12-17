@@ -91,6 +91,8 @@ pub struct AppConfig {
     pub media_peek: bool,
     /// Lyrics panel + collapsed lyric ticker.
     pub show_lyrics: bool,
+    /// Peek when a download finishes and put the file on the shelf.
+    pub download_alerts: bool,
 }
 
 impl Default for AppConfig {
@@ -128,6 +130,7 @@ impl Default for AppConfig {
             hud_enabled: true,
             media_peek: true,
             show_lyrics: true,
+            download_alerts: true,
         }
     }
 }
@@ -187,6 +190,9 @@ impl AppConfig {
         if let Some(b) = map.get("media_peek").and_then(JsonVal::as_bool) {
             cfg.media_peek = b;
         }
+        if let Some(b) = map.get("download_alerts").and_then(JsonVal::as_bool) {
+            cfg.download_alerts = b;
+        }
         if let Some(b) = map.get("open_click").and_then(JsonVal::as_bool) {
             cfg.open_click = b;
         }
@@ -241,6 +247,7 @@ impl AppConfig {
         map.insert("hud_enabled".into(), JsonVal::Bool(self.hud_enabled));
         map.insert("media_peek".into(), JsonVal::Bool(self.media_peek));
         map.insert("show_lyrics".into(), JsonVal::Bool(self.show_lyrics));
+        map.insert("download_alerts".into(), JsonVal::Bool(self.download_alerts));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
