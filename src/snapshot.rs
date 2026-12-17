@@ -103,6 +103,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             anim_t: 1.3,
             media,
             art: if media.has_track() { art_bmp.as_ref() } else { None },
+            shot: if name.contains("image") { art_bmp.as_ref() } else { None },
             lyrics: &lyrics,
             show_lyrics,
             seek_preview: None,
@@ -191,6 +192,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_charging", PeekKind::Charging { pct: 78, plugged: true }, "Charging", "Power adapter connected"),
         ("peek_water", PeekKind::Water, "Time to drink", "1250 of 2500 ml today"),
         ("peek_device", PeekKind::AudioDevice(true), "Headphones", "AirPods Pro"),
+        ("peek_image", PeekKind::Image, "Image copied", "1920 × 1080 · Save to keep it on the shelf"),
         ("peek_download", PeekKind::Download, "Download complete", "Notch_x64.msix"),
         ("peek_timer", PeekKind::Timer, "Focus session done", "Nice work — take a short break"),
     ];

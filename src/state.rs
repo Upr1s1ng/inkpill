@@ -126,6 +126,8 @@ pub enum PeekKind {
     AudioDevice(bool),
     /// A download finished (the file was added to the shelf).
     Download,
+    /// An image landed on the clipboard (e.g. a Win+Shift+S snip).
+    Image,
 }
 
 impl PeekKind {
@@ -339,6 +341,7 @@ impl NotchStateMachine {
             PeekKind::Media => 3.0,
             PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) => 5.0,
             PeekKind::Download => 4.5,
+            PeekKind::Image => 5.0,
             _ => (cfg.peek_duration_ms.max(800) as f32) / 1000.0,
         };
         let now = Instant::now();

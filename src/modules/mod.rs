@@ -7,6 +7,7 @@ pub mod downloads;
 pub mod lyrics;
 pub mod media;
 pub mod privacy;
+pub mod screenshot;
 pub mod search;
 pub mod shelf;
 pub mod shortcuts;

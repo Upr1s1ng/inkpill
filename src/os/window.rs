@@ -70,6 +70,7 @@ use crate::modules::discord::DiscordController;
 use crate::modules::downloads::DownloadWatcher;
 use crate::modules::lyrics::{fetch_lyrics_async, LyricsResult};
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
+use crate::modules::screenshot::{clipboard_has_only_image, read_clipboard_image, screenshots_dir, ClipImage};
 use crate::modules::search::open_google_search;
 use crate::modules::shelf::FileShelf;
 use crate::modules::shortcuts::ShortcutManager;
@@ -163,6 +164,9 @@ struct WindowInner {
     discord: DiscordController,
     downloads: DownloadWatcher,
     last_download: Option<String>,
+    /// Thumbnail of the last clipboard image (fingerprint, pixels) and its device bitmap.
+    shot_thumb: Option<(u64, ClipImage)>,
+    shot_cache: Option<(u64, u32, ID2D1Bitmap)>,
     sys_events: SystemEventMonitor,
     tasks: TaskManager,
     timer: TimerState,
@@ -320,6 +324,8 @@ impl NotchWindow {
             discord,
             downloads: DownloadWatcher::spawn(hwnd, WM_DOWNLOAD_DONE),
             last_download: None,
+            shot_thumb: None,
+            shot_cache: None,
             sys_events: SystemEventMonitor::new(),
             tasks: TaskManager::load(),
             timer,
@@ -582,6 +588,67 @@ impl WindowInner {
         Some(bmp)
     }
 
+    fn shot_bitmap(&mut self) -> Option<ID2D1Bitmap> {
+        let (fp, img) = self.shot_thumb.as_ref()?;
+        let gen = self.d2d.generation.get();
+        if let Some((id, g, bmp)) = &self.shot_cache {
+            if id == fp && *g == gen {
+                return Some(bmp.clone());
+            }
+        }
+        let bmp = self.d2d.create_bitmap(img.w, img.h, &img.bgra)?;
+        self.shot_cache = Some((*fp, gen, bmp.clone()));
+        Some(bmp)
+    }
+
+    /// A new image on the clipboard: show it in a peek with a Save button.
+    fn on_clipboard_image(&mut self) {
+        if !clipboard_has_only_image() || matches!(self.sm.state, NotchState::Expanded | NotchState::Hidden) {
+            return;
+        }
+        let Some(img) = read_clipboard_image(self.hwnd) else {
+            return;
+        };
+        let fp = img.fingerprint();
+        if self.shot_thumb.as_ref().is_some_and(|(f, _)| *f == fp) {
+            return;
+        }
+        let subtitle = format!("{} × {} · Save to keep it on the shelf", img.w, img.h);
+        self.shot_thumb = Some((fp, img.thumbnail(96)));
+        let cfg = self.cfg.clone();
+        self.sm.show_peek(PeekKind::Image, "Image copied", subtitle, &cfg);
+        self.tick();
+        self.paint();
+    }
+
+    fn save_clipboard_image(&mut self) {
+        let cfg = self.cfg.clone();
+        let Some(img) = read_clipboard_image(self.hwnd) else {
+            self.sm.collapse(&cfg);
+            return;
+        };
+        let stamp = crate::util::local_now();
+        let name = format!(
+            "Screenshot {:04}-{:02}-{:02} {:02}{:02}{:02}.png",
+            stamp.wYear, stamp.wMonth, stamp.wDay, stamp.wHour, stamp.wMinute, stamp.wSecond
+        );
+        let path = screenshots_dir().join(name);
+        if img.save_png(&path).is_ok() {
+            let p = path.to_string_lossy().into_owned();
+            self.shelf.add_paths(std::slice::from_ref(&p));
+            self.last_download = Some(p);
+            let folder = path
+                .parent()
+                .and_then(|d| d.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.sm.collapse(&cfg);
+            self.sm.show_peek(PeekKind::Download, format!("Saved to {folder}"), "Added to the shelf · drag it anywhere", &cfg);
+        } else {
+            self.sm.collapse(&cfg);
+        }
+    }
+
     fn set_visible(&mut self, vis: bool) {
         if vis == self.visible {
             return;
@@ -603,6 +670,7 @@ impl WindowInner {
         }
         self.update_region();
         let art = self.art_bitmap();
+        let shot = self.shot_bitmap();
         let (cw, _) = self.canvas_dip();
         let dc_state = self.discord.snapshot();
         let filtered = self.tasks.filtered(self.task_filter);
@@ -611,6 +679,7 @@ impl WindowInner {
             anim_t: self.started.elapsed().as_secs_f32(),
             media: &self.media_snap,
             art: art.as_ref(),
+            shot: shot.as_ref(),
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
             seek_preview: self.seek_preview,
@@ -895,6 +964,7 @@ impl WindowInner {
                 self.cfg.media_peek = !self.cfg.media_peek;
                 self.cfg.save();
             }
+            UiAction::SaveClipImage => self.save_clipboard_image(),
             UiAction::ToggleDownloadAlerts => {
                 self.cfg.download_alerts = !self.cfg.download_alerts;
                 self.cfg.save();
@@ -1744,6 +1814,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_CLIPBOARDUPDATE => {
             w.clipboard.capture_if_safe(hwnd);
+            w.on_clipboard_image();
             if w.sm.state == NotchState::Expanded && w.sm.active_tab == ExpandedTab::Shelf {
                 w.paint();
             }

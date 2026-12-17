@@ -63,6 +63,8 @@ pub enum UiAction {
     /// Opens / reveals the most recent finished download.
     OpenDownload,
     RevealDownload,
+    /// Saves the clipboard image as a PNG and puts it on the shelf.
+    SaveClipImage,
     FocusInput(u8), // 0 = search, 1 = task input, 2 = shortcut input
     SubmitSearch,
     DiscordMute,
@@ -185,6 +187,8 @@ pub struct ShellData<'a> {
     pub anim_t: f32,
     pub media: &'a MediaSnapshot,
     pub art: Option<&'a ID2D1Bitmap>,
+    /// Thumbnail of the last image copied to the clipboard.
+    pub shot: Option<&'a ID2D1Bitmap>,
     pub lyrics: &'a LyricsResult,
     pub show_lyrics: bool,
     pub seek_preview: Option<f32>,
@@ -826,6 +830,18 @@ fn draw_peek(
         PeekKind::LowBattery(pct) => {
             d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(ROSE, 0.16));
             draw_battery_glyph(d2d, lead.cx() - 11.0, lead.cy(), 22.0, *pct, false);
+        }
+        PeekKind::Image => {
+            if let Some(bmp) = data.shot {
+                d2d.fill_round_rect(lead.x - 1.0, lead.y - 1.0, lead.w + 2.0, lead.h + 2.0, 10.0, rgba(255, 255, 255, 0.18));
+                d2d.draw_bitmap_rounded(bmp, lead.x, lead.y, lead.w, lead.h, 9.0, 1.0);
+            } else {
+                d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(VIOLET, 0.16));
+                draw_icon_layers(d2d, lead.cx(), lead.cy(), 8.5, VIOLET);
+            }
+            let save = Rect::new(x + w - 70.0, cy - 14.0, 56.0, 28.0);
+            button(d2d, hits, save, "Save", Btn::Secondary, UiAction::SaveClipImage);
+            trailing_w = 80.0;
         }
         PeekKind::Download => {
             d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(EMERALD, 0.16));
