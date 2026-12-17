@@ -14,14 +14,14 @@ A **Pure Rust + GPU Direct2D** Dynamic Island / Notch overlay for Windows 10 & 1
   - Focus timer ring with countdown.
   - Clock, battery, mascot eyes, and a water/tasks progress ring when idle.
   - **Privacy dots:** orange while any app uses the microphone, green for the camera.
-- **Peeks & HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, **audio device switched** (e.g. headphones connected), new track, water and task reminders, Pomodoro phase changes.
+- **Peeks & HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, **audio device switched** (e.g. headphones connected), **download complete** (with Open), **image copied** (Win+Shift+S snips get a thumbnail and a Save button that drops the PNG on the shelf), new track, water and task reminders, Pomodoro phase changes.
 - **Expanded panel (hover or click):**
   1. **Home:** web search (`Ctrl+Alt+Space`), now playing, week strip with your next task, quick-launch apps.
   2. **Music:** SMTC controls, source switcher, drag-to-seek scrubber, click-to-seek synced lyrics from `lrclib.net` (cached locally).
   3. **Tasks:** quick add with natural times — `Call Alex at 15:30`, `Gym 7pm`, `Stretch in 20m` — filters and reminder peeks.
   4. **Focus:** Pomodoro focus/break cycles with rounds, presets and ±5 min.
   5. **Water:** daily goal, quick sips, reminders only during your active hours.
-  6. **Shelf & Clipboard:** **drag files over the island to open the shelf**, drop to keep them (links only, nothing is copied); clipboard history that skips password managers.
+  6. **Shelf & Clipboard:** **drag files over the island to open the shelf**, drop to keep them (links only, nothing is copied), and **drag them back out** into Explorer, mail or chat apps; finished downloads land here automatically; clipboard history that skips password managers.
   7. **Controls:** master volume, brightness (WMI for laptop panels, DDC/CI for monitors), per-app mixer, Discord mute/deafen.
   8. **Settings:** style, hover/click to open, HUDs, track peeks, sounds, mascot, autostart, capture privacy.
 - **Gaming-safe:** hides over fullscreen games and videos (checked at startup, on every window switch and once a second), never steals focus (`WS_EX_NOACTIVATE`; focus is taken only while you type in a text box), and clicks outside the island pass straight through.
