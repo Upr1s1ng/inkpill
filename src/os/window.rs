@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -90,6 +90,10 @@ const TIMER_ANIM_ID: usize = 1;
 const TIMER_SLOW_ID: usize = 2;
 const TIMER_FAST_ID: usize = 3;
 const TIMER_AMBIENT_ID: usize = 4;
+/// One-shot retry for worker messages dropped by the borrow guard (modal menu loop).
+const TIMER_REPLAY_ID: usize = 5;
+static MISSED_MEDIA: AtomicBool = AtomicBool::new(false);
+static MISSED_DOWNLOADS: AtomicBool = AtomicBool::new(false);
 const HOTKEY_TOGGLE_HIDE: i32 = 1;
 const HOTKEY_SEARCH: i32 = 2;
 const HOTKEY_EXPAND: i32 = 3;
@@ -1579,6 +1583,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     };
     let Ok(mut w) = rc.try_borrow_mut() else {
+        // Worker notifications are one-shot: remember them and retry once the borrow is free.
+        let missed = match msg {
+            WM_MEDIA_UPDATE => Some(&MISSED_MEDIA),
+            WM_DOWNLOAD_DONE => Some(&MISSED_DOWNLOADS),
+            _ => None,
+        };
+        if let Some(flag) = missed {
+            flag.store(true, Ordering::Relaxed);
+            SetTimer(Some(hwnd), TIMER_REPLAY_ID, 150, None);
+            return LRESULT(0);
+        }
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     };
 
@@ -1877,6 +1892,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER => {
             match wparam.0 {
+                TIMER_REPLAY_ID => {
+                    let _ = KillTimer(Some(hwnd), TIMER_REPLAY_ID);
+                    if MISSED_MEDIA.swap(false, Ordering::Relaxed) {
+                        w.handle_media_update();
+                    }
+                    if MISSED_DOWNLOADS.swap(false, Ordering::Relaxed) {
+                        w.on_downloads();
+                    }
+                }
                 // A queued frame can be lost (e.g. dropped by the borrow guard during a
                 // modal menu loop); don't let a stale flag stall the animation.
                 TIMER_ANIM_ID if !w.frame_pending || w.frame_posted_at.elapsed() > Duration::from_millis(100) => {
