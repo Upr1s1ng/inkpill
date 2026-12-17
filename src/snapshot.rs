@@ -129,6 +129,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             power: Some(PowerInfo { has_battery: true, pct: 78, charging: false, ac: false }),
             autostart: true,
             scroll: 0,
+            scroll2: 0,
             drag_active: name.contains("drag"),
             sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },
         };

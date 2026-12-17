@@ -76,6 +76,18 @@ pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
     Some(idx)
 }
 
+/// True while a line change is animating (or about to start), i.e. when the
+/// collapsed ticker needs 60 fps; between changes 30 fps is plenty.
+pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
+    let Some(idx) = active_line_index(lines, pos_secs) else {
+        return false;
+    };
+    let lead = pos_secs + 0.15;
+    let since = lead - lines[idx].time_secs;
+    let until_next = lines.get(idx + 1).map(|l| l.time_secs - lead).unwrap_or(f64::MAX);
+    (0.0..0.45).contains(&since) || until_next < 0.05
+}
+
 fn cache_path(track_key: &str) -> PathBuf {
     let dir = app_data_dir().join("lyrics_cache");
     let _ = fs::create_dir_all(&dir);

@@ -28,6 +28,9 @@ pub struct AudioController {
     enumerator: Option<IMMDeviceEnumerator>,
     endpoint: RefCell<Option<IAudioEndpointVolume>>,
     device_id: RefCell<String>,
+    /// Per-app volume interfaces from the last `list_app_sessions`, so dragging
+    /// an app slider doesn't re-enumerate every session on each mouse move.
+    session_cache: RefCell<Vec<(u32, ISimpleAudioVolume)>>,
 }
 
 impl AudioController {
@@ -38,6 +41,7 @@ impl AudioController {
             enumerator,
             endpoint: RefCell::new(None),
             device_id: RefCell::new(String::new()),
+            session_cache: RefCell::new(Vec::new()),
         };
         me.refresh_device();
         me
@@ -155,7 +159,9 @@ impl AudioController {
     pub fn list_app_sessions(&self) -> Vec<AppAudioSession> {
         let names = snapshot_process_names();
         let mut out: Vec<AppAudioSession> = Vec::new();
+        let mut cache = Vec::new();
         self.for_each_session(|pid, _, simple| {
+            cache.push((pid, simple.clone()));
             if out.iter().any(|s| s.pid == pid) {
                 return true;
             }
@@ -178,10 +184,22 @@ impl AudioController {
             });
             true
         });
+        *self.session_cache.borrow_mut() = cache;
         out
     }
 
     pub fn set_app_volume(&self, target_pid: u32, ratio: f32) {
+        let ratio = ratio.clamp(0.0, 1.0);
+        let mut hit = false;
+        for (pid, simple) in self.session_cache.borrow().iter() {
+            if *pid == target_pid {
+                // A cached session that has since closed just returns an error.
+                hit |= unsafe { simple.SetMasterVolume(ratio, std::ptr::null()) }.is_ok();
+            }
+        }
+        if hit {
+            return;
+        }
         self.for_each_session(|pid, _, simple| {
             if pid == target_pid {
                 unsafe {

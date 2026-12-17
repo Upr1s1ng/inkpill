@@ -69,7 +69,7 @@ use crate::modules::brightness::{BrightnessState, BrightnessWorker};
 use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
 use crate::modules::discord::DiscordController;
 use crate::modules::downloads::DownloadWatcher;
-use crate::modules::lyrics::{fetch_lyrics_async, LyricsResult};
+use crate::modules::lyrics::{fetch_lyrics_async, line_transition_near, LyricsResult};
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
 use crate::modules::screenshot::{clipboard_has_only_image, read_clipboard_image, screenshots_dir, ClipImage};
 use crate::modules::search::open_google_search;
@@ -157,6 +157,7 @@ struct WindowInner {
     seek_preview: Option<f32>,
     pending_surrogate: Option<u16>,
     scroll: usize,
+    scroll2: usize,
     autostart: bool,
 
     media: MediaWorker,
@@ -320,6 +321,7 @@ impl NotchWindow {
             seek_preview: None,
             pending_surrogate: None,
             scroll: 0,
+            scroll2: 0,
             autostart: is_autostart_enabled(),
             media: MediaWorker::spawn(hwnd, WM_MEDIA_UPDATE),
             audio,
@@ -428,6 +430,13 @@ impl WindowInner {
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, self.mon_rect.top, pw, ph, SWP_NOACTIVATE);
         }
+        // Moving onto a monitor with other scaling sends WM_DPICHANGED from inside
+        // SetWindowPos, which the borrow guard drops: pick the new DPI up here.
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32;
+        if (dpi - self.dpi).abs() > 0.5 {
+            self.dpi = dpi;
+            return self.relayout();
+        }
         self.d2d.resize(pw as u32, ph as u32, self.dpi);
         self.last_region = (0, 0, 0, 0);
     }
@@ -467,6 +476,7 @@ impl WindowInner {
         let ms = if need
             && self.sm.state == NotchState::Collapsed
             && lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
+            && line_transition_near(&self.lyrics_res.synced, self.media_snap.live_position_secs())
         {
             16
         } else {
@@ -679,7 +689,9 @@ impl WindowInner {
         let shot = self.shot_bitmap();
         let (cw, _) = self.canvas_dip();
         let dc_state = self.discord.snapshot();
-        let filtered = self.tasks.filtered(self.task_filter);
+        // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
+        let tasks_tab = self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
+        let filtered = if tasks_tab { self.tasks.filtered(self.task_filter) } else { Vec::new() };
         let open = self.tasks.open_count();
         let data = ShellData {
             anim_t: self.started.elapsed().as_secs_f32(),
@@ -711,6 +723,7 @@ impl WindowInner {
             power: power_info(),
             autostart: self.autostart,
             scroll: self.scroll,
+            scroll2: self.scroll2,
             drag_active: self.drag_active,
             sensors: self.sensors,
         };
@@ -932,6 +945,7 @@ impl WindowInner {
     fn select_tab(&mut self, tab: ExpandedTab) {
         if self.sm.active_tab != tab {
             self.scroll = 0;
+            self.scroll2 = 0;
         }
         let cfg = self.cfg.clone();
         self.sm.expand(tab, &cfg);
@@ -1799,9 +1813,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 };
                 w.apply_slider(kind, id, cur + step as f32 * 0.04, true);
                 w.paint();
+            } else if w.hits.scroll_area2.map(|r| r.contains(px, py)).unwrap_or(false) {
+                let max = w.hits.scroll_max2;
+                // Clamp first: a stale offset past the end would eat wheel notches.
+                let cur = w.scroll2.min(max);
+                w.scroll2 = if step > 0 { cur.saturating_sub(1) } else { (cur + 1).min(max) };
+                w.paint();
             } else if w.hits.scroll_area.map(|r| r.contains(px, py)).unwrap_or(false) {
                 let max = w.hits.scroll_max;
-                w.scroll = if step > 0 { w.scroll.saturating_sub(1) } else { (w.scroll + 1).min(max) };
+                let cur = w.scroll.min(max);
+                w.scroll = if step > 0 { cur.saturating_sub(1) } else { (cur + 1).min(max) };
                 w.paint();
             }
             LRESULT(0)
@@ -1867,6 +1888,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 TIMER_AMBIENT_ID
                     if w.visible && !w.anim_active => {
                         w.paint();
+                        // Switches between 30 and 60 fps around lyric line changes.
+                        w.update_ambient();
                     }
                 _ => {}
             }

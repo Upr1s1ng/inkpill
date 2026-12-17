@@ -125,6 +125,9 @@ pub struct UiHitMap {
     pub scroll_area: Option<Rect>,
     /// Number of rows hidden by the scroll limit (used to clamp scrolling).
     pub scroll_max: usize,
+    /// Second scrollable list on tabs with two (Shelf: files beside clipboard).
+    pub scroll_area2: Option<Rect>,
+    pub scroll_max2: usize,
 }
 
 impl UiHitMap {
@@ -134,6 +137,8 @@ impl UiHitMap {
         self.header = None;
         self.scroll_area = None;
         self.scroll_max = 0;
+        self.scroll_area2 = None;
+        self.scroll_max2 = 0;
     }
 
     pub fn push(&mut self, rect: Rect, action: UiAction) {
@@ -214,6 +219,7 @@ pub struct ShellData<'a> {
     pub power: Option<PowerInfo>,
     pub autostart: bool,
     pub scroll: usize,
+    pub scroll2: usize,
     /// Files are being dragged over the island.
     pub drag_active: bool,
     /// Microphone / camera currently in use by some app.
@@ -1469,8 +1475,12 @@ fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     } else {
         let row_h = 32.0;
         let rows = (lr.h / row_h).floor().max(1.0) as usize;
-        for (i, it) in data.shelf.iter().take(rows).enumerate() {
-            let r = Rect::new(lr.x, lr.y + i as f32 * row_h, lr.w, row_h - 4.0);
+        hits.scroll_area2 = Some(lr);
+        hits.scroll_max2 = data.shelf.len().saturating_sub(rows);
+        let start = data.scroll2.min(hits.scroll_max2);
+        for (row, it) in data.shelf.iter().skip(start).take(rows).enumerate() {
+            let i = start + row;
+            let r = Rect::new(lr.x, lr.y + row as f32 * row_h, lr.w, row_h - 4.0);
             let hov = hits.hovered(r);
             if hov {
                 d2d.fill_round_rect(r.x, r.y, r.w, r.h, 10.0, CARD_BG_HOVER);
@@ -1497,8 +1507,9 @@ fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
                 hits.push(r, UiAction::OpenShelfItem(i));
             }
         }
-        if data.shelf.len() > rows {
-            d2d.draw_text(&format!("+{} more", data.shelf.len() - rows), lr.x, lr.y + lr.h - 12.0, lr.w, 12.0, TEXT_MUTED, &d2d.font_tiny, 1);
+        let below = data.shelf.len().saturating_sub(start + rows);
+        if below > 0 {
+            d2d.draw_text(&format!("+{below} more — scroll"), lr.x, lr.y + lr.h - 12.0, lr.w, 12.0, TEXT_MUTED, &d2d.font_tiny, 1);
         }
     }
 
