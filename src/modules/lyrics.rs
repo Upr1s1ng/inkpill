@@ -61,14 +61,19 @@ pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
     out
 }
 
+/// Seconds added to the reported playback position before matching lyric lines. Negative:
+/// the reported position runs ahead of what is audible (audio buffering, Bluetooth), so
+/// lines appear slightly *after* their timestamp instead of before the singer.
+pub const LYRIC_LEAD: f64 = -0.22;
+
 pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
     // Before the first line is due (song intro) nothing is being sung yet.
-    if lines.is_empty() || lines[0].time_secs > pos_secs + 0.15 {
+    if lines.is_empty() || lines[0].time_secs > pos_secs + LYRIC_LEAD {
         return None;
     }
     let mut idx = 0;
     for (i, line) in lines.iter().enumerate() {
-        if line.time_secs <= pos_secs + 0.15 {
+        if line.time_secs <= pos_secs + LYRIC_LEAD {
             idx = i;
         } else {
             break;
@@ -80,7 +85,7 @@ pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
 /// True while a line change is animating (or about to start), i.e. when the
 /// collapsed ticker needs 60 fps; between changes 30 fps is plenty.
 pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
-    let lead = pos_secs + 0.15;
+    let lead = pos_secs + LYRIC_LEAD;
     let Some(idx) = active_line_index(lines, pos_secs) else {
         // Intro: the first line is about to land.
         return lines.first().is_some_and(|l| l.time_secs - lead < 0.05);
@@ -198,50 +203,18 @@ pub fn fetch_lyrics_async(
                 return;
             }
         }
-        // Browsers often report no duration; lrclib's /api/get treats duration
-        // as an exact match, so leave it out rather than sending 0.
-        let mut query = format!(
-            "/api/get?track_name={}&artist_name={}&album_name={}",
-            url_encode(&title),
-            url_encode(&artist),
-            url_encode(&album),
-        );
-        if duration_secs >= 1.0 {
-            query.push_str(&format!("&duration={}", duration_secs.round() as i64));
-        }
-        let search = format!(
-            "/api/search?track_name={}&artist_name={}",
-            url_encode(&title),
-            url_encode(&artist),
-        );
-        let mut result = winhttp_get("lrclib.net", &query);
-        let mut found = result.as_ref().ok().and_then(|b| decode_lrclib_json(&key, b).map(|r| (b.clone(), r)));
-        if found.is_none() {
-            // Exact match failed (different album name, duration off by a few
-            // seconds...): fall back to the fuzzy search and take the first hit.
-            if let Ok(body) = winhttp_get("lrclib.net", &search) {
-                if let Ok(JsonVal::Arr(items)) = json_mini::parse(&body) {
-                    found = items.iter().find_map(|it| {
-                        let raw = json_mini::to_string_pretty(it);
-                        decode_lrclib_json(&key, &raw).map(|r| (raw, r))
-                    });
-                }
-                result = Ok(body);
+        match fetch_chain(&key, &title, &artist, &album, duration_secs) {
+            Ok(Some((raw, res))) => {
+                // Only real lyrics are cached, never 404 / error bodies.
+                let _ = crate::util::write_atomic(&cpath, &raw);
+                let _ = tx.send(res);
             }
-        }
-        match result {
-            Ok(_) => {
-                if let Some((raw, res)) = found {
-                    // Only real lyrics are cached, never 404 / error bodies.
-                    let _ = crate::util::write_atomic(&cpath, &raw);
-                    let _ = tx.send(res);
-                } else {
-                    let _ = tx.send(LyricsResult {
-                        track_key: key,
-                        error: "No lyrics found".into(),
-                        ..Default::default()
-                    });
-                }
+            Ok(None) => {
+                let _ = tx.send(LyricsResult {
+                    track_key: key,
+                    error: "No lyrics found".into(),
+                    ..Default::default()
+                });
             }
             Err(e) => {
                 let _ = tx.send(LyricsResult {
@@ -252,6 +225,152 @@ pub fn fetch_lyrics_async(
             }
         }
     });
+}
+
+/// "Song (feat. X) - Remastered 2011" -> "Song"; keeps the core title for fuzzy lookups.
+fn clean_title(t: &str) -> String {
+    let mut s = t.to_string();
+    for sep in [" (", " [", " - ", " – ", " feat", " ft.", " with "] {
+        if let Some(i) = s.to_lowercase().find(sep) {
+            if i >= 2 {
+                s.truncate(i);
+            }
+        }
+    }
+    s.trim().to_string()
+}
+
+fn norm(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+}
+
+fn to_raw(synced: &str, plain: &str) -> String {
+    let mut m = BTreeMap::new();
+    m.insert("syncedLyrics".to_string(), JsonVal::Str(synced.to_string()));
+    m.insert("plainLyrics".to_string(), JsonVal::Str(plain.to_string()));
+    json_mini::to_string_pretty(&JsonVal::Obj(m))
+}
+
+/// Picks the best lrclib hit: has synced lyrics, duration closest to the playing track.
+fn best_lrclib(key: &str, body: &str, duration: f64) -> Option<(String, LyricsResult)> {
+    let Ok(JsonVal::Arr(items)) = json_mini::parse(body) else {
+        return None;
+    };
+    let mut best: Option<(f64, String, LyricsResult)> = None;
+    for it in &items {
+        let raw = json_mini::to_string_pretty(it);
+        let Some(res) = decode_lrclib_json(key, &raw) else { continue };
+        let d = if let JsonVal::Obj(m) = it { m.get("duration").and_then(JsonVal::as_f64).unwrap_or(0.0) } else { 0.0 };
+        if duration >= 1.0 && d > 0.0 && (d - duration).abs() > 10.0 {
+            continue;
+        }
+        let score = (if res.synced.is_empty() { 1000.0 } else { 0.0 })
+            + if duration >= 1.0 && d > 0.0 { (d - duration).abs() } else { 5.0 };
+        if best.as_ref().is_none_or(|b| score < b.0) {
+            best = Some((score, raw, res));
+        }
+    }
+    best.map(|(_, r, l)| (r, l))
+}
+
+/// NetEase Cloud Music: free, keyless, large catalogue with synced lyrics.
+fn netease(key: &str, title: &str, artist: &str, duration: f64) -> Option<(String, LyricsResult)> {
+    let q = format!("{} {}", clean_title(title), artist);
+    let body = winhttp_get(
+        "music.163.com",
+        &format!("/api/search/get?s={}&type=1&offset=0&limit=8", url_encode(&q)),
+    )
+    .ok()?;
+    let JsonVal::Obj(root) = json_mini::parse(&body).ok()? else { return None };
+    let JsonVal::Obj(result) = root.get("result")? else { return None };
+    let JsonVal::Arr(songs) = result.get("songs")? else { return None };
+    let want = norm(&clean_title(title));
+    for song in songs {
+        let JsonVal::Obj(m) = song else { continue };
+        let name = norm(m.get("name").and_then(JsonVal::as_str).unwrap_or(""));
+        if name.is_empty() || !(name.contains(&want) || want.contains(&name)) {
+            continue;
+        }
+        let dur = m.get("duration").and_then(JsonVal::as_f64).unwrap_or(0.0) / 1000.0;
+        if duration >= 1.0 && dur > 0.0 && (dur - duration).abs() > 8.0 {
+            continue;
+        }
+        let Some(id) = m.get("id").and_then(JsonVal::as_f64) else { continue };
+        let Ok(lb) = winhttp_get("music.163.com", &format!("/api/song/lyric?id={}&lv=1&kv=1&tv=-1", id as i64)) else { continue };
+        let Ok(JsonVal::Obj(lo)) = json_mini::parse(&lb) else { continue };
+        let Some(JsonVal::Obj(lrc)) = lo.get("lrc") else { continue };
+        let text = lrc.get("lyric").and_then(JsonVal::as_str).unwrap_or("");
+        // Drop the credit lines ("作词 : x", "Lyrics by : x") that open most NetEase files.
+        let text: String = text
+            .lines()
+            .filter(|l| {
+                let body = l.rsplit(']').next().unwrap_or(l);
+                !(body.contains(" : ") || body.contains("：")) || body.chars().count() > 40
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let raw = to_raw(&text, "");
+        if let Some(res) = decode_lrclib_json(key, &raw) {
+            if res.synced.len() >= 3 {
+                return Some((raw, res));
+            }
+        }
+    }
+    None
+}
+
+/// lrclib exact -> lrclib fuzzy (several spellings) -> NetEase -> plain lrclib text.
+fn fetch_chain(key: &str, title: &str, artist: &str, album: &str, duration: f64) -> Result<Option<(String, LyricsResult)>, String> {
+    // Browsers often report no duration; lrclib's /api/get treats duration
+    // as an exact match, so leave it out rather than sending 0.
+    let mut query = format!(
+        "/api/get?track_name={}&artist_name={}&album_name={}",
+        url_encode(title),
+        url_encode(artist),
+        url_encode(album),
+    );
+    if duration >= 1.0 {
+        query.push_str(&format!("&duration={}", duration.round() as i64));
+    }
+    let first = winhttp_get("lrclib.net", &query);
+    let mut net_ok = first.is_ok();
+    if let Some(hit) = first.ok().and_then(|b| decode_lrclib_json(key, &b).filter(|r| !r.synced.is_empty()).map(|r| (b, r))) {
+        return Ok(Some(hit));
+    }
+    let clean = clean_title(title);
+    let main_artist = artist.split([',', '&', ';']).next().unwrap_or(artist).trim().to_string();
+    let searches = [
+        format!("/api/search?track_name={}&artist_name={}", url_encode(title), url_encode(artist)),
+        format!("/api/search?track_name={}&artist_name={}", url_encode(&clean), url_encode(&main_artist)),
+        format!("/api/search?q={}", url_encode(&format!("{clean} {main_artist}"))),
+        format!("/api/search?q={}", url_encode(&clean)),
+    ];
+    let mut plain_fallback: Option<(String, LyricsResult)> = None;
+    for path in &searches {
+        match winhttp_get("lrclib.net", path) {
+            Ok(body) => {
+                net_ok = true;
+                if let Some((raw, res)) = best_lrclib(key, &body, duration) {
+                    if !res.synced.is_empty() {
+                        return Ok(Some((raw, res)));
+                    }
+                    plain_fallback.get_or_insert((raw, res));
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    if let Some(hit) = netease(key, title, &main_artist, duration) {
+        return Ok(Some(hit));
+    }
+    if plain_fallback.is_some() {
+        return Ok(plain_fallback);
+    }
+    if net_ok {
+        Ok(None)
+    } else {
+        Err("Lyrics unavailable (offline?)".into())
+    }
 }
 
 fn decode_lrclib_json(track_key: &str, raw: &str) -> Option<LyricsResult> {
@@ -289,6 +408,18 @@ fn decode_lrclib_json(track_key: &str, raw: &str) -> Option<LyricsResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live probe: `cargo test lyrics_live -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn lyrics_live() {
+        for (t, a, d) in [("Blinding Lights", "The Weeknd", 200.0), ("Lose Yourself", "Eminem", 326.0), ("Mockingbird", "Eminem", 250.0)] {
+            let r = fetch_chain("k", t, a, "", d);
+            println!("{t}: {:?}", r.as_ref().map(|o| o.as_ref().map(|(_, l)| (l.synced.len(), l.plain.len()))));
+        }
+        let n = netease("k", "Blinding Lights", "The Weeknd", 200.0);
+        println!("netease: {:?}", n.map(|(_, l)| l.synced.len()));
+    }
 
     #[test]
     fn parses_basic_and_sorts() {

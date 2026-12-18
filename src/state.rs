@@ -56,6 +56,16 @@ impl ExpandedTab {
         Self::HUD,
     ];
 
+    /// Tabs currently shown in the header (hidden ones come from `hidden_tabs`).
+    pub fn visible(hidden: u8) -> Vec<Self> {
+        Self::ALL
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i == 0 || hidden & (1 << i) == 0)
+            .map(|(_, t)| *t)
+            .collect()
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Today => "Home",

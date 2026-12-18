@@ -642,7 +642,7 @@ impl WindowInner {
     fn apply_glide(&mut self) {
         let Some(g) = &self.glide else { return };
         let (p, ends) = match g.kind {
-            GlideKind::Line { time } => (((self.media_snap.live_position_secs() + 0.15 - time) / 0.38) as f32, !self.media_snap.is_playing),
+            GlideKind::Line { time } => (((self.media_snap.live_position_secs() + crate::modules::lyrics::LYRIC_LEAD - time) / 0.38) as f32, !self.media_snap.is_playing),
             GlideKind::Timed { t0, dur } => (t0.elapsed().as_secs_f32() / dur, false),
         };
         let p = p.clamp(0.0, 1.0);
@@ -1329,8 +1329,16 @@ impl WindowInner {
                     self.src_vol = self.src_vol.map(|(v, _)| (v, m));
                 }
             }
+            UiAction::ToggleTabVisible(i) => {
+                if i > 0 && i < ExpandedTab::ALL.len() {
+                    self.cfg.hidden_tabs ^= 1 << i;
+                    self.cfg.save();
+                }
+            }
             UiAction::MediaToggleLyrics => {
                 self.show_lyrics = !self.show_lyrics;
+                self.cfg.show_lyrics = self.show_lyrics;
+                self.cfg.save();
                 self.update_live_width();
                 self.update_ambient();
             }
@@ -2197,7 +2205,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let (px, py) = (pt.x as f32 / s, pt.y as f32 / s);
             let step = if delta > 0 { 1i32 } else { -1 };
             if w.hits.header.map(|r| r.contains(px, py)).unwrap_or(false) {
-                let tabs = ExpandedTab::ALL;
+                let tabs = ExpandedTab::visible(w.cfg.hidden_tabs);
                 let cur = tabs.iter().position(|t| *t == w.sm.active_tab).unwrap_or(0) as i32;
                 let next = (cur - step).rem_euclid(tabs.len() as i32) as usize;
                 w.handle_action(UiAction::SelectTab(tabs[next]));

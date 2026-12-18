@@ -57,6 +57,7 @@ pub enum UiAction {
     SelectTab(ExpandedTab),
     SetStyle(NotchStyle),
     ToggleMascot,
+    ToggleTabVisible(usize),
     TogglePrivacy,
     ToggleHideFullscreen,
     ToggleAutostart,
@@ -282,13 +283,14 @@ fn ease_out(t: f32) -> f32 {
 
 /// Compact music tab (cover + transport), plus a lyrics drawer when toggled on.
 const MUSIC_H: f32 = 204.0;
-const LYRICS_DRAWER_H: f32 = 98.0;
+const LYRICS_DRAWER_H: f32 = 106.0;
 
 /// How tall the expanded panel wants to be for a tab. Music hugs its content.
 pub fn expanded_height_for(cfg: &AppConfig, tab: ExpandedTab, has_session: bool, lyrics_on: bool) -> f32 {
     match tab {
         ExpandedTab::Media if has_session => MUSIC_H + if lyrics_on { LYRICS_DRAWER_H + 10.0 } else { 0.0 },
         ExpandedTab::Media => 220.0,
+        ExpandedTab::Settings => cfg.expanded_height + 46.0,
         _ => cfg.expanded_height,
     }
 }
@@ -920,7 +922,10 @@ fn karaoke_px(d2d: &D2dRenderer, text: &str, font: &windows::Win32::Graphics::Di
         return 0.0;
     }
     // Singers rarely fill the whole gap before the next line.
-    let sing = (span * 0.88).clamp(0.8, 14.0);
+    // Singers start a beat after the timestamp and rarely fill the whole gap, and the lit
+    // edge must trail the voice rather than run ahead of it.
+    let t = t - 0.12;
+    let sing = (span * 0.74).clamp(0.8, 12.0);
     let weights: Vec<f32> = words.iter().map(|&(s, e)| text[s..e].chars().count() as f32 + 1.2).collect();
     let total: f32 = weights.iter().sum();
     let p = ((t / sing) as f32).clamp(0.0, 1.0) * total;
@@ -945,7 +950,7 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     }
     let lines = &data.lyrics.synced;
     // Lead slightly so the line lands as it's sung, not after.
-    let pos = data.media.live_position_secs() + 0.15;
+    let pos = data.media.live_position_secs() + crate::modules::lyrics::LYRIC_LEAD;
     // (active_line_index applies the same lead itself.)
     let Some(idx) = active_line_index(lines, data.media.live_position_secs()) else {
         return false;
@@ -1170,12 +1175,28 @@ fn draw_expanded(
     hits.header = Some(Rect::new(ix, track_y, iw, track_h));
     glass(d2d, Rect::new(ix, track_y, track_w, track_h), track_h * 0.5, 1.0);
 
-    let tabs = ExpandedTab::ALL;
+    let tabs = ExpandedTab::visible(cfg.hidden_tabs);
     let n = tabs.len();
+    // tab_pos lives in full-list index space; squeeze it into the visible list's.
+    let vis_idx: Vec<f32> = tabs.iter().map(|t| ExpandedTab::ALL.iter().position(|a| a == t).unwrap_or(0) as f32).collect();
+    let pos = {
+        let p = sm.tab_pos.value;
+        let mut out = (n - 1) as f32;
+        if p <= vis_idx[0] {
+            out = 0.0;
+        } else {
+            for k in 0..n - 1 {
+                if p <= vis_idx[k + 1] {
+                    out = k as f32 + (p - vis_idx[k]) / (vis_idx[k + 1] - vis_idx[k]).max(0.001);
+                    break;
+                }
+            }
+        }
+        out
+    };
     let active_w = 104.0_f32;
     let inactive_w = (track_w - 8.0 - active_w) / (n as f32 - 1.0);
     // Weight of each tab = how much the sliding highlight sits on it (two neighbours mid-slide).
-    let pos = sm.tab_pos.value;
     let in_settings = sm.active_tab == ExpandedTab::Settings;
     let weight = |i: usize| -> f32 { if in_settings { 0.0 } else { (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0) } };
     let widths: Vec<f32> = (0..n).map(|i| inactive_w + (active_w - inactive_w) * weight(i)).collect();
@@ -1615,7 +1636,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     // Lyrics drawer: three lines, the sung one centred and sliding up as the song moves on.
     let lr = Rect::new(b.x, art.y + art.h + 10.0, b.w, LYRICS_DRAWER_H);
     card(d2d, lr);
-    const ROW: f32 = 28.0;
+    const ROW: f32 = 31.0;
     if !data.lyrics.synced.is_empty() {
         let lines = &data.lyrics.synced;
         let Some(active) = active_line_index(lines, pos) else {
@@ -1625,7 +1646,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             return;
         };
         // 0 right after the line changes, 1 once it has slid into place.
-        let slide = ease_out(((pos + 0.15 - lines[active].time_secs) / 0.38) as f32);
+        let slide = ease_out(((pos + crate::modules::lyrics::LYRIC_LEAD - lines[active].time_secs) / 0.38) as f32);
         let centre = active as f32 - (1.0 - slide);
         let lo = active.saturating_sub(2);
         d2d.push_clip(lr.x, lr.y + 4.0, lr.w, lr.h - 8.0);
@@ -1644,12 +1665,12 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             if i == active && focus > 0.5 && !lines[i].text.is_empty() {
                 // Karaoke on the sung line.
                 let span = lines.get(i + 1).map(|l| l.time_secs - lines[i].time_secs).unwrap_or(5.0);
-                let px = karaoke_px(d2d, text, &d2d.font_bold, pos - lines[i].time_secs, span);
-                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(mix(TEXT_MUTED, lit_col, 0.35), fade), &d2d.font_bold, 1);
-                let tw0 = d2d.measure_text(text, &d2d.font_bold);
+                let px = karaoke_px(d2d, text, &d2d.font_lyric, pos + crate::modules::lyrics::LYRIC_LEAD - lines[i].time_secs, span);
+                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(mix(TEXT_MUTED, lit_col, 0.35), fade), &d2d.font_lyric, 1);
+                let tw0 = d2d.measure_text(text, &d2d.font_lyric);
                 let left = rr.x + (rr.w - tw0) * 0.5;
                 d2d.push_clip(left - 2.0, rr.y, px + 2.0, rr.h);
-                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(lit_col, fade), &d2d.font_bold, 1);
+                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(lit_col, fade), &d2d.font_lyric, 1);
                 d2d.pop_clip();
             } else {
                 let col = mix(if hov { TEXT_SECONDARY } else { TEXT_MUTED }, lit_col, focus);
@@ -2139,8 +2160,8 @@ fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mu
 fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let gap = 12.0;
     let col_w = (b.w - gap) * 0.5;
-    let left = Rect::new(b.x, b.y, col_w, b.h - 26.0);
-    let right = Rect::new(b.x + col_w + gap, b.y, col_w, b.h - 26.0);
+    let left = Rect::new(b.x, b.y, col_w, b.h - 26.0 - 42.0);
+    let right = Rect::new(b.x + col_w + gap, b.y, col_w, b.h - 26.0 - 42.0);
     card(d2d, left);
     card(d2d, right);
 
@@ -2169,6 +2190,25 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
     ];
     for (i, (lbl, on, act)) in rows2.iter().enumerate() {
         switch(d2d, hits, Rect::new(rx, right.y + 6.0 + i as f32 * row_h, rw, row_h), lbl, *on, *act);
+    }
+    // Which tabs appear in the header.
+    let ty = left.y + left.h + 8.0;
+    let strip = Rect::new(b.x, ty, b.w, 34.0);
+    card(d2d, strip);
+    d2d.draw_text("Show tabs", strip.x + 14.0, strip.y, 80.0, strip.h, TEXT_SECONDARY, &d2d.font_small, 0);
+    let chips = ExpandedTab::ALL;
+    let cw = (strip.w - 100.0 - 14.0) / (chips.len() as f32 - 1.0);
+    for (k, t) in chips.iter().enumerate().skip(1) {
+        let cr = Rect::new(strip.x + 96.0 + (k as f32 - 1.0) * cw, strip.y + 5.0, cw - 6.0, strip.h - 10.0);
+        let on = cfg.hidden_tabs & (1 << k) == 0;
+        let hov = hits.hovered(cr);
+        if on {
+            d2d.fill_round_rect_v(cr.x, cr.y, cr.w, cr.h, cr.h * 0.5, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
+        } else {
+            d2d.fill_round_rect(cr.x, cr.y, cr.w, cr.h, cr.h * 0.5, rgba(255, 255, 255, if hov { 0.10 } else { 0.04 }));
+        }
+        d2d.draw_text(t.label(), cr.x, cr.y, cr.w, cr.h, if on { TEXT_PRIMARY } else { TEXT_MUTED }, &d2d.font_small, 1);
+        hits.push(cr, UiAction::ToggleTabVisible(k));
     }
     let sy = right.y + 6.0 + 5.0 * row_h + 6.0;
     d2d.draw_text("Style", rx, sy, 60.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);

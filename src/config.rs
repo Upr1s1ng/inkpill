@@ -91,6 +91,8 @@ pub struct AppConfig {
     pub media_peek: bool,
     /// Lyrics panel + collapsed lyric ticker. Session-only: always starts off.
     pub show_lyrics: bool,
+    /// Bit i set = the i-th tab of `ExpandedTab::ALL` is hidden from the header (Home never is).
+    pub hidden_tabs: u8,
     /// Peek when a download finishes and put the file on the shelf.
     pub download_alerts: bool,
     /// Peek for USB, Bluetooth and network (Wi-Fi / Ethernet / VPN) changes.
@@ -132,6 +134,7 @@ impl Default for AppConfig {
             hud_enabled: true,
             media_peek: true,
             show_lyrics: false,
+            hidden_tabs: 0,
             download_alerts: true,
             device_alerts: true,
         }
@@ -190,6 +193,12 @@ impl AppConfig {
         }
         if let Some(b) = map.get("media_peek").and_then(JsonVal::as_bool) {
             cfg.media_peek = b;
+        }
+        if let Some(b) = map.get("show_lyrics").and_then(JsonVal::as_bool) {
+            cfg.show_lyrics = b;
+        }
+        if let Some(n) = map.get("hidden_tabs").and_then(JsonVal::as_f64) {
+            cfg.hidden_tabs = (n as u8) & !1;
         }
         if let Some(b) = map.get("download_alerts").and_then(JsonVal::as_bool) {
             cfg.download_alerts = b;
@@ -251,6 +260,8 @@ impl AppConfig {
         map.insert("hud_enabled".into(), JsonVal::Bool(self.hud_enabled));
         map.insert("media_peek".into(), JsonVal::Bool(self.media_peek));
         map.insert("download_alerts".into(), JsonVal::Bool(self.download_alerts));
+        map.insert("show_lyrics".into(), JsonVal::Bool(self.show_lyrics));
+        map.insert("hidden_tabs".into(), JsonVal::Num(self.hidden_tabs as f64));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
