@@ -160,7 +160,7 @@ pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
 fn cache_path(track_key: &str) -> PathBuf {
     let dir = app_data_dir().join("lyrics_cache");
     let _ = fs::create_dir_all(&dir);
-    let mut hash: u64 = 14695981039346656037 ^ 0x3; // v2: artist-checked lyrics only
+    let mut hash: u64 = 14695981039346656037 ^ 0x4; // v3: consensus-timed lyrics
     for b in track_key.as_bytes() {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(1099511628211);
@@ -400,26 +400,47 @@ fn best_lrclib(key: &str, body: &str, duration: f64, artist: &str) -> Option<(St
     let Ok(JsonVal::Arr(items)) = json_mini::parse(body) else {
         return None;
     };
-    let mut best: Option<(f64, String, LyricsResult)> = None;
+    // Many uploads of the same song differ in timing (cut intros, other masters).
+    // Collect every plausible synced candidate and pick the one whose timing
+    // agrees with the majority (median of the first-line timestamps).
+    let mut cands: Vec<(f64, f64, String, LyricsResult)> = Vec::new(); // (dur diff, first_ts, raw, res)
+    let mut plain: Option<(f64, String, LyricsResult)> = None;
     for it in &items {
         let raw = json_mini::to_string_pretty(it);
         let Some(res) = decode_lrclib_json(key, &raw) else { continue };
+        let mut d = 0.0;
         if let JsonVal::Obj(m) = it {
             if !artist_matches(artist, m.get("artistName").and_then(JsonVal::as_str).unwrap_or("")) {
                 continue;
             }
+            d = m.get("duration").and_then(JsonVal::as_f64).unwrap_or(0.0);
         }
-        let d = if let JsonVal::Obj(m) = it { m.get("duration").and_then(JsonVal::as_f64).unwrap_or(0.0) } else { 0.0 };
         if duration >= 1.0 && d > 0.0 && (d - duration).abs() > 3.5 {
             continue;
         }
-        let score = (if res.synced.is_empty() { 1000.0 } else { 0.0 })
-            + if duration >= 1.0 && d > 0.0 { (d - duration).abs() } else { 5.0 };
-        if best.as_ref().is_none_or(|b| score < b.0) {
-            best = Some((score, raw, res));
+        let diff = if duration >= 1.0 && d > 0.0 { (d - duration).abs() } else { 5.0 };
+        if let Some(first) = res.synced.first() {
+            let ts = first.time_secs;
+            cands.push((diff, ts, raw, res));
+        } else if plain.as_ref().is_none_or(|p| diff < p.0) {
+            plain = Some((diff, raw, res));
         }
     }
-    best.map(|(_, r, l)| (r, l))
+    if cands.is_empty() {
+        return plain.map(|(_, r, l)| (r, l));
+    }
+    let mut ts: Vec<f64> = cands.iter().map(|c| c.1).collect();
+    ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = ts[ts.len() / 2];
+    let pick = cands
+        .into_iter()
+        .min_by(|a, b| {
+            let sa = (a.1 - median).abs() * 2.0 + a.0;
+            let sb = (b.1 - median).abs() * 2.0 + b.0;
+            sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .unwrap();
+    Some((pick.2, pick.3))
 }
 
 /// NetEase Cloud Music: free, keyless, large catalogue with synced lyrics.
@@ -487,11 +508,7 @@ fn fetch_chain(key: &str, title: &str, artist: &str, album: &str, duration: f64)
     if duration >= 1.0 {
         query.push_str(&format!("&duration={}", duration.round() as i64));
     }
-    let first = winhttp_get("lrclib.net", &query);
-    let mut net_ok = first.is_ok();
-    if let Some(hit) = first.ok().and_then(|b| decode_lrclib_json(key, &b).filter(|r| !r.synced.is_empty()).map(|r| (b, r))) {
-        return Ok(Some(hit));
-    }
+    let mut net_ok = false;
     let clean = clean_title(title);
     let main_artist = artist.split([',', '&', ';']).next().unwrap_or(artist).trim().to_string();
     let searches = [
@@ -514,6 +531,11 @@ fn fetch_chain(key: &str, title: &str, artist: &str, album: &str, duration: f64)
             }
             Err(_) => {}
         }
+    }
+    let first = winhttp_get("lrclib.net", &query);
+    net_ok |= first.is_ok();
+    if let Some(hit) = first.ok().and_then(|b| decode_lrclib_json(key, &b).filter(|r| !r.synced.is_empty()).map(|r| (b, r))) {
+        return Ok(Some(hit));
     }
     if let Some(hit) = netease(key, title, &main_artist, duration) {
         return Ok(Some(hit));
