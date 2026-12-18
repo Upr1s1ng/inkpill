@@ -52,8 +52,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     let mut cfg = AppConfig::default();
     let dpi = 144.0f32;
     let scale = dpi / 96.0;
-    let cw = cfg.expanded_width + 48.0;
-    let ch = cfg.expanded_height + 172.0 + cfg.top_margin_px + 24.0;
+    let cw = (cfg.expanded_width + 48.0).max(crate::ui::shell::SETTINGS_W);
+    let ch = (cfg.expanded_height + 172.0 + cfg.top_margin_px + 24.0).max(crate::ui::shell::SETTINGS_H);
     let (d2d, bmp, wic) = D2dRenderer::new_offscreen((cw * scale) as u32, (ch * scale) as u32, dpi)?;
 
     let art = fake_art();
@@ -146,7 +146,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             lyrics: &lyrics,
             show_lyrics,
             src_vol: Some((0.72, false)),
-            dropdown: if name.contains("settings") && name != "settings_window" { Some(0) } else { None },
+            settings_page: name.strip_prefix("settings_window_p").and_then(|p| p.parse().ok()).unwrap_or(0),
             prev_art: if name.contains("swap") { art_bmp.as_ref() } else { None },
             art_swap: if name.contains("swap") { 0.4 } else { 1.0 },
             prev_title: if name.contains("swap") { "Previous Song" } else { "" },
@@ -207,8 +207,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             let c = rgba((58.0 + 92.0 * t) as u8, (74.0 + 46.0 * t) as u8, (110.0 + 40.0 * t) as u8, 1.0);
             d2d.fill_rect(0.0, ch * t, cw, ch / bands as f32 + 1.0, c);
         }
-        if name == "settings_window" {
-            crate::ui::shell::draw_settings_window(&d2d, cfg, &data, 668.0, 556.0, &mut hits);
+        if name.starts_with("settings_window") {
+            crate::ui::shell::draw_settings_window(&d2d, cfg, &data, crate::ui::shell::SETTINGS_W, crate::ui::shell::SETTINGS_H, &mut hits);
         } else {
             draw_shell(&d2d, sm, cfg, &data, cw, &mut hits);
         }
@@ -297,7 +297,9 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     {
         let sm = NotchStateMachine::new(&cfg);
-        render("settings_window", &sm, &cfg, &media, &stopped, true);
+        for p in 0..5 {
+            render(&format!("settings_window_p{p}"), &sm, &cfg, &media, &stopped, true);
+        }
     }
 
     // Pill style expanded: glow must stay inside the rounded corners.

@@ -172,7 +172,7 @@ struct WindowInner {
     ticker_idx: (Option<usize>, Option<usize>),
     clip_retries: u8,
     /// Volume of the app playing the media (refreshed while the Music tab is open).
-    dropdown: Option<u8>,
+    settings_page: u8,
     src_vol: Option<(f32, bool)>,
     src_vol_hold: Instant,
     glide: Option<Glide>,
@@ -396,7 +396,7 @@ impl NotchWindow {
             missed: Vec::new(),
             ticker_idx: (None, None),
             clip_retries: 0,
-            dropdown: None,
+            settings_page: 0,
             src_vol: None,
             src_vol_hold: Instant::now(),
             glide: None,
@@ -997,7 +997,7 @@ impl WindowInner {
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
             src_vol: self.src_vol,
-            dropdown: self.dropdown,
+            settings_page: self.settings_page,
             prev_art: if art_swap < 1.0 { self.prev_art.as_ref() } else { None },
             art_swap,
             prev_title: &self.prev_title,
@@ -1397,10 +1397,6 @@ impl WindowInner {
     }
 
     fn handle_action(&mut self, act: UiAction) {
-        // Any click other than the dropdown's own button closes an open dropdown.
-        if !matches!(act, UiAction::ToggleDropdown(_)) {
-            self.dropdown = None;
-        }
         let cfg = self.cfg.clone();
         match act {
             UiAction::ToggleExpand => {
@@ -1485,9 +1481,7 @@ impl WindowInner {
             UiAction::StopwatchToggle => self.stopwatch.toggle(),
             UiAction::StopwatchLap => self.stopwatch.lap(),
             UiAction::StopwatchReset => self.stopwatch.reset(),
-            UiAction::ToggleDropdown(i) => {
-                self.dropdown = if self.dropdown == Some(i) { None } else { Some(i) };
-            }
+            UiAction::SettingsPage(i) => self.settings_page = i,
             UiAction::DiscordSetup => self.discord.open_setup(),
             UiAction::ToggleAutoUpdate => {
                 self.cfg.auto_update = !self.cfg.auto_update;

@@ -67,7 +67,8 @@ pub enum UiAction {
     UpdateInstall,
     SpotifyConnect,
     SpotifyDisconnect,
-    ToggleDropdown(u8),
+    /// Selects a page in the Settings window.
+    SettingsPage(u8),
     SetPeekStay(u64),
     TogglePrivacy,
     ToggleHideFullscreen,
@@ -240,8 +241,8 @@ pub struct ShellData<'a> {
     pub shot: Option<&'a ID2D1Bitmap>,
     pub lyrics: &'a LyricsResult,
     pub show_lyrics: bool,
-    /// Settings dropdown currently open (0 = alert duration).
-    pub dropdown: Option<u8>,
+    /// Page shown in the Settings window.
+    pub settings_page: u8,
     /// (volume, muted) of the app playing the media, if known.
     pub src_vol: Option<(f32, bool)>,
     /// Outgoing cover while the new one fades in (`art_swap` 0..1).
@@ -1371,7 +1372,8 @@ fn draw_expanded(
         ExpandedTab::Shelf => draw_shelf_tab(d2d, data, body, hits),
         ExpandedTab::HUD => draw_controls_tab(d2d, data, body, hits),
         ExpandedTab::Discord => draw_discord_tab(d2d, data, body, hits),
-        ExpandedTab::Settings => draw_settings_tab(d2d, cfg, data, body, hits),
+        // Settings open in their own window; this tab is never selected.
+        ExpandedTab::Settings => {}
     }
 }
 
@@ -2390,117 +2392,6 @@ fn draw_discord_card(d2d: &D2dRenderer, hits: &mut UiHitMap, data: &ShellData<'_
     }
 }
 
-/// Settings row that links Notch to Spotify so the Music slider drives Spotify's in-app volume.
-fn draw_spotify_row(d2d: &D2dRenderer, hits: &mut UiHitMap, data: &ShellData<'_>, r: Rect) {
-    use crate::modules::spotify::SpStatus;
-    d2d.draw_text("Spotify volume", r.x, r.y, 96.0, r.h, TEXT_PRIMARY, &d2d.font_small, 0);
-    let area = Rect::new(r.x + 96.0, r.y, r.w - 96.0, r.h);
-    let btn_w = 84.0;
-    let msg = Rect::new(area.x, area.y, area.w - btn_w - 8.0, area.h);
-    let btn = Rect::new(area.x + area.w - btn_w, area.y, btn_w, area.h);
-    match &data.spotify.status {
-        SpStatus::Connected => {
-            d2d.fill_circle(msg.x + 8.0, msg.cy(), 4.0, EMERALD);
-            d2d.draw_text("Linked", msg.x + 20.0, msg.y, msg.w - 20.0, msg.h, TEXT_SECONDARY, &d2d.font_small, 0);
-            button(d2d, hits, btn, "Unlink", Btn::Secondary, UiAction::SpotifyDisconnect);
-        }
-        SpStatus::Waiting => {
-            d2d.draw_text("Approve in your browser…", msg.x, msg.y, area.w, msg.h, AMBER, &d2d.font_small, 0);
-        }
-        SpStatus::NeedsSetup => {
-            d2d.draw_text("Sync with Spotify's slider", msg.x, msg.y, msg.w, msg.h, TEXT_MUTED, &d2d.font_small, 0);
-            button(d2d, hits, btn, "Connect", Btn::Tinted(EMERALD), UiAction::SpotifyConnect);
-        }
-        SpStatus::Error(e) => {
-            let short: String = e.chars().take(30).collect();
-            d2d.draw_text(&short, msg.x, msg.y, msg.w, msg.h, ROSE, &d2d.font_tiny, 0);
-            button(d2d, hits, btn, "Retry", Btn::Tinted(EMERALD), UiAction::SpotifyConnect);
-        }
-    }
-    if matches!(data.spotify.status, SpStatus::NeedsSetup | SpStatus::Error(_)) {
-        d2d.draw_text(
-            "Free one-time setup: create an app on Spotify's dashboard, copy its Client ID, press Connect.",
-            r.x,
-            r.y + r.h,
-            r.w,
-            14.0,
-            TEXT_MUTED,
-            &d2d.font_tiny,
-            0,
-        );
-    }
-}
-
-/// Settings row that links Notch to Discord's local RPC (needs the user's own free Discord app).
-fn draw_discord_link_row(d2d: &D2dRenderer, hits: &mut UiHitMap, data: &ShellData<'_>, r: Rect) {
-    use crate::modules::discord::RpcStatus;
-    d2d.draw_text("Discord", r.x, r.y, 96.0, r.h, TEXT_PRIMARY, &d2d.font_small, 0);
-    let area = Rect::new(r.x + 96.0, r.y, r.w - 96.0, r.h);
-    let btn_w = 84.0;
-    let msg = Rect::new(area.x, area.y, area.w - btn_w - 8.0, area.h);
-    let btn = Rect::new(area.x + area.w - btn_w, area.y, btn_w, area.h);
-    let mut hint = false;
-    match &data.discord.rpc {
-        RpcStatus::Ready => {
-            d2d.fill_circle(msg.x + 8.0, msg.cy(), 4.0, EMERALD);
-            d2d.draw_text("Linked", msg.x + 20.0, msg.y, msg.w - 20.0, msg.h, TEXT_SECONDARY, &d2d.font_small, 0);
-            button(d2d, hits, btn, "Unlink", Btn::Secondary, UiAction::DiscordUnlink);
-        }
-        RpcStatus::NeedsSetup => {
-            d2d.draw_text("Mute, deafen, call volumes", msg.x, msg.y, msg.w, msg.h, TEXT_MUTED, &d2d.font_small, 0);
-            button(d2d, hits, btn, "Connect", Btn::Tinted(DISCORD_BLURPLE), UiAction::DiscordSetup);
-            hint = true;
-        }
-        RpcStatus::Authorizing => {
-            d2d.draw_text("Click Authorize in Discord…", msg.x, msg.y, area.w, msg.h, AMBER, &d2d.font_small, 0);
-        }
-        RpcStatus::Offline => {
-            let t = if data.discord.discord_running { "Connecting…" } else { "Open Discord to link" };
-            d2d.draw_text(t, msg.x, msg.y, msg.w, msg.h, TEXT_MUTED, &d2d.font_small, 0);
-            button(d2d, hits, btn, "Unlink", Btn::Secondary, UiAction::DiscordUnlink);
-        }
-        RpcStatus::Error(e) => {
-            let short: String = e.chars().take(30).collect();
-            d2d.draw_text(&short, msg.x, msg.y, msg.w, msg.h, ROSE, &d2d.font_tiny, 0);
-            button(d2d, hits, btn, "Reset", Btn::Tinted(DISCORD_BLURPLE), UiAction::DiscordUnlink);
-        }
-    }
-    if hint {
-        d2d.draw_text("One-time setup: paste your Discord app's Client ID and Secret (see README).", r.x, r.y + r.h, r.w, 14.0, TEXT_MUTED, &d2d.font_tiny, 0);
-    }
-}
-
-fn draw_update_strip(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, r: Rect, hits: &mut UiHitMap) {
-    use crate::modules::updater::{UpStatus, CURRENT};
-    card(d2d, r);
-    d2d.draw_text("Updates", r.x + 14.0, r.y, 70.0, r.h, TEXT_SECONDARY, &d2d.font_small, 0);
-    let btn = Rect::new(r.x + r.w - 150.0 - 8.0, r.y + 4.0, 150.0, r.h - 8.0);
-    let auto = Rect::new(btn.x - 120.0, r.y + 4.0, 112.0, r.h - 8.0);
-    let (msg, col) = match &data.update.status {
-        UpStatus::Idle => (format!("Islet v{CURRENT}"), TEXT_MUTED),
-        UpStatus::Checking => ("Checking…".to_string(), TEXT_SECONDARY),
-        UpStatus::UpToDate => (format!("v{CURRENT} · you're up to date"), EMERALD),
-        UpStatus::Available(v) => (format!("v{v} is available (you have v{CURRENT})"), AMBER),
-        UpStatus::Downloading => ("Downloading and verifying…".to_string(), AMBER),
-        UpStatus::Error(e) => (e.chars().take(48).collect(), ROSE),
-    };
-    d2d.draw_text(&msg, r.x + 84.0, r.y, auto.x - r.x - 88.0, r.h, col, &d2d.font_small, 0);
-    // Auto-check chip.
-    let hov = hits.hovered(auto);
-    if cfg.auto_update {
-        d2d.fill_round_rect_v(auto.x, auto.y, auto.w, auto.h, auto.h * 0.5, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
-    } else {
-        d2d.fill_round_rect(auto.x, auto.y, auto.w, auto.h, auto.h * 0.5, rgba(255, 255, 255, if hov { 0.10 } else { 0.04 }));
-    }
-    d2d.draw_text("Auto-check", auto.x, auto.y, auto.w, auto.h, if cfg.auto_update { TEXT_PRIMARY } else { TEXT_MUTED }, &d2d.font_small, 1);
-    hits.push(auto, UiAction::ToggleAutoUpdate);
-    match &data.update.status {
-        UpStatus::Available(_) => button(d2d, hits, btn, "Install & restart", Btn::Tinted(EMERALD), UiAction::UpdateInstall),
-        UpStatus::Checking | UpStatus::Downloading => button(d2d, hits, btn, "Please wait…", Btn::Secondary, UiAction::ToggleExpand),
-        _ => button(d2d, hits, btn, "Check now", Btn::Secondary, UiAction::UpdateCheck),
-    }
-}
-
 // ---- Discord -----------------------------------------------------------------
 
 fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
@@ -2647,143 +2538,405 @@ fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut
 
 // ---- Settings ----------------------------------------------------------------
 
-/// The standalone Settings window: the settings page on its own dark canvas with a title.
-pub fn draw_settings_window(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, w: f32, h: f32, hits: &mut UiHitMap) {
-    hits.clear();
-    d2d.fill_rect(0.0, 0.0, w, h, rgba(11, 13, 21, 1.0));
-    d2d.fill_glow(w * 0.18, 0.0, w * 0.55, 150.0, rgba(132, 118, 255, 0.20));
-    d2d.fill_glow(w * 0.92, h, w * 0.5, 170.0, rgba(60, 160, 255, 0.12));
-    d2d.draw_text("Settings", 28.0, 14.0, 300.0, 34.0, TEXT_PRIMARY, &d2d.font_title, 0);
-    d2d.draw_text("Islet", w - 128.0, 14.0, 100.0, 34.0, TEXT_MUTED, &d2d.font_semibold, 2);
-    draw_settings_tab(d2d, cfg, data, Rect::new(24.0, 62.0, w - 48.0, h - 62.0 - 20.0), hits);
+/// Settings window size in DIPs (client area).
+pub const SETTINGS_W: f32 = 760.0;
+pub const SETTINGS_H: f32 = 560.0;
+const SIDEBAR_W: f32 = 196.0;
+
+/// (label, subtitle) of each settings page, in sidebar order.
+const SETTINGS_PAGES: [(&str, &str); 5] = [
+    ("General", "How Islet opens, behaves and starts"),
+    ("Alerts", "What pops out of the island, and for how long"),
+    ("Appearance", "Make the island look and feel like yours"),
+    ("Integrations", "Link the apps Islet can control"),
+    ("About", "Version, updates and credits"),
+];
+
+fn settings_page_icon(page: usize, d2d: &D2dRenderer, cx: f32, cy: f32, col: D2D1_COLOR_F) {
+    match page {
+        0 => draw_icon_gear(d2d, cx, cy, 7.5, col),
+        1 => draw_icon_sliders_hud(d2d, cx, cy, 7.5, col),
+        2 => draw_icon_layers(d2d, cx, cy, 7.5, col),
+        3 => draw_icon_widgets(d2d, cx, cy, 7.5, col),
+        _ => draw_icon_check(d2d, cx, cy, 7.5, col),
+    }
 }
 
-fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
-    let gap = 12.0;
-    let col_w = (b.w - gap) * 0.5;
-    let left = Rect::new(b.x, b.y, col_w, b.h - 26.0 - 126.0);
-    let right = Rect::new(b.x + col_w + gap, b.y, col_w, b.h - 26.0 - 126.0);
-    card(d2d, left);
-    card(d2d, right);
+/// The standalone Settings window: a sidebar of pages and the selected page beside it.
+pub fn draw_settings_window(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, w: f32, h: f32, hits: &mut UiHitMap) {
+    hits.clear();
+    let page = (data.settings_page as usize).min(SETTINGS_PAGES.len() - 1);
+    d2d.fill_rect(0.0, 0.0, w, h, rgba(11, 13, 21, 1.0));
+    d2d.fill_glow(w * 0.55, 0.0, w * 0.5, 160.0, rgba(132, 118, 255, 0.18));
+    d2d.fill_glow(w * 0.95, h, w * 0.45, 170.0, rgba(60, 160, 255, 0.10));
 
-    let row_h = 31.0;
-    let lx = left.x + 14.0;
-    let lw = left.w - 28.0;
-    let rows: [(&str, bool, UiAction); 6] = [
-        ("Open on hover", !cfg.open_click, UiAction::ToggleOpenClick),
-        ("Snappy animations", cfg.fast_animation, UiAction::ToggleFastAnimation),
-        ("Hide in fullscreen apps", cfg.hide_in_fullscreen, UiAction::ToggleHideFullscreen),
-        ("Hide from screen capture", cfg.exclude_from_capture, UiAction::TogglePrivacy),
-        ("Start with Windows", data.autostart, UiAction::ToggleAutostart),
-        ("Volume & brightness HUD", cfg.hud_enabled, UiAction::ToggleHud),
-    ];
-    for (i, (lbl, on, act)) in rows.iter().enumerate() {
-        switch(d2d, hits, Rect::new(lx, left.y + 6.0 + i as f32 * row_h, lw, row_h), lbl, *on, *act);
+    // Sidebar.
+    d2d.fill_rect(0.0, 0.0, SIDEBAR_W, h, rgba(255, 255, 255, 0.028));
+    d2d.fill_rect(SIDEBAR_W - 1.0, 0.0, 1.0, h, rgba(255, 255, 255, 0.06));
+    d2d.fill_round_rect_v(22.0, 26.0, 38.0, 20.0, 10.0, rgba(40, 42, 58, 1.0), rgba(6, 7, 12, 1.0));
+    d2d.draw_round_rect(22.0, 26.0, 38.0, 20.0, 10.0, rgba(255, 255, 255, 0.22), 1.0);
+    d2d.fill_circle(49.0, 36.0, 3.2, rgba(132, 118, 255, 1.0));
+    d2d.draw_text("Islet", 70.0, 22.0, 100.0, 28.0, TEXT_PRIMARY, &d2d.font_semibold, 0);
+    d2d.draw_text(&format!("Settings  ·  v{}", env!("CARGO_PKG_VERSION")), 24.0, 56.0, SIDEBAR_W - 36.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    for (i, (name, _)) in SETTINGS_PAGES.iter().enumerate() {
+        let r = Rect::new(12.0, 92.0 + i as f32 * 44.0, SIDEBAR_W - 24.0, 38.0);
+        let active = i == page;
+        let hov = hits.hovered(r);
+        if active {
+            d2d.fill_round_rect_v(r.x, r.y, r.w, r.h, 12.0, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.07));
+            d2d.draw_round_rect_v(r.x, r.y, r.w, r.h, 12.0, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.04), 1.0);
+            d2d.fill_round_rect(r.x + 1.0, r.cy() - 8.0, 3.0, 16.0, 1.5, rgba(150, 138, 255, 1.0));
+        } else if hov {
+            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 12.0, rgba(255, 255, 255, 0.06));
+        }
+        let col = if active { TEXT_PRIMARY } else if hov { TEXT_PRIMARY } else { TEXT_SECONDARY };
+        settings_page_icon(i, d2d, r.x + 24.0, r.cy(), col);
+        d2d.draw_text(name, r.x + 46.0, r.y, r.w - 52.0, r.h, col, if active { &d2d.font_semibold } else { &d2d.font_small }, 0);
+        hits.push(r, UiAction::SettingsPage(i as u8));
     }
+    d2d.draw_text("Esc closes this window", 24.0, h - 34.0, SIDEBAR_W - 36.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
 
-    // How long alerts (downloads, screenshots, reminders…) stay on screen.
-    let ay = left.y + 6.0 + 6.0 * row_h + 10.0;
-    d2d.draw_text("Alerts stay", lx, ay, 90.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
+    // Page header + body.
+    let cx = SIDEBAR_W + 28.0;
+    let cw = w - cx - 28.0;
+    d2d.draw_text(SETTINGS_PAGES[page].0, cx, 20.0, cw, 34.0, TEXT_PRIMARY, &d2d.font_title, 0);
+    d2d.draw_text(SETTINGS_PAGES[page].1, cx, 56.0, cw, 18.0, TEXT_MUTED, &d2d.font_small, 0);
+    let body = Rect::new(cx, 92.0, cw, h - 92.0 - 20.0);
+    match page {
+        0 => settings_general(d2d, cfg, data, body, hits),
+        1 => settings_alerts(d2d, cfg, body, hits),
+        2 => settings_appearance(d2d, cfg, body, hits),
+        3 => settings_integrations(d2d, data, body, hits),
+        _ => settings_about(d2d, cfg, data, body, hits),
+    }
+}
+
+fn section_label(d2d: &D2dRenderer, x: f32, y: f32, w: f32, text: &str) {
+    d2d.draw_text(text, x + 4.0, y, w, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+}
+
+fn row_divider(d2d: &D2dRenderer, r: Rect) {
+    d2d.fill_rect(r.x + 18.0, r.y, r.w - 36.0, 1.0, rgba(255, 255, 255, 0.06));
+}
+
+/// One toggle row: title and a one-line description on the left, switch on the right.
+fn setting_row(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, title: &str, desc: &str, on: bool, action: UiAction) {
+    let hov = hits.hovered(r);
+    if hov {
+        d2d.fill_round_rect(r.x + 6.0, r.y + 3.0, r.w - 12.0, r.h - 6.0, 12.0, rgba(255, 255, 255, 0.045));
+    }
+    d2d.draw_text(title, r.x + 18.0, r.y + 8.0, r.w - 100.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
+    d2d.draw_text(desc, r.x + 18.0, r.y + 28.0, r.w - 100.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    let (sw, sh) = (38.0, 22.0);
+    let (sx, sy) = (r.x + r.w - 18.0 - sw, r.cy() - sh * 0.5);
+    if on {
+        d2d.fill_round_rect_v(sx, sy, sw, sh, sh * 0.5, lighten(EMERALD, 0.15), rgba(30, 190, 130, 1.0));
+    } else {
+        d2d.fill_round_rect(sx, sy, sw, sh, sh * 0.5, rgba(255, 255, 255, 0.14));
+    }
+    let kx = if on { sx + sw - sh * 0.5 } else { sx + sh * 0.5 };
+    d2d.fill_circle(kx, sy + sh * 0.5 + 0.8, sh * 0.5 - 2.0, rgba(0, 0, 0, 0.25));
+    d2d.fill_circle(kx, sy + sh * 0.5, sh * 0.5 - 2.0, PILL_WHITE);
+    hits.push(r, action);
+}
+
+/// A card of toggle rows: `(title, description, on, action)`.
+fn toggle_card(d2d: &D2dRenderer, hits: &mut UiHitMap, x: f32, y: f32, w: f32, rows: &[(&str, &str, bool, UiAction)]) -> f32 {
+    const ROW_H: f32 = 52.0;
+    let card_r = Rect::new(x, y, w, ROW_H * rows.len() as f32);
+    glass(d2d, card_r, 18.0, 1.0);
+    for (i, (t, d, on, a)) in rows.iter().enumerate() {
+        let r = Rect::new(x, y + i as f32 * ROW_H, w, ROW_H);
+        if i > 0 {
+            row_divider(d2d, r);
+        }
+        setting_row(d2d, hits, r, t, d, *on, *a);
+    }
+    card_r.h
+}
+
+/// A row with a title/description on the left and a segmented control on the right.
+fn choice_row(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, title: &str, desc: &str, seg_w: f32, labels: &[&str], active: usize, action: impl Fn(usize) -> UiAction) {
+    d2d.draw_text(title, r.x + 18.0, r.y + 10.0, r.w - seg_w - 50.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
+    d2d.draw_text(desc, r.x + 18.0, r.y + 30.0, r.w - seg_w - 50.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    segmented(d2d, hits, Rect::new(r.x + r.w - 16.0 - seg_w, r.cy() - 15.0, seg_w, 30.0), labels, active, action);
+}
+
+/// A pill-shaped on/off chip.
+fn chip(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, label: &str, on: bool, action: UiAction) {
+    let hov = hits.hovered(r);
+    if on {
+        d2d.fill_round_rect_v(r.x, r.y, r.w, r.h, r.h * 0.5, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
+        d2d.draw_round_rect_v(r.x, r.y, r.w, r.h, r.h * 0.5, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.05), 1.0);
+    } else {
+        d2d.fill_round_rect(r.x, r.y, r.w, r.h, r.h * 0.5, rgba(255, 255, 255, if hov { 0.10 } else { 0.04 }));
+    }
+    d2d.draw_text(label, r.x, r.y, r.w, r.h, if on { TEXT_PRIMARY } else { TEXT_MUTED }, &d2d.font_small, 1);
+    hits.push(r, action);
+}
+
+fn settings_general(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+    let h = toggle_card(
+        d2d,
+        hits,
+        b.x,
+        b.y,
+        b.w,
+        &[
+            ("Open on hover", "Expand when the pointer rests on the island; off means click to open", !cfg.open_click, UiAction::ToggleOpenClick),
+            ("Snappy animations", "Shorter, tighter spring motion", cfg.fast_animation, UiAction::ToggleFastAnimation),
+            ("Hide in fullscreen apps", "Stay out of the way of games and videos", cfg.hide_in_fullscreen, UiAction::ToggleHideFullscreen),
+            ("Hide from screen capture", "Keep the island out of recordings and screen sharing", cfg.exclude_from_capture, UiAction::TogglePrivacy),
+            ("Start with Windows", "Launch Islet when you sign in", data.autostart, UiAction::ToggleAutostart),
+        ],
+    );
+    let y = b.y + h + 18.0;
+    section_label(d2d, b.x, y, b.w, "KEYBOARD SHORTCUTS");
+    let keys = [("Ctrl + Alt + N", "Open or close the island"), ("Ctrl + Alt + Space", "Search and command bar"), ("Ctrl + Alt + D", "Hide or show the island")];
+    let r = Rect::new(b.x, y + 22.0, b.w, 36.0 * keys.len() as f32);
+    glass(d2d, r, 18.0, 1.0);
+    for (i, (k, d)) in keys.iter().enumerate() {
+        let row = Rect::new(r.x, r.y + i as f32 * 36.0, r.w, 36.0);
+        if i > 0 {
+            row_divider(d2d, row);
+        }
+        let kw = 132.0;
+        d2d.fill_round_rect(row.x + 16.0, row.y + 6.0, kw, 24.0, 8.0, rgba(255, 255, 255, 0.09));
+        d2d.draw_text(k, row.x + 16.0, row.y + 6.0, kw, 24.0, TEXT_PRIMARY, &d2d.font_tiny, 1);
+        d2d.draw_text(d, row.x + 16.0 + kw + 16.0, row.y, row.w - kw - 48.0, row.h, TEXT_SECONDARY, &d2d.font_small, 0);
+    }
+}
+
+fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
     let stays = [1250u64, 1875, 2500, 3750, 5000];
-    let stay_names = ["Quick  ·  0.5×", "Short  ·  0.75×", "Normal  ·  1×", "Long  ·  1.5×", "Max  ·  2×"];
-    let cur_stay = stays.iter().position(|v| *v >= cfg.peek_duration_ms).unwrap_or(2);
-    let dd = Rect::new(lx + 96.0, ay, lw - 96.0, 28.0);
-    let open = data.dropdown == Some(0);
-    let hov = hits.hovered(dd);
-    glass(d2d, dd, 14.0, if hov || open { 1.9 } else { 1.2 });
-    d2d.draw_text(stay_names[cur_stay], dd.x + 14.0, dd.y, dd.w - 40.0, dd.h, TEXT_PRIMARY, &d2d.font_small, 0);
-    draw_icon_chevron_up(d2d, dd.x + dd.w - 16.0, dd.cy(), 4.0, TEXT_SECONDARY);
-    hits.push(dd, UiAction::ToggleDropdown(0));
-    let rx = right.x + 14.0;
-    let rw = right.w - 28.0;
-    let rows2: [(&str, bool, UiAction); 4] = [
-        ("Download alerts", cfg.download_alerts, UiAction::ToggleDownloadAlerts),
-        ("USB, Bluetooth & network alerts", cfg.device_alerts, UiAction::ToggleDeviceAlerts),
-        ("Sound on reminders", cfg.chimes_enabled, UiAction::ToggleChimes),
-        ("Mascot eyes", cfg.mascot_enabled, UiAction::ToggleMascot),
-    ];
-    for (i, (lbl, on, act)) in rows2.iter().enumerate() {
-        switch(d2d, hits, Rect::new(rx, right.y + 6.0 + i as f32 * row_h, rw, row_h), lbl, *on, *act);
-    }
-    switch(d2d, hits, Rect::new(rx, right.y + 6.0 + 4.0 * row_h, rw, row_h), "Discord controls on Home", cfg.home_discord, UiAction::ToggleHomeDiscord);
-    switch(d2d, hits, Rect::new(rx, right.y + 6.0 + 5.0 * row_h, rw, row_h), "Mute / deafen badge by island", cfg.mute_indicator, UiAction::ToggleMuteIndicator);
-    // Spotify's own volume slider (Web API link, set up once).
-    draw_spotify_row(d2d, hits, data, Rect::new(lx, ay + 36.0, lw, 28.0));
-    draw_discord_link_row(d2d, hits, data, Rect::new(lx, ay + 36.0 + 50.0, lw, 28.0));
-    // Which tabs appear in the header.
-    let ty = left.y + left.h + 8.0;
-    let strip = Rect::new(b.x, ty, b.w, 34.0);
-    card(d2d, strip);
-    d2d.draw_text("Show tabs", strip.x + 14.0, strip.y, 80.0, strip.h, TEXT_SECONDARY, &d2d.font_small, 0);
-    let chips = ExpandedTab::ALL;
-    let cw = (strip.w - 100.0 - 14.0) / (chips.len() as f32 - 1.0);
-    for (k, t) in chips.iter().enumerate().skip(1) {
-        let cr = Rect::new(strip.x + 96.0 + (k as f32 - 1.0) * cw, strip.y + 5.0, cw - 6.0, strip.h - 10.0);
-        let on = cfg.hidden_tabs & (1 << k) == 0;
-        let hov = hits.hovered(cr);
-        if on {
-            d2d.fill_round_rect_v(cr.x, cr.y, cr.w, cr.h, cr.h * 0.5, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
-        } else {
-            d2d.fill_round_rect(cr.x, cr.y, cr.w, cr.h, cr.h * 0.5, rgba(255, 255, 255, if hov { 0.10 } else { 0.04 }));
-        }
-        d2d.draw_text(t.label(), cr.x, cr.y, cr.w, cr.h, if on { TEXT_PRIMARY } else { TEXT_MUTED }, &d2d.font_small, 1);
-        hits.push(cr, UiAction::ToggleTabVisible(k));
-    }
-    let hy = ty + 42.0;
-    let hstrip = Rect::new(b.x, hy, b.w, 34.0);
-    card(d2d, hstrip);
-    d2d.draw_text("Home shows", hstrip.x + 14.0, hstrip.y, 90.0, hstrip.h, TEXT_SECONDARY, &d2d.font_small, 0);
-    let hw = (hstrip.w - 100.0 - 14.0) / crate::config::HOME_ITEMS.len() as f32;
-    for (k, name) in crate::config::HOME_ITEMS.iter().enumerate() {
-        let cr = Rect::new(hstrip.x + 96.0 + k as f32 * hw, hstrip.y + 5.0, hw - 6.0, hstrip.h - 10.0);
-        let on = cfg.home_hidden & (1 << k) == 0;
-        let hov = hits.hovered(cr);
-        if on {
-            d2d.fill_round_rect_v(cr.x, cr.y, cr.w, cr.h, cr.h * 0.5, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
-        } else {
-            d2d.fill_round_rect(cr.x, cr.y, cr.w, cr.h, cr.h * 0.5, rgba(255, 255, 255, if hov { 0.10 } else { 0.04 }));
-        }
-        d2d.draw_text(name, cr.x, cr.y, cr.w, cr.h, if on { TEXT_PRIMARY } else { TEXT_MUTED }, &d2d.font_small, 1);
-        hits.push(cr, UiAction::ToggleHomeItem(k));
-    }
-    draw_update_strip(d2d, cfg, data, Rect::new(b.x, hy + 42.0, b.w, 34.0), hits);
-    let sy = right.y + 6.0 + 6.0 * row_h + 6.0;
-    d2d.draw_text("Style", rx, sy, 60.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
+    let cur = stays.iter().position(|v| *v >= cfg.peek_duration_ms).unwrap_or(2);
+    let r = Rect::new(b.x, b.y, b.w, 64.0);
+    glass(d2d, r, 18.0, 1.0);
+    choice_row(d2d, hits, r, "Alerts stay", "How long a peek stays on screen", 270.0, &["0.5×", "0.75×", "1×", "1.5×", "2×"], cur, |i| UiAction::SetPeekStay(stays[i]));
+    let y = b.y + r.h + 18.0;
+    section_label(d2d, b.x, y, b.w, "SHOW ALERTS FOR");
+    toggle_card(
+        d2d,
+        hits,
+        b.x,
+        y + 22.0,
+        b.w,
+        &[
+            ("Volume & brightness", "A slider peek when you change either", cfg.hud_enabled, UiAction::ToggleHud),
+            ("Downloads", "Finished downloads, with an Open button", cfg.download_alerts, UiAction::ToggleDownloadAlerts),
+            ("USB, Bluetooth & network", "Plug-ins, connections, VPN and going offline", cfg.device_alerts, UiAction::ToggleDeviceAlerts),
+            ("Reminder sounds", "A soft chime with timers and water reminders", cfg.chimes_enabled, UiAction::ToggleChimes),
+            ("Mute / deafen badge", "A badge beside the island while you're muted in a call", cfg.mute_indicator, UiAction::ToggleMuteIndicator),
+        ],
+    );
+}
+
+fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
     let styles = [NotchStyle::TopEdge, NotchStyle::FloatingPill, NotchStyle::Minimal];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);
-    segmented(d2d, hits, Rect::new(rx + 76.0, sy, rw - 76.0, 26.0), &["Notch", "Pill", "Minimal"], si, |i| UiAction::SetStyle(styles[i]));
-    let ry = sy + 36.0;
-    d2d.draw_text("Idle ring", rx, ry, 76.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
-    segmented(d2d, hits, Rect::new(rx + 76.0, ry, rw - 76.0, 26.0), &["Water", "Tasks", "Off"], cfg.status_ring.min(2) as usize, |i| UiAction::SetStatusRing(i as u8));
-    d2d.draw_text("Progress dial next to the clock on the idle island", rx, ry + 28.0, rw, 14.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    let top = Rect::new(b.x, b.y, b.w, 56.0 * 2.0);
+    glass(d2d, top, 18.0, 1.0);
+    let r1 = Rect::new(top.x, top.y, top.w, 56.0);
+    choice_row(d2d, hits, r1, "Style", "Shape and position of the island", 230.0, &["Notch", "Pill", "Minimal"], si, |i| UiAction::SetStyle(styles[i]));
+    let r2 = Rect::new(top.x, top.y + 56.0, top.w, 56.0);
+    row_divider(d2d, r2);
+    choice_row(d2d, hits, r2, "Idle ring", "Progress dial beside the clock when idle", 230.0, &["Water", "Tasks", "Off"], cfg.status_ring.min(2) as usize, |i| UiAction::SetStatusRing(i as u8));
 
-    // Open dropdown list floats above its button; drawn last so it wins hit-testing.
-    if data.dropdown == Some(0) {
-        let item_h = 30.0;
-        let lr = Rect::new(dd.x, dd.y - 6.0 - item_h * stays.len() as f32 - 8.0, dd.w, item_h * stays.len() as f32 + 8.0);
-        d2d.fill_round_rect(lr.x, lr.y, lr.w, lr.h, 14.0, rgba(18, 20, 30, 0.985));
-        d2d.draw_round_rect(lr.x, lr.y, lr.w, lr.h, 14.0, rgba(255, 255, 255, 0.18), 1.0);
-        for (i, name) in stay_names.iter().enumerate() {
-            let ir = Rect::new(lr.x + 4.0, lr.y + 4.0 + i as f32 * item_h, lr.w - 8.0, item_h);
-            let hov = hits.hovered(ir);
-            if i == cur_stay {
-                d2d.fill_round_rect(ir.x, ir.y + 1.0, ir.w, ir.h - 2.0, 10.0, rgba(255, 255, 255, 0.16));
-            } else if hov {
-                d2d.fill_round_rect(ir.x, ir.y + 1.0, ir.w, ir.h - 2.0, 10.0, rgba(255, 255, 255, 0.07));
-            }
-            d2d.draw_text(name, ir.x + 12.0, ir.y, ir.w - 16.0, ir.h, if i == cur_stay { TEXT_PRIMARY } else { TEXT_SECONDARY }, &d2d.font_small, 0);
-            hits.push(ir, UiAction::SetPeekStay(stays[i]));
-        }
-    }
-
-    d2d.draw_text(
-        &format!("Islet {}  ·  Ctrl+Alt+N open  ·  Ctrl+Alt+Space search  ·  Ctrl+Alt+D hide", env!("CARGO_PKG_VERSION")),
+    let mut y = top.y + top.h;
+    let rows_h = toggle_card(
+        d2d,
+        hits,
         b.x,
-        b.y + b.h - 20.0,
+        y + 10.0,
         b.w,
-        18.0,
+        &[
+            ("Mascot eyes", "Show the animated eyes on the island", cfg.mascot_enabled, UiAction::ToggleMascot),
+            ("Discord controls on Home", "Mute and deafen buttons on the Home tab", cfg.home_discord, UiAction::ToggleHomeDiscord),
+        ],
+    );
+    y += 10.0 + rows_h + 16.0;
+
+    section_label(d2d, b.x, y, b.w, "HEADER TABS  ·  HOME IS ALWAYS ON");
+    y += 20.0;
+    let tabs: Vec<(usize, ExpandedTab)> = ExpandedTab::ALL.iter().copied().enumerate().skip(1).collect();
+    chip_card(d2d, hits, Rect::new(b.x, y, b.w, 52.0), &tabs.iter().map(|(_, t)| t.label()).collect::<Vec<_>>(), |k| cfg.hidden_tabs & (1 << tabs[k].0) == 0, |k| UiAction::ToggleTabVisible(tabs[k].0));
+    y += 52.0 + 14.0;
+
+    section_label(d2d, b.x, y, b.w, "HOME SHOWS");
+    y += 20.0;
+    chip_card(d2d, hits, Rect::new(b.x, y, b.w, 52.0), &crate::config::HOME_ITEMS, |k| cfg.home_hidden & (1 << k) == 0, UiAction::ToggleHomeItem);
+}
+
+/// A card holding one evenly spaced row of chips.
+fn chip_card(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, labels: &[&str], on: impl Fn(usize) -> bool, action: impl Fn(usize) -> UiAction) {
+    glass(d2d, r, 18.0, 1.0);
+    let n = labels.len().max(1) as f32;
+    let gap = 6.0;
+    let cw = (r.w - 28.0 - gap * (n - 1.0)) / n;
+    for (k, label) in labels.iter().enumerate() {
+        let cr = Rect::new(r.x + 14.0 + k as f32 * (cw + gap), r.y + 12.0, cw, 28.0);
+        chip(d2d, hits, cr, label, on(k), action(k));
+    }
+}
+
+/// A linked-service card: coloured badge, name, status line and buttons, with a longer note below.
+#[allow(clippy::too_many_arguments)]
+fn integration_card(
+    d2d: &D2dRenderer,
+    hits: &mut UiHitMap,
+    r: Rect,
+    tint: D2D1_COLOR_F,
+    name: &str,
+    status: &str,
+    status_col: D2D1_COLOR_F,
+    note: &str,
+    hint: Option<&str>,
+    icon: impl Fn(&D2dRenderer, f32, f32, D2D1_COLOR_F),
+    buttons: &[(&str, Btn, UiAction)],
+) {
+    card_tinted(d2d, r, tint, 0.16);
+    let (bx, by) = (r.x + 18.0 + 20.0, r.y + 18.0 + 20.0);
+    d2d.fill_glow(bx, by, 26.0, 26.0, with_alpha(tint, 0.25));
+    d2d.fill_circle(bx, by, 20.0, with_alpha(tint, 0.28));
+    icon(d2d, bx, by, lighten(tint, 0.35));
+    d2d.draw_text(name, r.x + 70.0, r.y + 16.0, 200.0, 22.0, TEXT_PRIMARY, &d2d.font_semibold, 0);
+    d2d.fill_circle(r.x + 76.0, r.y + 48.0, 3.5, status_col);
+    d2d.draw_text(status, r.x + 86.0, r.y + 39.0, r.w - 86.0 - 210.0, 18.0, status_col, &d2d.font_small, 0);
+    let mut x = r.x + r.w - 18.0;
+    for (label, kind, act) in buttons.iter().rev() {
+        let bw = 96.0;
+        x -= bw;
+        button(d2d, hits, Rect::new(x, r.y + 20.0, bw, 32.0), label, *kind, *act);
+        x -= 8.0;
+    }
+    d2d.draw_text(note, r.x + 20.0, r.y + 70.0, r.w - 40.0, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
+    if let Some(h) = hint {
+        d2d.draw_text(h, r.x + 20.0, r.y + 92.0, r.w - 40.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    }
+}
+
+fn settings_integrations(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+    use crate::modules::discord::RpcStatus;
+    use crate::modules::spotify::SpStatus;
+    let card_h = 118.0;
+
+    // Spotify
+    let short = |e: &str| -> String { e.chars().take(40).collect() };
+    let sp_btn;
+    let (sp_status, sp_col, sp_hint): (String, D2D1_COLOR_F, Option<&str>) = match &data.spotify.status {
+        SpStatus::Connected => {
+            sp_btn = vec![("Unlink", Btn::Secondary, UiAction::SpotifyDisconnect)];
+            ("Linked".into(), EMERALD, None)
+        }
+        SpStatus::Waiting => {
+            sp_btn = vec![];
+            ("Approve in your browser…".into(), AMBER, None)
+        }
+        SpStatus::NeedsSetup => {
+            sp_btn = vec![("Connect", Btn::Tinted(EMERALD), UiAction::SpotifyConnect)];
+            ("Not linked".into(), TEXT_MUTED, Some("One-time setup: create a free app on Spotify's dashboard, copy its Client ID, then press Connect."))
+        }
+        SpStatus::Error(e) => {
+            sp_btn = vec![("Retry", Btn::Tinted(EMERALD), UiAction::SpotifyConnect)];
+            (short(e), ROSE, Some("One-time setup: create a free app on Spotify's dashboard, copy its Client ID, then press Connect."))
+        }
+    };
+    integration_card(
+        d2d,
+        hits,
+        Rect::new(b.x, b.y, b.w, card_h),
+        EMERALD,
+        "Spotify",
+        &sp_status,
+        sp_col,
+        "Moves Spotify's own volume slider from the Music and Home tabs.",
+        sp_hint,
+        |d, x, y, c| draw_icon_music(d, x, y, 9.0, c),
+        &sp_btn,
+    );
+
+    // Discord
+    let dc_btn;
+    let (dc_status, dc_col, dc_hint): (String, D2D1_COLOR_F, Option<&str>) = match &data.discord.rpc {
+        RpcStatus::Ready => {
+            dc_btn = vec![("Unlink", Btn::Secondary, UiAction::DiscordUnlink)];
+            ("Linked".into(), EMERALD, None)
+        }
+        RpcStatus::NeedsSetup => {
+            dc_btn = vec![("Connect", Btn::Tinted(DISCORD_BLURPLE), UiAction::DiscordSetup)];
+            ("Not linked".into(), TEXT_MUTED, Some("One-time setup: paste your Discord app's Client ID and Secret (see the README guide)."))
+        }
+        RpcStatus::Authorizing => {
+            dc_btn = vec![];
+            ("Click Authorize in Discord…".into(), AMBER, None)
+        }
+        RpcStatus::Offline => {
+            dc_btn = vec![("Unlink", Btn::Secondary, UiAction::DiscordUnlink)];
+            (if data.discord.discord_running { "Connecting…".into() } else { "Open Discord to link".into() }, TEXT_MUTED, None)
+        }
+        RpcStatus::Error(e) => {
+            dc_btn = vec![("Reset", Btn::Tinted(DISCORD_BLURPLE), UiAction::DiscordUnlink)];
+            (short(e), ROSE, None)
+        }
+    };
+    integration_card(
+        d2d,
+        hits,
+        Rect::new(b.x, b.y + card_h + 14.0, b.w, card_h),
+        DISCORD_BLURPLE,
+        "Discord",
+        &dc_status,
+        dc_col,
+        "Mute, deafen, leave calls and set each person's volume.",
+        dc_hint,
+        |d, x, y, c| draw_icon_mic(d, x, y, 9.0, c, false),
+        &dc_btn,
+    );
+    d2d.draw_text(
+        "Both links stay on this PC. Islet talks to Spotify's web API and to Discord's local app.",
+        b.x + 4.0,
+        b.y + card_h * 2.0 + 30.0,
+        b.w - 8.0,
+        16.0,
         TEXT_MUTED,
         &d2d.font_tiny,
-        1,
+        0,
     );
+}
+
+fn settings_about(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+    use crate::modules::updater::{UpStatus, CURRENT};
+    let top = Rect::new(b.x, b.y, b.w, 74.0);
+    card_tinted(d2d, top, rgba(132, 118, 255, 1.0), 0.14);
+    d2d.draw_text(&format!("Islet v{CURRENT}"), top.x + 20.0, top.y + 12.0, top.w - 220.0, 24.0, TEXT_PRIMARY, &d2d.font_semibold, 0);
+    let (msg, col) = match &data.update.status {
+        UpStatus::Idle => ("Press Check now to look for a newer version".to_string(), TEXT_MUTED),
+        UpStatus::Checking => ("Checking…".to_string(), TEXT_SECONDARY),
+        UpStatus::UpToDate => ("You're up to date".to_string(), EMERALD),
+        UpStatus::Available(v) => (format!("v{v} is available"), AMBER),
+        UpStatus::Downloading => ("Downloading and verifying…".to_string(), AMBER),
+        UpStatus::Error(e) => (e.chars().take(48).collect(), ROSE),
+    };
+    d2d.draw_text(&msg, top.x + 20.0, top.y + 38.0, top.w - 220.0, 20.0, col, &d2d.font_small, 0);
+    let btn = Rect::new(top.x + top.w - 18.0 - 150.0, top.cy() - 16.0, 150.0, 32.0);
+    match &data.update.status {
+        UpStatus::Available(_) => button(d2d, hits, btn, "Install & restart", Btn::Tinted(EMERALD), UiAction::UpdateInstall),
+        UpStatus::Checking | UpStatus::Downloading => button(d2d, hits, btn, "Please wait…", Btn::Secondary, UiAction::ToggleExpand),
+        _ => button(d2d, hits, btn, "Check now", Btn::Secondary, UiAction::UpdateCheck),
+    }
+    let h = toggle_card(d2d, hits, b.x, top.y + top.h + 10.0, b.w, &[("Check automatically", "Looks for a new version shortly after start, then every 12 hours", cfg.auto_update, UiAction::ToggleAutoUpdate)]);
+
+    let y = top.y + top.h + 10.0 + h + 18.0;
+    section_label(d2d, b.x, y, b.w, "ABOUT");
+    let lines = [
+        ("A lightweight Dynamic Island for Windows 10 and 11.", TEXT_PRIMARY),
+        ("Pure Rust with Direct2D and DirectWrite. No Electron, no web views.", TEXT_SECONDARY),
+        ("Made with AI assistance (Claude).", TEXT_SECONDARY),
+        ("Settings and data live in %LOCALAPPDATA%\\Islet.", TEXT_MUTED),
+    ];
+    let r = Rect::new(b.x, y + 22.0, b.w, 26.0 * lines.len() as f32 + 20.0);
+    glass(d2d, r, 18.0, 1.0);
+    for (i, (t, c)) in lines.iter().enumerate() {
+        d2d.draw_text(t, r.x + 20.0, r.y + 10.0 + i as f32 * 26.0, r.w - 40.0, 26.0, *c, &d2d.font_small, 0);
+    }
 }

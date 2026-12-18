@@ -8,7 +8,7 @@ src = sys.argv[1]
 MAP = {  # output name -> snapshot name suffix
     "home": "tab_home", "music": "tab_music", "controls": "tab_controls", "discord": "tab_discord",
     "command-bar": "home_cmd_calc", "tasks": "tab_tasks", "water": "tab_water",
-    "collapsed-lyrics": "edge_lyrics", "peek-screenshot": "peek_image", "settings": "settings_window",
+    "collapsed-lyrics": "edge_lyrics", "peek-screenshot": "peek_image", "settings": "settings_window_p0",
 }
 def find(name):
     for p in sorted(glob.glob(os.path.join(src, "*_" + name + ".png"))):
@@ -18,7 +18,7 @@ for out, name in MAP.items():
     p = find(name)
     im = Image.open(p).convert("RGB")
     if out == "settings":
-        im = im.crop((0, 0, 1002, 834))
+        im = im.crop((0, 0, 1140, 840))
     else:
         a = np.asarray(im).astype(int)
         ref = a[:, 2:3, :]                      # backdrop is constant per row

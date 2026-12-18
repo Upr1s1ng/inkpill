@@ -12,8 +12,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Client size in DIPs.
-const SET_W: f32 = 668.0;
-const SET_H: f32 = 556.0;
+const SET_W: f32 = crate::ui::shell::SETTINGS_W;
+const SET_H: f32 = crate::ui::shell::SETTINGS_H;
 const TIMER_SETTINGS: usize = 77;
 
 impl WindowInner {
@@ -82,7 +82,7 @@ impl WindowInner {
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
             src_vol: None,
-            dropdown: self.dropdown,
+            settings_page: self.settings_page,
             prev_art: None,
             art_swap: 1.0,
             prev_title: "",
@@ -205,7 +205,6 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                     let _ = KillTimer(Some(hwnd), TIMER_SETTINGS);
                     w.settings_hwnd = None;
                     w.settings_d2d = None;
-                    w.dropdown = None;
                     return LRESULT(0);
                 }
                 _ => {}
