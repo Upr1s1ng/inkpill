@@ -174,7 +174,10 @@ fn load_creds() -> Option<(String, String)> {
     let v = json_mini::parse(&raw).ok()?;
     let id = jget(&v, "client_id")?.as_str()?.trim().to_string();
     let secret = jget(&v, "client_secret")?.as_str()?.trim().to_string();
-    (!id.is_empty() && !secret.is_empty()).then_some((id, secret))
+    // Tolerate pasted quotes/spaces; a Discord client id is all digits.
+    let id = id.trim_matches(|c: char| c == '"' || c.is_whitespace()).to_string();
+    let secret = secret.trim_matches(|c: char| c == '"' || c.is_whitespace()).to_string();
+    (id.len() >= 15 && id.bytes().all(|b| b.is_ascii_digit()) && !secret.is_empty()).then_some((id, secret))
 }
 
 #[derive(Clone)]

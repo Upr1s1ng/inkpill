@@ -71,7 +71,11 @@ Notch talks to the Discord desktop app over its local RPC pipe, so the buttons a
    ```json
    { "client_id": "123…", "client_secret": "abc…" }
    ```
-4. Keep Discord running. Click **Authorize** in the prompt Discord shows (once).
+4. Save the file and keep Discord running. No restart needed: Notch picks it up within a couple of seconds. Click **Authorize** in the prompt Discord shows (once).
+
+Why your own app? Discord only allows its voice-control scopes for approved apps or for people listed as testers of the app, so a shared app can't work for everyone. Your own app is free, private to you and takes about two minutes.
+
+Troubleshooting: the Client ID is the long number (15+ digits) on the OAuth2 page, not the secret. If the Authorize popup never appears, check that the redirect is exactly `http://localhost` and that the Discord desktop app (not the browser) is running.
 
 The secret and token stay on your PC (`%LOCALAPPDATA%\Notch`). Nothing is sent anywhere but Discord.
 
