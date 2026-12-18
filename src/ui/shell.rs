@@ -83,6 +83,8 @@ pub enum UiAction {
     DiscordMute,
     DiscordDeafen,
     DiscordLeave,
+    /// Shifts the lyric timing by this many milliseconds.
+    LyricSync(i32),
     /// Mutes / unmutes one person (index into the call's user list) for the user only.
     DiscordMuteUser(u32),
     DiscordUnlink,
@@ -313,6 +315,7 @@ pub fn expanded_height_for(cfg: &AppConfig, tab: ExpandedTab, has_session: bool,
         ExpandedTab::Media if has_session => MUSIC_H + if lyrics_on { LYRICS_DRAWER_H + 10.0 } else { 0.0 },
         ExpandedTab::Media => 220.0,
         ExpandedTab::Settings => cfg.expanded_height + 214.0,
+        ExpandedTab::Discord => cfg.expanded_height + 64.0,
         ExpandedTab::Today if cfg.home_discord => cfg.expanded_height + 52.0,
         _ => cfg.expanded_height,
     }
@@ -1007,7 +1010,7 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     }
     let lines = &data.lyrics.synced;
     // Lead slightly so the line lands as it's sung, not after.
-    let pos = data.media.live_position_secs() + crate::modules::lyrics::LYRIC_LEAD;
+    let pos = data.media.live_position_secs() + crate::modules::lyrics::lyric_lead();
     // (active_line_index applies the same lead itself.)
     let Some(idx) = active_line_index(lines, data.media.live_position_secs()) else {
         return false;
@@ -1784,6 +1787,19 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     let lr = Rect::new(b.x, art.y + art.h + 10.0, b.w, LYRICS_DRAWER_H);
     card(d2d, lr);
     const ROW: f32 = 31.0;
+    // Timing nudge: if the words show up late/early, shift them in 0.1 s steps.
+    {
+        let lead = crate::modules::lyrics::lyric_lead();
+        let y = lr.y + lr.h - 20.0;
+        let minus = Rect::new(lr.x + lr.w - 118.0, y, 20.0, 16.0);
+        let plus = Rect::new(lr.x + lr.w - 26.0, y, 20.0, 16.0);
+        for (r, lbl, a) in [(minus, "−", UiAction::LyricSync(-100)), (plus, "+", UiAction::LyricSync(100))] {
+            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 8.0, rgba(255, 255, 255, if hits.hovered(r) { 0.16 } else { 0.07 }));
+            d2d.draw_text(lbl, r.x, r.y, r.w, r.h, TEXT_SECONDARY, &d2d.font_tiny, 1);
+            hits.push(r, a);
+        }
+        d2d.draw_text(&format!("Sync {:+.1}s", lead), minus.x + 22.0, y, 68.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 1);
+    }
     if !data.lyrics.synced.is_empty() {
         let lines = &data.lyrics.synced;
         let Some(active) = active_line_index(lines, pos) else {
@@ -1793,7 +1809,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             return;
         };
         // 0 right after the line changes, 1 once it has slid into place.
-        let slide = ease_out(((pos + crate::modules::lyrics::LYRIC_LEAD - lines[active].time_secs) / 0.38) as f32);
+        let slide = ease_out(((pos + crate::modules::lyrics::lyric_lead() - lines[active].time_secs) / 0.38) as f32);
         let centre = active as f32 - (1.0 - slide);
         let lo = active.saturating_sub(2);
         d2d.push_clip(lr.x, lr.y + 4.0, lr.w, lr.h - 8.0);
@@ -1815,7 +1831,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             if i == active && focus > 0.5 && !lines[i].text.is_empty() {
                 // Karaoke on the sung line.
                 let span = lines.get(i + 1).map(|l| l.time_secs - lines[i].time_secs).unwrap_or(5.0);
-                let px = karaoke_px(d2d, text, &d2d.font_lyric, pos + crate::modules::lyrics::LYRIC_LEAD - lines[i].time_secs, span);
+                let px = karaoke_px(d2d, text, &d2d.font_lyric, pos + crate::modules::lyrics::lyric_lead() - lines[i].time_secs, span);
                 d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(mix(TEXT_MUTED, lit_col, 0.35), fade), &d2d.font_lyric, 1);
                 let tw0 = d2d.measure_text(text, &d2d.font_lyric);
                 let left = rr.x + (rr.w - tw0) * 0.5;
@@ -2531,18 +2547,26 @@ fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut
         return;
     }
     d2d.draw_text("In the call", pr.x + 14.0, pr.y + 6.0, 150.0, 18.0, TEXT_MUTED, &d2d.font_tiny, 0);
-    d2d.draw_text("Drag a slider to change how loud someone is for you (only you hear it)", pr.x + 14.0, pr.y + 6.0, pr.w - 28.0, 18.0, TEXT_MUTED, &d2d.font_tiny, 2);
-    let list = Rect::new(pr.x, pr.y + 26.0, pr.w, pr.h - 30.0);
-    let row_h = 34.0;
-    let rows = ((list.h / row_h).floor() as usize).max(1);
+    d2d.draw_text("Sliders change how loud someone is for you only", pr.x + 14.0, pr.y + 6.0, pr.w - 28.0, 18.0, TEXT_MUTED, &d2d.font_tiny, 2);
+    // Grid of tiles: avatar + name on top, that person's volume underneath.
+    let list = Rect::new(pr.x + 10.0, pr.y + 26.0, pr.w - 20.0, pr.h - 32.0);
+    let (cols, gap, tile_h) = (3usize, 8.0_f32, 56.0_f32);
+    let tile_w = (list.w - gap * (cols as f32 - 1.0)) / cols as f32;
+    let total_rows = dc.users.len().div_ceil(cols);
+    let vis_rows = (((list.h + gap) / (tile_h + gap)).floor() as usize).max(1);
     hits.scroll_area = Some(list);
-    hits.scroll_max = dc.users.len().saturating_sub(rows);
-    let start = data.scroll.min(hits.scroll_max);
-    for (i, u) in dc.users.iter().enumerate().skip(start).take(rows) {
-        let ry = list.y + (i - start) as f32 * row_h;
+    hits.scroll_max = total_rows.saturating_sub(vis_rows);
+    let first_row = data.scroll.min(hits.scroll_max);
+    for (i, u) in dc.users.iter().enumerate() {
+        let (row, col) = (i / cols, i % cols);
+        if row < first_row || row >= first_row + vis_rows {
+            continue;
+        }
+        let t = Rect::new(list.x + col as f32 * (tile_w + gap), list.y + (row - first_row) as f32 * (tile_h + gap), tile_w, tile_h);
         let mono = name_color(&u.name);
-        let av = Rect::new(pr.x + 12.0, ry + 4.0, 26.0, 26.0);
-        d2d.fill_circle(av.cx(), av.cy(), 13.0, with_alpha(mono, if !u.is_me && hits.hovered(av) { 0.42 } else { 0.24 }));
+        card_tinted(d2d, t, mono, 0.10);
+        let av = Rect::new(t.x + 8.0, t.y + 7.0, 26.0, 26.0);
+        d2d.fill_circle(av.cx(), av.cy(), 13.0, with_alpha(mono, if !u.is_me && hits.hovered(av) { 0.45 } else { 0.26 }));
         if u.muted && !u.is_me {
             draw_icon_speaker(d2d, av.cx(), av.cy(), 6.0, ROSE, true);
         } else {
@@ -2552,24 +2576,26 @@ fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut
         if !u.is_me {
             hits.push(av, UiAction::DiscordMuteUser(i as u32));
         }
-        let shown = if u.is_me { format!("{} (you)", u.name) } else { u.name.clone() };
-        d2d.draw_text(&shown, pr.x + 46.0, ry, 140.0, row_h, if u.muted { TEXT_MUTED } else { TEXT_PRIMARY }, &d2d.font_small, 0);
-        // Their own mic / headset state.
+        // Their own mic / headset state, top-right of the tile.
+        let icon_w = if u.self_deaf || u.self_mute { 20.0 } else { 0.0 };
         if u.self_deaf {
-            draw_icon_headphones(d2d, pr.x + 198.0, ry + row_h * 0.5, 6.0, ROSE, true);
+            draw_icon_headphones(d2d, t.x + t.w - 16.0, av.cy(), 6.0, ROSE, true);
         } else if u.self_mute {
-            draw_icon_mic(d2d, pr.x + 198.0, ry + row_h * 0.5, 6.0, ROSE, true);
+            draw_icon_mic(d2d, t.x + t.w - 16.0, av.cy(), 6.0, ROSE, true);
         }
+        let shown = if u.is_me { format!("{} (you)", u.name) } else { u.name.clone() };
+        let shown = fit_text(d2d, &shown, &d2d.font_small, t.w - 50.0 - icon_w);
+        d2d.draw_text(&shown, t.x + 40.0, av.y, t.w - 44.0 - icon_w, av.h, if u.muted { TEXT_MUTED } else { TEXT_PRIMARY }, &d2d.font_small, 0);
         if u.is_me {
-            d2d.draw_text("Use Mic / Speakers above", pr.x + 222.0, ry, pr.w - 236.0, row_h, TEXT_MUTED, &d2d.font_tiny, 2);
+            d2d.draw_text("Use Mic / Speakers above", t.x + 10.0, t.y + 36.0, t.w - 20.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
             continue;
         }
-        let sl = Rect::new(pr.x + 222.0, ry + row_h * 0.5 - 5.0, pr.w - 222.0 - 70.0, 10.0);
+        let sl = Rect::new(t.x + 12.0, t.y + 43.0, t.w - 24.0 - 38.0, 10.0);
         slider_thin(d2d, hits, sl, u.volume / 200.0, if u.muted { TEXT_MUTED } else { mono }, SLIDER_DC_USER, i as u32);
         // Tick at 100 %: Discord's normal level.
-        d2d.fill_rect(sl.x + sl.w * 0.5 - 0.5, sl.cy() - 5.0, 1.0, 10.0, rgba(255, 255, 255, 0.28));
+        d2d.fill_rect(sl.x + sl.w * 0.5 - 0.5, sl.cy() - 4.0, 1.0, 8.0, rgba(255, 255, 255, 0.28));
         let txt = if u.muted { "Muted".to_string() } else { format!("{}%", u.volume.round() as i32) };
-        d2d.draw_text(&txt, pr.x + pr.w - 62.0, ry, 50.0, row_h, TEXT_SECONDARY, &d2d.font_small, 2);
+        d2d.draw_text(&txt, t.x + t.w - 46.0, t.y + 36.0, 38.0, 22.0, TEXT_SECONDARY, &d2d.font_tiny, 2);
     }
 }
 

@@ -62,19 +62,27 @@ pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
     out
 }
 
-/// Seconds added to the reported playback position before matching lyric lines. Negative:
-/// the reported position runs ahead of what is audible (audio buffering, Bluetooth), so
-/// lines appear slightly *after* their timestamp instead of before the singer.
-pub const LYRIC_LEAD: f64 = 0.05;
+/// Milliseconds added to the reported playback position before matching lyric lines. Spotify's
+/// reported position lags what is audible by up to ~1 s, so lines are brought forward; the user
+/// can nudge it (Music tab drawer, saved as `lyric_offset_ms`).
+static LEAD_MS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(900);
+
+pub fn lyric_lead() -> f64 {
+    LEAD_MS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1000.0
+}
+
+pub fn set_lyric_lead_ms(ms: i32) {
+    LEAD_MS.store(ms.clamp(-3000, 3000), std::sync::atomic::Ordering::Relaxed);
+}
 
 pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
     // Before the first line is due (song intro) nothing is being sung yet.
-    if lines.is_empty() || lines[0].time_secs > pos_secs + LYRIC_LEAD {
+    if lines.is_empty() || lines[0].time_secs > pos_secs + lyric_lead() {
         return None;
     }
     let mut idx = 0;
     for (i, line) in lines.iter().enumerate() {
-        if line.time_secs <= pos_secs + LYRIC_LEAD {
+        if line.time_secs <= pos_secs + lyric_lead() {
             idx = i;
         } else {
             break;
@@ -86,7 +94,7 @@ pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
 /// True while a line change is animating (or about to start), i.e. when the
 /// collapsed ticker needs 60 fps; between changes 30 fps is plenty.
 pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
-    let lead = pos_secs + LYRIC_LEAD;
+    let lead = pos_secs + lyric_lead();
     let Some(idx) = active_line_index(lines, pos_secs) else {
         // Intro: the first line is about to land.
         return lines.first().is_some_and(|l| l.time_secs - lead < 0.05);

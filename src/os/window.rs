@@ -676,7 +676,7 @@ impl WindowInner {
     fn apply_glide(&mut self) {
         let Some(g) = &self.glide else { return };
         let (p, ends) = match g.kind {
-            GlideKind::Line { time } => (((self.media_snap.live_position_secs() + crate::modules::lyrics::LYRIC_LEAD - time) / 0.38) as f32, !self.media_snap.is_playing),
+            GlideKind::Line { time } => (((self.media_snap.live_position_secs() + crate::modules::lyrics::lyric_lead() - time) / 0.38) as f32, !self.media_snap.is_playing),
             GlideKind::Timed { t0, dur } => (t0.elapsed().as_secs_f32() / dur, false),
         };
         let p = p.clamp(0.0, 1.0);
@@ -1424,6 +1424,13 @@ impl WindowInner {
             UiAction::DiscordMute => self.discord.toggle_mute(),
             UiAction::DiscordDeafen => self.discord.toggle_deafen(),
             UiAction::DiscordLeave => self.discord.leave_call(),
+            UiAction::LyricSync(d) => {
+                let ms = (crate::modules::lyrics::lyric_lead() * 1000.0).round() as i32 + d;
+                crate::modules::lyrics::set_lyric_lead_ms(ms);
+                self.cfg.lyric_offset_ms = (crate::modules::lyrics::lyric_lead() * 1000.0).round() as i32;
+                self.cfg.save();
+                self.update_live_width();
+            }
             UiAction::DiscordUnlink => self.discord.unlink(),
             UiAction::DiscordMuteUser(i) => {
                 if let Some(u) = self.discord.snapshot().users.get(i as usize) {

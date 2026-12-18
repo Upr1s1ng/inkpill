@@ -91,6 +91,8 @@ pub struct AppConfig {
     pub media_peek: bool,
     /// Lyrics panel + collapsed lyric ticker. Session-only: always starts off.
     pub show_lyrics: bool,
+    /// Lyric timing shift in ms (see `lyrics::lyric_lead`).
+    pub lyric_offset_ms: i32,
     /// Bit i set = the i-th tab of `ExpandedTab::ALL` is hidden from the header (Home never is).
     pub hidden_tabs: u8,
     /// Bit set = that Home element is hidden (see `HOME_ITEMS`).
@@ -140,6 +142,7 @@ impl Default for AppConfig {
             hud_enabled: true,
             media_peek: true,
             show_lyrics: false,
+            lyric_offset_ms: 900,
             hidden_tabs: 0,
             home_hidden: 0,
             download_alerts: true,
@@ -203,6 +206,10 @@ impl AppConfig {
         if let Some(b) = map.get("media_peek").and_then(JsonVal::as_bool) {
             cfg.media_peek = b;
         }
+        if let Some(n) = map.get("lyric_offset_ms").and_then(JsonVal::as_f64) {
+            cfg.lyric_offset_ms = n as i32;
+        }
+        crate::modules::lyrics::set_lyric_lead_ms(cfg.lyric_offset_ms);
         if let Some(b) = map.get("show_lyrics").and_then(JsonVal::as_bool) {
             cfg.show_lyrics = b;
         }
@@ -279,6 +286,7 @@ impl AppConfig {
         map.insert("media_peek".into(), JsonVal::Bool(self.media_peek));
         map.insert("download_alerts".into(), JsonVal::Bool(self.download_alerts));
         map.insert("show_lyrics".into(), JsonVal::Bool(self.show_lyrics));
+        map.insert("lyric_offset_ms".into(), JsonVal::Num(self.lyric_offset_ms as f64));
         map.insert("home_hidden".into(), JsonVal::Num(self.home_hidden as f64));
         map.insert("hidden_tabs".into(), JsonVal::Num(self.hidden_tabs as f64));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));

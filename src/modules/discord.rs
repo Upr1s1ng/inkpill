@@ -656,11 +656,27 @@ impl DiscordController {
         }
     }
 
+    /// Flips the shown state at once (the real Discord reply corrects it a moment later), so the
+    /// buttons feel instant instead of waiting on the RPC round trip.
     pub fn toggle_mute(&self) {
+        if let Ok(mut g) = self.state.lock() {
+            if g.deafened && g.muted {
+                g.deafened = false;
+                g.muted = false;
+            } else {
+                g.muted = !g.muted;
+            }
+        }
         self.send(Cmd::Mute);
     }
 
     pub fn toggle_deafen(&self) {
+        if let Ok(mut g) = self.state.lock() {
+            g.deafened = !g.deafened;
+            if g.deafened {
+                g.muted = true;
+            }
+        }
         self.send(Cmd::Deafen);
     }
 
