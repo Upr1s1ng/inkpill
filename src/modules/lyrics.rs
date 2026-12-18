@@ -64,7 +64,7 @@ pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
 /// Seconds added to the reported playback position before matching lyric lines. Negative:
 /// the reported position runs ahead of what is audible (audio buffering, Bluetooth), so
 /// lines appear slightly *after* their timestamp instead of before the singer.
-pub const LYRIC_LEAD: f64 = -0.22;
+pub const LYRIC_LEAD: f64 = 0.05;
 
 pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
     // Before the first line is due (song intro) nothing is being sung yet.
@@ -447,9 +447,9 @@ mod tests {
     fn active_line_tracks_position() {
         let l = parse_lrc("[00:05.00]A\n[00:10.00]B");
         assert_eq!(active_line_index(&l, 0.0), None); // intro: nothing sung yet
-        assert_eq!(active_line_index(&l, 5.3), Some(0));
+        assert_eq!(active_line_index(&l, 5.0), Some(0));
         assert_eq!(active_line_index(&l, 9.0), Some(0));
-        assert_eq!(active_line_index(&l, 10.3), Some(1));
+        assert_eq!(active_line_index(&l, 10.0), Some(1));
         assert_eq!(active_line_index(&[], 3.0), None);
     }
 }
