@@ -224,19 +224,23 @@ pub fn draw_icon_repeat(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_C
 }
 
 pub fn draw_icon_heart(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F, filled: bool) {
-    let lr = r * 0.52;
-    let (lx, rx_, ty) = (cx - r * 0.5, cx + r * 0.5, cy - r * 0.28);
-    let tip = (cx, cy + r * 0.95);
+    // Classic parametric heart.
+    let n = 28;
+    let pts: Vec<(f32, f32)> = (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32 * std::f32::consts::TAU;
+            let x = 16.0 * t.sin().powi(3);
+            let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+            (cx + x / 17.0 * r * 1.05, cy - 0.5 - y / 17.0 * r * 1.05)
+        })
+        .collect();
     if filled {
-        d2d.fill_circle(lx, ty, lr, col);
-        d2d.fill_circle(rx_, ty, lr, col);
-        d2d.fill_triangle((cx - r * 0.98, ty + r * 0.12), (cx + r * 0.98, ty + r * 0.12), tip, col);
-    } else {
-        d2d.draw_circle(lx, ty, lr, col, 1.5);
-        d2d.draw_circle(rx_, ty, lr, col, 1.5);
-        d2d.draw_line(cx - r * 0.97, ty + r * 0.2, tip.0, tip.1, col, 1.5);
-        d2d.draw_line(cx + r * 0.97, ty + r * 0.2, tip.0, tip.1, col, 1.5);
+        let c = (cx, cy - r * 0.1);
+        for w in pts.windows(2) {
+            d2d.fill_triangle(c, w[0], w[1], col);
+        }
     }
+    d2d.draw_polyline(&pts, col, 1.6);
 }
 
 pub fn draw_icon_playlist(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {

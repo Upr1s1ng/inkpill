@@ -607,7 +607,23 @@ fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option
             let m = ["off", "context", "track"][(n as usize).min(2)];
             call(access, "PUT", &format!("/v1/me/player/repeat?state={m}"))
         }
-        Cmd::Like(id, on) => call(access, if on { "PUT" } else { "DELETE" }, &format!("/v1/me/tracks?ids={id}")),
+        Cmd::Like(id, on) => {
+            let verb = if on { "PUT" } else { "DELETE" };
+            // Newer "library" endpoint first, the older tracks endpoint as fallback.
+            match call(access, verb, &format!("/v1/me/library?uris=spotify:track:{id}")) {
+                Api::Ok(s, _) if (200..300).contains(&s) => Api::Ok(s, String::new()),
+                _ => {
+                    let r = call(access, verb, &format!("/v1/me/tracks?ids={id}"));
+                    if !matches!(r, Api::Ok(s, _) if (200..300).contains(&s)) {
+                        // Failed: drop the optimistic state so the real one is re-read.
+                        if let Ok(mut g) = st.lock() {
+                            g.liked = None;
+                        }
+                    }
+                    r
+                }
+            }
+        }
         Cmd::Play(id) => {
             let body = format!("{{\"context_uri\":\"spotify:playlist:{id}\"}}");
             match winhttp_api_body("api.spotify.com", "/v1/me/player/play", "PUT", access, &body) {
@@ -770,7 +786,14 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
                     let want = st.lock().ok().filter(|g| g.liked.is_none() && !g.track_id.is_empty()).map(|g| g.track_id.clone());
                     if let Some(id) = want.filter(|id| *id != last_liked_for) {
                         last_liked_for = id.clone();
-                        if let Api::Ok(200, b) = call(&t.access, "GET", &format!("/v1/me/tracks/contains?ids={id}")) {
+                        let mut r = call(&t.access, "GET", &format!("/v1/me/library/contains?uris=spotify:track:{id}"));
+                        if !matches!(r, Api::Ok(200, _)) {
+                            r = call(&t.access, "GET", &format!("/v1/me/tracks/contains?ids={id}"));
+                        }
+                        if !matches!(r, Api::Ok(200, _)) {
+                            last_liked_for.clear(); // retry on the next poll
+                        }
+                        if let Api::Ok(200, b) = r {
                             let liked = matches!(json_mini::parse(&b), Ok(JsonVal::Arr(a)) if a.first().and_then(JsonVal::as_bool) == Some(true));
                             if let Ok(mut g) = st.lock() {
                                 if g.track_id == id {
