@@ -1595,7 +1595,9 @@ impl WindowInner {
                 }
             }
             UiAction::MediaToggleLyrics => {
-                self.show_lyrics = !self.show_lyrics;
+                // With the playlist drawer open this button switches to lyrics instead of hiding them.
+                self.show_lyrics = if self.show_lists { true } else { !self.show_lyrics };
+                self.show_lists = false;
                 self.cfg.show_lyrics = self.show_lyrics;
                 self.cfg.save();
                 self.update_live_width();

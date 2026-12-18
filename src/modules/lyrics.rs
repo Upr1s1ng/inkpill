@@ -594,7 +594,7 @@ mod tests {
     #[test]
     #[ignore]
     fn lyrics_live() {
-        for (t, a, d) in [("Blinding Lights", "The Weeknd", 200.0), ("Lose Yourself", "Eminem", 326.0), ("Mockingbird", "Eminem", 250.0)] {
+        for (t, a, d) in [("Blinding Lights", "The Weeknd", 200.0), ("Lose Yourself", "Eminem", 326.0), ("Mockingbird", "Eminem", 250.0), ("Immortals", "Fall Out Boy", 193.0)] {
             let r = fetch_chain("k", t, a, "", d);
             println!("{t}: {:?}", r.as_ref().map(|o| o.as_ref().map(|(_, l)| (l.synced.len(), l.plain.len()))));
         }

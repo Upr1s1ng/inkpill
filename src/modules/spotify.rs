@@ -62,6 +62,51 @@ pub struct SpotifyState {
 pub struct Playlist {
     pub id: String,
     pub name: String,
+    /// Cover image URL (smallest one Spotify offers that is still usable).
+    pub image: String,
+}
+
+/// A decoded playlist cover (premultiplied BGRA).
+pub struct CoverImg {
+    pub w: u32,
+    pub h: u32,
+    pub bgra: Vec<u8>,
+}
+
+static COVERS: Mutex<Option<std::collections::HashMap<String, Option<Arc<CoverImg>>>>> = Mutex::new(None);
+
+/// The cover once downloaded; the first call starts the download in the background.
+pub fn cover_for(p: &Playlist) -> Option<Arc<CoverImg>> {
+    if p.image.is_empty() {
+        return None;
+    }
+    {
+        let mut g = COVERS.lock().ok()?;
+        let map = g.get_or_insert_with(Default::default);
+        if let Some(v) = map.get(&p.image) {
+            return v.clone();
+        }
+        map.insert(p.image.clone(), None);
+    }
+    let url = p.image.clone();
+    std::thread::spawn(move || {
+        let Some(rest) = url.strip_prefix("https://") else { return };
+        let Some((host, path)) = rest.split_once('/') else { return };
+        let Some(bytes) = crate::modules::lyrics::winhttp_bytes(host, &format!("/{path}")) else { return };
+        unsafe {
+            use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let wic: Result<windows::Win32::Graphics::Imaging::IWICImagingFactory, _> =
+                CoCreateInstance(&windows::Win32::Graphics::Imaging::CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER);
+            let Ok(wic) = wic else { return };
+            if let Some((w, h, bgra)) = crate::modules::media::decode_image(&wic, &bytes, 96) {
+                if let Ok(mut g) = COVERS.lock() {
+                    g.get_or_insert_with(Default::default).insert(url, Some(Arc::new(CoverImg { w, h, bgra })));
+                }
+            }
+        }
+    });
+    None
 }
 
 /// Pinned playlists first, then the rest, each with its pinned flag (what the drawer lists).
@@ -354,14 +399,17 @@ fn load_pins() -> Vec<Playlist> {
         .unwrap_or_default()
         .lines()
         .filter_map(|l| {
-            let (id, name) = l.split_once('\t')?;
-            (!id.is_empty()).then(|| Playlist { id: id.into(), name: name.into() })
+            let mut f = l.split('\t');
+            let id = f.next()?;
+            let name = f.next()?;
+            let image = f.next().unwrap_or("");
+            (!id.is_empty()).then(|| Playlist { id: id.into(), name: name.into(), image: image.into() })
         })
         .collect()
 }
 
 fn save_pins(p: &[Playlist]) {
-    let text: String = p.iter().map(|x| format!("{}\t{}\n", x.id, x.name.replace(['\t', '\n', '\r'], " "))).collect();
+    let text: String = p.iter().map(|x| format!("{}\t{}\t{}\n", x.id, x.name.replace(['\t', '\n', '\r'], " "), x.image)).collect();
     let _ = fs::write(pins_path(), text);
 }
 
@@ -374,7 +422,12 @@ fn parse_playlists(body: &str) -> Vec<Playlist> {
         .filter_map(|it| {
             let id = jget(it, "id")?.as_str()?.to_string();
             let name = jget(it, "name").and_then(JsonVal::as_str).unwrap_or("Playlist").to_string();
-            Some(Playlist { id, name })
+            // Last image is the smallest on Spotify's list; fall back to whatever exists.
+            let image = match jget(it, "images") {
+                Some(JsonVal::Arr(a)) => a.iter().rev().find_map(|i| jget(i, "url").and_then(JsonVal::as_str)).unwrap_or("").to_string(),
+                _ => String::new(),
+            };
+            Some(Playlist { id, name, image })
         })
         .collect()
 }
@@ -792,7 +845,7 @@ mod tests {
 
     #[test]
     fn pinned_rows_first() {
-        let pl = |i: &str| Playlist { id: i.into(), name: i.into() };
+        let pl = |i: &str| Playlist { id: i.into(), name: i.into(), image: String::new() };
         let s = SpotifyState { playlists: vec![pl("a"), pl("b")], pins: vec![pl("b")], ..Default::default() };
         let rows = playlist_rows(&s);
         assert_eq!(rows.iter().map(|r| (r.0.id.as_str(), r.1)).collect::<Vec<_>>(), vec![("b", true), ("a", false)]);

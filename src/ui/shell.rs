@@ -1747,6 +1747,21 @@ fn name_color(seed: &str) -> D2D1_COLOR_F {
 
 // ---- Music ---------------------------------------------------------------
 
+thread_local! {
+    static COVER_BMPS: std::cell::RefCell<std::collections::HashMap<String, (u32, ID2D1Bitmap)>> = Default::default();
+}
+
+fn playlist_cover(d2d: &D2dRenderer, p: &crate::modules::spotify::Playlist) -> Option<ID2D1Bitmap> {
+    let gen = d2d.generation.get();
+    if let Some(b) = COVER_BMPS.with(|m| m.borrow().get(&p.image).filter(|(g, _)| *g == gen).map(|(_, b)| b.clone())) {
+        return Some(b);
+    }
+    let img = crate::modules::spotify::cover_for(p)?;
+    let bmp = d2d.create_bitmap(img.w, img.h, &img.bgra)?;
+    COVER_BMPS.with(|m| m.borrow_mut().insert(p.image.clone(), (gen, bmp.clone())));
+    Some(bmp)
+}
+
 /// Spotify playlists: pinned ones first; click a row to play it, the pin keeps it on top.
 fn draw_playlist_drawer(d2d: &D2dRenderer, data: &ShellData<'_>, lr: Rect, accent: D2D1_COLOR_F, hits: &mut UiHitMap) {
     card(d2d, lr);
@@ -1781,9 +1796,14 @@ fn draw_playlist_drawer(d2d: &D2dRenderer, data: &ShellData<'_>, lr: Rect, accen
         if hov {
             d2d.fill_round_rect(rr.x, rr.y, rr.w, rr.h, 10.0, rgba(255, 255, 255, 0.07));
         }
-        d2d.fill_circle(rr.x + 14.0, rr.cy(), 3.0, if *pinned { accent } else { with_alpha(TEXT_MUTED, 0.6) });
-        let name = fit_text(d2d, &p.name, &d2d.font_small, rr.w - 70.0);
-        d2d.draw_text(&name, rr.x + 28.0, rr.y, rr.w - 70.0, rr.h, if hov { TEXT_PRIMARY } else { TEXT_SECONDARY }, &d2d.font_small, 0);
+        let cov = Rect::new(rr.x + 6.0, rr.y + 2.0, rr.h - 4.0, rr.h - 4.0);
+        d2d.fill_round_rect(cov.x, cov.y, cov.w, cov.h, 6.0, with_alpha(if *pinned { accent } else { TEXT_MUTED }, 0.22));
+        match playlist_cover(d2d, p) {
+            Some(b) => d2d.draw_bitmap_rounded(&b, cov.x, cov.y, cov.w, cov.h, 6.0, 1.0),
+            None => draw_icon_music(d2d, cov.cx(), cov.cy(), 5.5, with_alpha(TEXT_SECONDARY, 0.8)),
+        }
+        let name = fit_text(d2d, &p.name, &d2d.font_small, rr.w - 78.0);
+        d2d.draw_text(&name, rr.x + 12.0 + cov.w, rr.y, rr.w - 78.0, rr.h, if hov { TEXT_PRIMARY } else { TEXT_SECONDARY }, &d2d.font_small, 0);
         hits.push(rr, UiAction::SpPlay(n));
         let pin = Rect::new(rr.x + rr.w - 30.0, rr.y + 2.0, 26.0, rr.h - 4.0);
         draw_icon_pin(d2d, pin.cx(), pin.cy(), 6.0, if *pinned { accent } else if hits.hovered(pin) { TEXT_PRIMARY } else { TEXT_MUTED }, *pinned);
@@ -1899,7 +1919,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         icon_button(d2d, hits, rx + rw - 15.0 - 34.0, cy, 15.0, data.show_lists, UiAction::SpLists, |d, x, y, c| draw_icon_playlist(d, x, y, 6.0, c));
     }
     // Lyrics toggle: lyrics stay hidden until asked for.
-    icon_button(d2d, hits, rx + rw - 15.0, cy, 15.0, data.show_lyrics, UiAction::MediaToggleLyrics, |d, x, y, c| draw_icon_lyrics(d, x, y, 6.0, c));
+    icon_button(d2d, hits, rx + rw - 15.0, cy, 15.0, data.show_lyrics && !data.show_lists, UiAction::MediaToggleLyrics, |d, x, y, c| draw_icon_lyrics(d, x, y, 6.0, c));
 
     if data.sp_ctl && data.show_lists {
         draw_playlist_drawer(d2d, data, Rect::new(b.x, art.y + art.h + 10.0, b.w, LYRICS_DRAWER_H), accent, hits);
