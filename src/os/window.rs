@@ -654,6 +654,10 @@ impl WindowInner {
     }
 
     /// Lyrics or the playlist drawer is open under the Music tab's player.
+    fn lists_open(&self) -> bool {
+        self.show_lists && self.spotify_source()
+    }
+
     fn drawer_open(&self) -> bool {
         self.show_lyrics || (self.show_lists && self.spotify_source())
     }
@@ -1085,7 +1089,7 @@ impl WindowInner {
     }
 
     fn tick(&mut self) {
-        let want_h = expanded_height_for(&self.cfg, self.sm.active_tab, self.media_snap.has_session, self.drawer_open());
+        let want_h = expanded_height_for(&self.cfg, self.sm.active_tab, self.media_snap.has_session, self.drawer_open(), self.lists_open());
         if (self.sm.expanded_h - want_h).abs() > 0.01 {
             let cfg = self.cfg.clone();
             self.sm.set_expanded_height(want_h, &cfg);
@@ -1348,7 +1352,7 @@ impl WindowInner {
             self.scroll2 = 0;
         }
         let cfg = self.cfg.clone();
-        self.sm.expanded_h = expanded_height_for(&cfg, tab, self.media_snap.has_session, self.drawer_open());
+        self.sm.expanded_h = expanded_height_for(&cfg, tab, self.media_snap.has_session, self.drawer_open(), self.lists_open());
         self.sm.expand(tab, &cfg);
         if tab == ExpandedTab::HUD {
             self.app_sessions = self.audio.list_app_sessions();
@@ -1520,7 +1524,7 @@ impl WindowInner {
                     self.spotify.refresh_playlists();
                 }
                 let tab = self.sm.active_tab;
-                self.sm.expanded_h = expanded_height_for(&self.cfg, tab, self.media_snap.has_session, self.drawer_open());
+                self.sm.expanded_h = expanded_height_for(&self.cfg, tab, self.media_snap.has_session, self.drawer_open(), self.lists_open());
             }
             UiAction::SpPlay(i) => {
                 let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());

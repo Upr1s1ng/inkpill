@@ -333,11 +333,12 @@ fn ease_out(t: f32) -> f32 {
 /// Compact music tab (cover + transport), plus a lyrics drawer when toggled on.
 const MUSIC_H: f32 = 204.0;
 const LYRICS_DRAWER_H: f32 = 106.0;
+const LISTS_DRAWER_H: f32 = 200.0;
 
 /// How tall the expanded panel wants to be for a tab. Music hugs its content.
-pub fn expanded_height_for(cfg: &AppConfig, tab: ExpandedTab, has_session: bool, lyrics_on: bool) -> f32 {
+pub fn expanded_height_for(cfg: &AppConfig, tab: ExpandedTab, has_session: bool, lyrics_on: bool, lists_on: bool) -> f32 {
     match tab {
-        ExpandedTab::Media if has_session => MUSIC_H + if lyrics_on { LYRICS_DRAWER_H + 10.0 } else { 0.0 },
+        ExpandedTab::Media if has_session => MUSIC_H + if lists_on { LISTS_DRAWER_H + 10.0 } else if lyrics_on { LYRICS_DRAWER_H + 10.0 } else { 0.0 },
         ExpandedTab::Media => 220.0,
         ExpandedTab::Settings => cfg.expanded_height + 214.0,
         ExpandedTab::Discord => cfg.expanded_height + 64.0,
@@ -1785,29 +1786,42 @@ fn draw_playlist_drawer(d2d: &D2dRenderer, data: &ShellData<'_>, lr: Rect, accen
         }
         return;
     }
-    const ROW: f32 = 31.0;
-    let vis = 3usize;
-    let max = rows.len().saturating_sub(vis);
-    let start = data.scroll.min(max);
+    // Grid of covers with the name underneath; scrolls by whole rows.
+    let (cols, vis_rows) = (4usize, 2usize);
+    let (pad, gap) = (10.0, 6.0);
+    let tile_w = (lr.w - pad * 2.0 - gap * (cols as f32 - 1.0)) / cols as f32;
+    let tile_h = (lr.h - pad * 2.0 - gap) / vis_rows as f32;
+    let total_rows = rows.len().div_ceil(cols);
+    let max = total_rows.saturating_sub(vis_rows);
+    let first = data.scroll.min(max);
     hits.scroll_area = Some(lr);
     hits.scroll_max = max;
-    for (n, (p, pinned)) in rows.iter().enumerate().skip(start).take(vis) {
-        let rr = Rect::new(lr.x + 8.0, lr.y + 8.0 + (n - start) as f32 * ROW, lr.w - 16.0, ROW - 2.0);
-        let hov = hits.hovered(rr);
+    for (n, (p, pinned)) in rows.iter().enumerate() {
+        let (row, col) = (n / cols, n % cols);
+        if row < first || row >= first + vis_rows {
+            continue;
+        }
+        let t = Rect::new(lr.x + pad + col as f32 * (tile_w + gap), lr.y + pad + (row - first) as f32 * (tile_h + gap), tile_w, tile_h);
+        let hov = hits.hovered(t);
         if hov {
-            d2d.fill_round_rect(rr.x, rr.y, rr.w, rr.h, 10.0, rgba(255, 255, 255, 0.07));
+            d2d.fill_round_rect(t.x, t.y, t.w, t.h, 12.0, rgba(255, 255, 255, 0.08));
         }
-        let cov = Rect::new(rr.x + 6.0, rr.y + 2.0, rr.h - 4.0, rr.h - 4.0);
-        d2d.fill_round_rect(cov.x, cov.y, cov.w, cov.h, 6.0, with_alpha(if *pinned { accent } else { TEXT_MUTED }, 0.22));
+        let cs = (t.h - 24.0).min(t.w - 12.0);
+        let cov = Rect::new(t.cx() - cs / 2.0, t.y + 5.0, cs, cs);
+        d2d.fill_round_rect(cov.x, cov.y, cov.w, cov.h, 9.0, with_alpha(if *pinned { accent } else { TEXT_MUTED }, 0.22));
         match playlist_cover(d2d, p) {
-            Some(b) => d2d.draw_bitmap_rounded(&b, cov.x, cov.y, cov.w, cov.h, 6.0, 1.0),
-            None => draw_icon_music(d2d, cov.cx(), cov.cy(), 5.5, with_alpha(TEXT_SECONDARY, 0.8)),
+            Some(b) => d2d.draw_bitmap_rounded(&b, cov.x, cov.y, cov.w, cov.h, 9.0, 1.0),
+            None => draw_icon_music(d2d, cov.cx(), cov.cy(), cs * 0.2, with_alpha(TEXT_SECONDARY, 0.8)),
         }
-        let name = fit_text(d2d, &p.name, &d2d.font_small, rr.w - 78.0);
-        d2d.draw_text(&name, rr.x + 12.0 + cov.w, rr.y, rr.w - 78.0, rr.h, if hov { TEXT_PRIMARY } else { TEXT_SECONDARY }, &d2d.font_small, 0);
-        hits.push(rr, UiAction::SpPlay(n));
-        let pin = Rect::new(rr.x + rr.w - 30.0, rr.y + 2.0, 26.0, rr.h - 4.0);
-        draw_icon_pin(d2d, pin.cx(), pin.cy(), 6.0, if *pinned { accent } else if hits.hovered(pin) { TEXT_PRIMARY } else { TEXT_MUTED }, *pinned);
+        let name = fit_text(d2d, &p.name, &d2d.font_small, t.w - 8.0);
+        d2d.draw_text(&name, t.x + 4.0, cov.y + cov.h + 2.0, t.w - 8.0, 18.0, if hov { TEXT_PRIMARY } else { TEXT_SECONDARY }, &d2d.font_small, 1);
+        hits.push(t, UiAction::SpPlay(n));
+        // Pin badge in the cover's top-right corner (always shown when pinned, else on hover).
+        let pin = Rect::new(cov.x + cov.w - 22.0, cov.y + 3.0, 19.0, 19.0);
+        if *pinned || hov {
+            d2d.fill_circle(pin.cx(), pin.cy(), 9.5, rgba(0, 0, 0, 0.62));
+            draw_icon_pin(d2d, pin.cx(), pin.cy(), 5.0, if *pinned { accent } else if hits.hovered(pin) { TEXT_PRIMARY } else { TEXT_SECONDARY }, *pinned);
+        }
         hits.push_priority(pin, UiAction::SpPin(n));
     }
 }
@@ -1923,7 +1937,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     icon_button(d2d, hits, rx + rw - 15.0, cy, 15.0, data.show_lyrics && !data.show_lists, UiAction::MediaToggleLyrics, |d, x, y, c| draw_icon_lyrics(d, x, y, 6.0, c));
 
     if data.sp_ctl && data.show_lists {
-        draw_playlist_drawer(d2d, data, Rect::new(b.x, art.y + art.h + 10.0, b.w, LYRICS_DRAWER_H), accent, hits);
+        draw_playlist_drawer(d2d, data, Rect::new(b.x, art.y + art.h + 10.0, b.w, LISTS_DRAWER_H), accent, hits);
         return;
     }
     if !data.show_lyrics {

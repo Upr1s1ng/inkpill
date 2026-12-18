@@ -289,7 +289,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     // Expanded tabs
     for tab in ExpandedTab::ALL.iter().copied().chain([ExpandedTab::Settings]) {
         let mut sm = NotchStateMachine::new(&cfg);
-        sm.expanded_h = expanded_height_for(&cfg, tab, true, true);
+        sm.expanded_h = expanded_height_for(&cfg, tab, true, true, false);
         sm.expand(tab, &cfg);
         settle(&mut sm);
         sm.hover_active = true;
@@ -308,7 +308,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     for tab in [ExpandedTab::Settings, ExpandedTab::Media] {
         cfg.style = NotchStyle::FloatingPill;
         let mut sm = NotchStateMachine::new(&cfg);
-        sm.expanded_h = expanded_height_for(&cfg, tab, true, true);
+        sm.expanded_h = expanded_height_for(&cfg, tab, true, true, false);
         sm.expand(tab, &cfg);
         settle(&mut sm);
         render(&format!("pill_tab_{}", tab.label().to_lowercase()), &sm, &cfg, &media, &stopped, true);
@@ -317,13 +317,13 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     {
         let mut sm = NotchStateMachine::new(&cfg);
-        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, false);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, false, false);
         sm.expand(ExpandedTab::Media, &cfg);
         settle(&mut sm);
         render("tab_music_nolyrics", &sm, &cfg, &media, &stopped, false);
         render("tab_music_swap", &sm, &cfg, &media, &stopped, false);
         let mut sm2 = NotchStateMachine::new(&cfg);
-        sm2.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, true);
+        sm2.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, false, true);
         sm2.expand(ExpandedTab::Media, &cfg);
         settle(&mut sm2);
         render("tab_music_lists", &sm2, &cfg, &media, &stopped, false);
@@ -335,7 +335,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     {
         let mut sm = NotchStateMachine::new(&cfg);
-        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Shelf, true, true);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Shelf, true, true, false);
         sm.expand(ExpandedTab::Shelf, &cfg);
         settle(&mut sm);
         render("tab_shelf_drag", &sm, &cfg, &media, &stopped, true);
@@ -346,7 +346,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         let mut c2 = cfg.clone();
         c2.home_hidden = mask;
         let mut sm = NotchStateMachine::new(&c2);
-        sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true);
+        sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &c2);
         settle(&mut sm);
         render(name, &sm, &c2, &media, &stopped, true);
@@ -358,7 +358,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         c2.home_hidden = mask;
         c2.home_discord = true;
         let mut sm = NotchStateMachine::new(&c2);
-        sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true);
+        sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &c2);
         settle(&mut sm);
         render(name, &sm, &c2, &media, &stopped, true);
@@ -367,7 +367,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     // Command bar: each query typed into the Home search box.
     for name in ["cmd_calc", "cmd_convert", "cmd_timer", "cmd_open", "cmd_stopwatch"] {
         let mut sm = NotchStateMachine::new(&cfg);
-        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Today, true, true);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &cfg);
         settle(&mut sm);
         render(&format!("home_{name}"), &sm, &cfg, &media, &stopped, true);
@@ -376,14 +376,14 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     // Focus tab: Pomodoro idle is covered above; one-shot timer and stopwatch states here.
     for name in ["tab_timer_quickidle", "tab_timer_quickrun"] {
         let mut sm = NotchStateMachine::new(&cfg);
-        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Timer, true, true);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Timer, true, true, false);
         sm.expand(ExpandedTab::Timer, &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &media, &stopped, true);
     }
     for name in ["tab_timer_swidle", "tab_timer_swrun", "tab_timer_swpaused"] {
         let mut sm = NotchStateMachine::new(&cfg);
-        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Timer, true, true);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Timer, true, true, false);
         sm.expand(ExpandedTab::Timer, &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &media, &stopped, true);
@@ -400,7 +400,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     // Expand animation filmstrip (60 fps steps).
     let mut sm = NotchStateMachine::new(&cfg);
     settle(&mut sm);
-    sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, true);
+    sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, true, false);
         sm.expand(ExpandedTab::Media, &cfg);
     for i in 0..30 {
         for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius] {
