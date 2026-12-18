@@ -1779,7 +1779,7 @@ impl WindowInner {
         // Keep the Music tab's app-volume slider in step with Spotify's own volume.
         let mut src_changed = false;
         if self.sm.state == NotchState::Expanded
-            && self.sm.active_tab == ExpandedTab::Media
+            && matches!(self.sm.active_tab, ExpandedTab::Media | ExpandedTab::Today)
             && self.media_snap.has_session
             && Instant::now() >= self.src_vol_hold
         {

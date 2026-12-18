@@ -231,7 +231,7 @@ fn worker_main(cmd_rx: Receiver<MediaCmd>, snap_tx: Sender<MediaSnapshot>, hwnd_
     loop {
         let playing = last_sent.as_ref().map(|s| s.is_playing).unwrap_or(false);
         let interval = if playing {
-            Duration::from_millis(500)
+            Duration::from_millis(350)
         } else {
             Duration::from_millis(1000)
         };
@@ -258,7 +258,9 @@ fn worker_main(cmd_rx: Receiver<MediaCmd>, snap_tx: Sender<MediaSnapshot>, hwnd_
                     || prev.source_app_id != snap.source_app_id
                     || prev.session_count != snap.session_count
                     || (prev.duration_secs - snap.duration_secs).abs() > 0.5
-                    || (prev.live_position_secs() - snap.position_secs).abs() > 1.5
+                    // Tight drift check: the player's clock is re-read every poll, so stalls,
+                    // buffering and stale post-track-change positions self-correct (lyrics stay in sync).
+                    || (prev.live_position_secs() - snap.position_secs).abs() > 0.22
                     || prev.art.as_ref().map(|a| a.id) != snap.art.as_ref().map(|a| a.id)
             }
         };

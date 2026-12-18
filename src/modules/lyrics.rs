@@ -32,6 +32,12 @@ pub struct LyricsResult {
 
 pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
     let mut out = Vec::new();
+    // Standard `[offset:+250]` tag (ms): positive = lyrics appear sooner.
+    let tag_offset = raw
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("[offset:").and_then(|r| r.split_once(']')).and_then(|(v, _)| v.trim().parse::<f64>().ok()))
+        .unwrap_or(0.0)
+        / 1000.0;
     for line in raw.lines() {
         // A line may carry several stamps: "[00:10.00][01:20.00]chorus".
         let mut rest = line.trim();
@@ -50,7 +56,7 @@ pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
         let text = rest.trim();
         for t in stamps {
             // Empty text is kept: it marks an instrumental gap.
-            out.push(LrcLine { time_secs: t, text: text.to_string() });
+            out.push(LrcLine { time_secs: (t - tag_offset).max(0.0), text: text.to_string() });
         }
     }
     out.sort_by(|a, b| a.time_secs.partial_cmp(&b.time_secs).unwrap_or(std::cmp::Ordering::Equal));

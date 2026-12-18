@@ -826,7 +826,9 @@ pub fn draw_shell(
                 // its top centre so content grows with the shape instead of being sliced.
                 let ex = (canvas_w - cfg.expanded_width) * 0.5;
                 let ey = sm.top_offset.target;
-                let sc = (w / cfg.expanded_width).clamp(0.6, 1.0);
+                // Tab switches also ease in from a slightly smaller scale, so content settles into place.
+                let tab_sc = 0.975 + 0.025 * ease(sm.tab_fade.value.clamp(0.0, 1.0));
+                let sc = (w / cfg.expanded_width).clamp(0.6, 1.0) * tab_sc;
                 let scaled = sc < 0.999;
                 if scaled {
                     d2d.set_scale_around(sc, canvas_w * 0.5, y);
@@ -1488,14 +1490,30 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
         draw_swap_text(d2d, data, &data.media.artist, data.prev_artist, tx, art.y + 38.0, tw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
         draw_spectrum(d2d, tx, art.y + 64.0, 5, 3.0, 2.6, 12.0, data.anim_t, data.media.is_playing, data.accent());
 
-        let sl = Rect::new(left.x + 16.0, art.y + art.h + 16.0, left.w - 32.0, 10.0);
+        let sl = Rect::new(left.x + 16.0, art.y + art.h + 10.0, left.w - 32.0, 10.0);
         let pos = data.media.live_position_secs();
         let dur = data.media.duration_secs;
         if dur > 0.0 {
             let ratio = data.seek_preview.unwrap_or((pos / dur) as f32);
             slider_thin(d2d, hits, sl, ratio, data.accent(), SLIDER_SEEK, 0);
         }
-        let cy = sl.y + 40.0;
+        let cy = sl.y + 42.0;
+        // Volume row along the bottom: the player's own volume, else the PC master volume.
+        {
+            let vy = left.y + left.h - 21.0;
+            let (shown, muted, id, mute_action) = match data.src_vol {
+                Some((v, m)) => (if m { 0.0 } else { v }, m, SLIDER_SRC, Some(UiAction::ToggleSourceMute)),
+                None => (if data.master_muted { 0.0 } else { data.master_vol }, data.master_muted, SLIDER_VOLUME, None),
+            };
+            let ir = Rect::new(left.x + 14.0, vy - 11.0, 22.0, 22.0);
+            let hov = hits.hovered(ir);
+            draw_icon_speaker(d2d, ir.cx(), ir.cy(), 5.6, if muted { ROSE } else if hov { TEXT_PRIMARY } else { TEXT_SECONDARY }, muted);
+            if let Some(a) = mute_action {
+                hits.push(ir, a);
+            }
+            slider_thin(d2d, hits, Rect::new(left.x + 44.0, vy - 5.0, left.w - 44.0 - 46.0, 10.0), shown, data.accent(), id, 0);
+            d2d.draw_text(&format!("{}", (shown * 100.0).round() as i32), left.x + left.w - 40.0, vy - 8.0, 28.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 2);
+        }
         let mid = left.cx();
         icon_button(d2d, hits, mid - 48.0, cy, 16.0, false, UiAction::MediaPrev, |d, x, y, c| draw_icon_prev(d, x, y, 6.0, c));
         let play = Rect::new(mid - 20.0, cy - 20.0, 40.0, 40.0);
