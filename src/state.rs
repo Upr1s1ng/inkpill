@@ -211,6 +211,8 @@ pub struct NotchStateMachine {
     pub expanded_h: f32,
     /// 0..1 crossfade used when switching expanded tabs.
     pub tab_fade: SpringValue,
+    /// Fractional tab index the header's sliding highlight is at (springs between tabs).
+    pub tab_pos: SpringValue,
     hover_since: Option<Instant>,
     leave_since: Option<Instant>,
     collapse_deadline: Option<Instant>,
@@ -240,6 +242,7 @@ impl NotchStateMachine {
             live_width: None,
             expanded_h: cfg.expanded_height,
             tab_fade: SpringValue::new(1.0),
+            tab_pos: SpringValue::new(0.0),
             hover_since: None,
             leave_since: None,
             collapse_deadline: None,
@@ -346,6 +349,9 @@ impl NotchStateMachine {
             self.tab_fade.value = 0.0;
             self.tab_fade.velocity = 0.0;
             self.tab_fade.set_target(1.0);
+        }
+        if let Some(i) = ExpandedTab::ALL.iter().position(|t| *t == tab) {
+            self.tab_pos.set_target(i as f32);
         }
         self.state = NotchState::Expanded;
         self.active_tab = tab;
@@ -564,7 +570,8 @@ impl NotchStateMachine {
         let mt = self.top_offset.step(dt, fast);
         let mr = self.corner_radius.step(dt, fast);
         let mf = self.tab_fade.step(dt, true);
-        let anim = mw || mh || mt || mr || mf;
+        let mp = self.tab_pos.step(dt, false);
+        let anim = mw || mh || mt || mr || mf || mp;
         let pending = self.hover_since.is_some()
             || self.leave_since.is_some()
             || self.collapse_deadline.is_some()

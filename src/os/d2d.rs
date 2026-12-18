@@ -505,6 +505,47 @@ impl D2dRenderer {
         }
     }
 
+    /// Rounded rect filled with a top-to-bottom gradient.
+    pub fn fill_round_rect_v(&self, x: f32, y: f32, w: f32, h: f32, r: f32, top: D2D1_COLOR_F, bottom: D2D1_COLOR_F) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        if let Ok(b) = self.linear_gradient(y, y + h, top, bottom) {
+            let r = r.min(w * 0.5).min(h * 0.5);
+            let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, w, h), radiusX: r, radiusY: r };
+            unsafe { self.target.FillRoundedRectangle(&rr, &b) };
+        }
+    }
+
+    /// Rounded rect filled with a diagonal (top-left to bottom-right) gradient.
+    pub fn fill_round_rect_diag(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        if let Ok(b) = self.linear_gradient_xy((x, y), (x + w, y + h), c0, c1) {
+            let r = r.min(w * 0.5).min(h * 0.5);
+            let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, w, h), radiusX: r, radiusY: r };
+            unsafe { self.target.FillRoundedRectangle(&rr, &b) };
+        }
+    }
+
+    /// Hairline border whose colour fades top to bottom (a lit glass edge).
+    pub fn draw_round_rect_v(&self, x: f32, y: f32, w: f32, h: f32, r: f32, top: D2D1_COLOR_F, bottom: D2D1_COLOR_F, stroke: f32) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        if let Ok(b) = self.linear_gradient(y, y + h, top, bottom) {
+            let i = stroke * 0.5;
+            let r = r.min(w * 0.5).min(h * 0.5);
+            let rr = D2D1_ROUNDED_RECT {
+                rect: rect(x + i, y + i, (w - stroke).max(0.0), (h - stroke).max(0.0)),
+                radiusX: (r - i).max(0.0),
+                radiusY: (r - i).max(0.0),
+            };
+            unsafe { self.target.DrawRoundedRectangle(&rr, &b, stroke, None) };
+        }
+    }
+
     pub fn push_clip(&self, x: f32, y: f32, w: f32, h: f32) {
         let r = rect(x, y, w.max(1.0), h.max(1.0));
         unsafe {
@@ -595,6 +636,24 @@ impl D2dRenderer {
             sink.Close().ok()?;
         }
         Some(path)
+    }
+
+    /// Radial glow painted only inside the notch outline (so it never bleeds past the rounded corners).
+    pub fn glow_in_notch(
+        &self,
+        outline: (f32, f32, f32, f32, f32, f32),
+        glow: (f32, f32, f32, f32),
+        color: D2D1_COLOR_F,
+    ) {
+        let (x, y, w, h, bottom_r, ear_r) = outline;
+        let Some(path) = self.top_edge_path(x, y, w, h, bottom_r, ear_r) else {
+            return;
+        };
+        let mut clear = color;
+        clear.a = 0.0;
+        if let Ok(b) = self.radial_gradient(glow.0, glow.1, glow.2, glow.3, color, clear) {
+            unsafe { self.target.FillGeometry(&path, &b, None) };
+        }
     }
 
     /// Draws a top-edge attached notch with inverted-ear top corners and smooth rounded bottom corners.

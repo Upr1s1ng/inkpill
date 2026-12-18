@@ -79,7 +79,16 @@ fn worker_main(rx: Receiver<f32>, tx: Sender<BrightnessState>, hwnd_raw: isize, 
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
     let wmi = Wmi::connect();
+    // DDC/CI handles are slow to enumerate, so keep them for the life of the worker.
+    let mut ddc: Option<Ddc> = None;
+    let mut ddc_tried = false;
     let mut last: Option<BrightnessState> = None;
+    let publish = |state: BrightnessState| {
+        let _ = tx.send(state);
+        unsafe {
+            let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), msg, WPARAM(0), LPARAM(0));
+        }
+    };
     loop {
         let mut pending: Option<f32> = None;
         match rx.recv_timeout(Duration::from_millis(1500)) {
@@ -92,36 +101,48 @@ fn worker_main(rx: Receiver<f32>, tx: Sender<BrightnessState>, hwnd_raw: isize, 
             pending = Some(v);
         }
         if let Some(v) = pending {
-            let pct = (v * 100.0).round() as u8;
-            let ok = wmi.as_ref().map(|w| w.set(pct)).unwrap_or(false);
-            if !ok {
-                ddc_set(v);
-            }
+            let ok = wmi.as_ref().map(|w| w.set((v * 100.0).round() as u8)).unwrap_or(false);
+            let ok = ok || {
+                if !ddc_tried {
+                    ddc = Ddc::open();
+                    ddc_tried = true;
+                }
+                ddc.as_ref().map(|d| d.set(v)).unwrap_or(false)
+            };
+            // No read-back after a write: it doubled the latency and the UI already
+            // knows the value it asked for.
+            let state = BrightnessState { level: v, supported: ok || last.map(|l| l.supported).unwrap_or(false) };
+            last = Some(state);
+            publish(state);
+            continue;
         }
+        // Idle poll: pick up changes made elsewhere (Fn keys, Settings).
         let state = wmi
             .as_ref()
             .and_then(|w| w.get())
-            .map(|pct| BrightnessState {
-                level: pct as f32 / 100.0,
-                supported: true,
+            .map(|pct| BrightnessState { level: pct as f32 / 100.0, supported: true })
+            .or_else(|| {
+                if !ddc_tried {
+                    ddc = Ddc::open();
+                    ddc_tried = true;
+                }
+                ddc.as_ref().and_then(|d| d.get())
             })
-            .or_else(ddc_get)
             .unwrap_or_default();
         let changed = last
             .map(|l| (l.level - state.level).abs() > 0.004 || l.supported != state.supported)
             .unwrap_or(true);
-        if changed || pending.is_some() {
+        if changed {
             last = Some(state);
-            let _ = tx.send(state);
-            unsafe {
-                let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), msg, WPARAM(0), LPARAM(0));
-            }
+            publish(state);
         }
     }
 }
 
 struct Wmi {
     svc: IWbemServices,
+    /// Instance path and input-parameter template for WmiSetBrightness, resolved once.
+    method: Option<(BSTR, IWbemClassObject)>,
 }
 
 impl Wmi {
@@ -151,9 +172,10 @@ impl Wmi {
                 None,
                 EOAC_NONE,
             );
-            let me = Self { svc };
+            let mut me = Self { svc, method: None };
             // Only keep WMI if this machine actually exposes a controllable panel.
             me.get()?;
+            me.method = me.prepare_set();
             Some(me)
         }
     }
@@ -189,109 +211,91 @@ impl Wmi {
         }
     }
 
-    fn set(&self, pct: u8) -> bool {
+    fn prepare_set(&self) -> Option<(BSTR, IWbemClassObject)> {
         unsafe {
-            let Some(inst) =
-                self.first("SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE")
-            else {
-                return false;
-            };
+            let inst = self.first("SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE")?;
             let mut path = VARIANT::default();
-            if inst.Get(w!("__PATH"), 0, &mut path, None, None).is_err() {
-                return false;
-            }
-            let Ok(path) = BSTR::try_from(&path) else {
-                return false;
-            };
+            inst.Get(w!("__PATH"), 0, &mut path, None, None).ok()?;
+            let path = BSTR::try_from(&path).ok()?;
             let mut class = None;
-            if self
-                .svc
-                .GetObject(
-                    &BSTR::from("WmiMonitorBrightnessMethods"),
-                    Default::default(),
-                    None,
-                    Some(&mut class),
-                    None,
-                )
-                .is_err()
-            {
-                return false;
-            }
-            let Some(class) = class else {
-                return false;
-            };
+            self.svc
+                .GetObject(&BSTR::from("WmiMonitorBrightnessMethods"), Default::default(), None, Some(&mut class), None)
+                .ok()?;
+            let class = class?;
             let mut in_def = None;
-            if class
-                .GetMethod(w!("WmiSetBrightness"), 0, &mut in_def, std::ptr::null_mut())
-                .is_err()
-            {
-                return false;
-            }
-            let Some(in_def) = in_def else {
-                return false;
-            };
+            class.GetMethod(w!("WmiSetBrightness"), 0, &mut in_def, std::ptr::null_mut()).ok()?;
+            Some((path, in_def?))
+        }
+    }
+
+    fn set(&self, pct: u8) -> bool {
+        let Some((path, in_def)) = &self.method else {
+            return false;
+        };
+        unsafe {
             let Ok(params) = in_def.SpawnInstance(0) else {
                 return false;
             };
             let timeout = VARIANT::from(1i32);
             let level = VARIANT::from(pct as i32);
-            if params.Put(w!("Timeout"), 0, &timeout, 0).is_err()
-                || params.Put(w!("Brightness"), 0, &level, 0).is_err()
-            {
+            if params.Put(w!("Timeout"), 0, &timeout, 0).is_err() || params.Put(w!("Brightness"), 0, &level, 0).is_err() {
                 return false;
             }
             self.svc
-                .ExecMethod(
-                    &path,
-                    &BSTR::from("WmiSetBrightness"),
-                    Default::default(),
-                    None,
-                    &params,
-                    None,
-                    None,
-                )
+                .ExecMethod(path, &BSTR::from("WmiSetBrightness"), Default::default(), None, &params, None, None)
                 .is_ok()
         }
     }
 }
 
-fn with_primary_monitor<T>(f: impl FnOnce(&PHYSICAL_MONITOR) -> Option<T>) -> Option<T> {
-    unsafe {
-        let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        let mut count = 0u32;
-        if GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count).is_err() || count == 0 {
-            return None;
+/// A DDC/CI-capable monitor kept open between calls.
+struct Ddc {
+    mons: Vec<PHYSICAL_MONITOR>,
+    lo: u32,
+    hi: u32,
+}
+
+impl Ddc {
+    fn open() -> Option<Self> {
+        unsafe {
+            let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            let mut count = 0u32;
+            if GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count).is_err() || count == 0 {
+                return None;
+            }
+            let mut mons = vec![PHYSICAL_MONITOR::default(); count as usize];
+            if GetPhysicalMonitorsFromHMONITOR(hmon, &mut mons).is_err() {
+                return None;
+            }
+            let (mut lo, mut cur, mut hi) = (0u32, 0u32, 0u32);
+            if GetMonitorBrightness(mons[0].hPhysicalMonitor, &mut lo, &mut cur, &mut hi) == 0 || hi <= lo {
+                let _ = DestroyPhysicalMonitors(&mons);
+                return None;
+            }
+            Some(Self { mons, lo, hi })
         }
-        let mut mons = vec![PHYSICAL_MONITOR::default(); count as usize];
-        if GetPhysicalMonitorsFromHMONITOR(hmon, &mut mons).is_err() {
-            return None;
+    }
+
+    fn get(&self) -> Option<BrightnessState> {
+        unsafe {
+            let (mut lo, mut cur, mut hi) = (0u32, 0u32, 0u32);
+            if GetMonitorBrightness(self.mons[0].hPhysicalMonitor, &mut lo, &mut cur, &mut hi) == 0 || hi <= lo {
+                return None;
+            }
+            Some(BrightnessState { level: (cur.saturating_sub(lo) as f32 / (hi - lo) as f32).clamp(0.0, 1.0), supported: true })
         }
-        let out = f(&mons[0]);
-        let _ = DestroyPhysicalMonitors(&mons);
-        out
+    }
+
+    fn set(&self, v: f32) -> bool {
+        let target = self.lo + (v * (self.hi - self.lo) as f32).round() as u32;
+        unsafe { SetMonitorBrightness(self.mons[0].hPhysicalMonitor, target) != 0 }
     }
 }
 
-fn ddc_get() -> Option<BrightnessState> {
-    with_primary_monitor(|m| unsafe {
-        let (mut lo, mut cur, mut hi) = (0u32, 0u32, 0u32);
-        if GetMonitorBrightness(m.hPhysicalMonitor, &mut lo, &mut cur, &mut hi) == 0 || hi <= lo {
-            return None;
+impl Drop for Ddc {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyPhysicalMonitors(&self.mons);
         }
-        Some(BrightnessState {
-            level: (cur.saturating_sub(lo) as f32 / (hi - lo) as f32).clamp(0.0, 1.0),
-            supported: true,
-        })
-    })
-}
-
-fn ddc_set(v: f32) {
-    let _ = with_primary_monitor(|m| unsafe {
-        let (mut lo, mut cur, mut hi) = (0u32, 0u32, 0u32);
-        if GetMonitorBrightness(m.hPhysicalMonitor, &mut lo, &mut cur, &mut hi) == 0 || hi <= lo {
-            return None;
-        }
-        let target = lo + (v * (hi - lo) as f32).round() as u32;
-        Some(SetMonitorBrightness(m.hPhysicalMonitor, target) != 0)
-    });
+    }
 }

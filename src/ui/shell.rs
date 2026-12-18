@@ -318,8 +318,27 @@ fn draw_swap_text(
 // Widgets
 // ============================================================================
 
+/// Lighter version of a colour (towards white).
+fn lighten(c: D2D1_COLOR_F, amt: f32) -> D2D1_COLOR_F {
+    mix(c, rgba(255, 255, 255, c.a), amt)
+}
+
+/// Frosted-glass surface: lit from above, with a hairline edge that fades out downward.
+fn glass(d2d: &D2dRenderer, r: Rect, rad: f32, strength: f32) {
+    d2d.fill_round_rect_v(r.x, r.y, r.w, r.h, rad, rgba(255, 255, 255, 0.075 * strength), rgba(255, 255, 255, 0.028 * strength));
+    d2d.draw_round_rect_v(r.x, r.y, r.w, r.h, rad, rgba(255, 255, 255, 0.15 * strength), rgba(255, 255, 255, 0.025 * strength), 1.0);
+}
+
 fn card(d2d: &D2dRenderer, r: Rect) {
-    d2d.fill_round_rect(r.x, r.y, r.w, r.h, 16.0, CARD_BG);
+    glass(d2d, r, 20.0, 1.0);
+}
+
+/// A card washed with a colour from its top-left corner.
+fn card_tinted(d2d: &D2dRenderer, r: Rect, tint: D2D1_COLOR_F, amount: f32) {
+    card(d2d, r);
+    d2d.push_clip(r.x, r.y, r.w, r.h);
+    d2d.fill_glow(r.x + r.w * 0.12, r.y + r.h * 0.1, r.w * 0.75, r.h * 0.9, with_alpha(tint, amount));
+    d2d.pop_clip();
 }
 
 #[derive(Clone, Copy)]
@@ -334,16 +353,18 @@ fn button(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, label: &str, kind: Bt
     let rad = r.h * 0.5;
     match kind {
         Btn::Primary => {
-            d2d.fill_round_rect(r.x, r.y, r.w, r.h, rad, if hov { rgba(255, 255, 255, 1.0) } else { PILL_WHITE });
+            let (a, b) = if hov { (rgba(255, 255, 255, 1.0), rgba(236, 240, 255, 1.0)) } else { (rgba(255, 255, 255, 0.98), rgba(222, 228, 248, 0.96)) };
+            d2d.fill_round_rect_v(r.x, r.y, r.w, r.h, rad, a, b);
             d2d.draw_text(label, r.x, r.y, r.w, r.h, ICON_ON_WHITE, &d2d.font_semibold, 1);
         }
         Btn::Secondary => {
-            d2d.fill_round_rect(r.x, r.y, r.w, r.h, rad, if hov { SURFACE_HOVER } else { TRACK_BG });
+            glass(d2d, r, rad, if hov { 1.9 } else { 1.2 });
             d2d.draw_text(label, r.x, r.y, r.w, r.h, TEXT_PRIMARY, &d2d.font_small, 1);
         }
         Btn::Tinted(c) => {
-            d2d.fill_round_rect(r.x, r.y, r.w, r.h, rad, with_alpha(c, if hov { 0.30 } else { 0.18 }));
-            d2d.draw_text(label, r.x, r.y, r.w, r.h, c, &d2d.font_semibold, 1);
+            d2d.fill_round_rect_v(r.x, r.y, r.w, r.h, rad, with_alpha(c, if hov { 0.34 } else { 0.24 }), with_alpha(c, if hov { 0.20 } else { 0.12 }));
+            d2d.draw_round_rect_v(r.x, r.y, r.w, r.h, rad, with_alpha(c, 0.55), with_alpha(c, 0.12), 1.0);
+            d2d.draw_text(label, r.x, r.y, r.w, r.h, lighten(c, 0.25), &d2d.font_semibold, 1);
         }
     }
     hits.push(r, action);
@@ -362,14 +383,7 @@ fn icon_button(
 ) {
     let r = Rect::new(cx - rad, cy - rad, rad * 2.0, rad * 2.0);
     let hov = hits.hovered(r);
-    let bg = if active {
-        rgba(255, 255, 255, if hov { 0.26 } else { 0.18 })
-    } else if hov {
-        SURFACE_HOVER
-    } else {
-        TRACK_BG
-    };
-    d2d.fill_circle(cx, cy, rad, bg);
+    glass(d2d, r, rad, if active { 2.6 } else if hov { 2.0 } else { 1.1 });
     draw(d2d, cx, cy, if active || hov { TEXT_PRIMARY } else { TEXT_SECONDARY });
     hits.push(r, action);
 }
@@ -377,16 +391,21 @@ fn icon_button(
 fn switch(d2d: &D2dRenderer, hits: &mut UiHitMap, row: Rect, label: &str, on: bool, action: UiAction) {
     let hov = hits.hovered(row);
     if hov {
-        d2d.fill_round_rect(row.x - 6.0, row.y, row.w + 12.0, row.h, 10.0, rgba(255, 255, 255, 0.04));
+        d2d.fill_round_rect(row.x - 6.0, row.y, row.w + 12.0, row.h, 10.0, rgba(255, 255, 255, 0.05));
     }
-    d2d.draw_text(label, row.x, row.y, row.w - 44.0, row.h, TEXT_PRIMARY, &d2d.font_small, 0);
-    let sw = 34.0;
-    let sh = 19.0;
+    d2d.draw_text(label, row.x, row.y, row.w - 48.0, row.h, TEXT_PRIMARY, &d2d.font_small, 0);
+    let sw = 36.0;
+    let sh = 20.0;
     let sx = row.x + row.w - sw;
     let sy = row.cy() - sh * 0.5;
-    d2d.fill_round_rect(sx, sy, sw, sh, sh * 0.5, if on { EMERALD } else { rgba(255, 255, 255, 0.16) });
+    if on {
+        d2d.fill_round_rect_v(sx, sy, sw, sh, sh * 0.5, lighten(EMERALD, 0.15), rgba(30, 190, 130, 1.0));
+    } else {
+        d2d.fill_round_rect(sx, sy, sw, sh, sh * 0.5, rgba(255, 255, 255, 0.14));
+    }
     let knob_x = if on { sx + sw - sh * 0.5 } else { sx + sh * 0.5 };
-    d2d.fill_circle(knob_x, sy + sh * 0.5, sh * 0.5 - 2.5, PILL_WHITE);
+    d2d.fill_circle(knob_x, sy + sh * 0.5 + 0.8, sh * 0.5 - 2.0, rgba(0, 0, 0, 0.25));
+    d2d.fill_circle(knob_x, sy + sh * 0.5, sh * 0.5 - 2.0, PILL_WHITE);
     hits.push(row, action);
 }
 
@@ -398,16 +417,17 @@ fn segmented(
     active: usize,
     action: impl Fn(usize) -> UiAction,
 ) {
-    d2d.fill_round_rect(r.x, r.y, r.w, r.h, r.h * 0.5, TRACK_BG);
+    glass(d2d, r, r.h * 0.5, 0.8);
     let n = labels.len().max(1) as f32;
-    let seg_w = (r.w - 4.0) / n;
+    let seg_w = (r.w - 6.0) / n;
     for (i, lbl) in labels.iter().enumerate() {
-        let sr = Rect::new(r.x + 2.0 + i as f32 * seg_w, r.y + 2.0, seg_w, r.h - 4.0);
+        let sr = Rect::new(r.x + 3.0 + i as f32 * seg_w, r.y + 3.0, seg_w, r.h - 6.0);
         let is_active = i == active;
         if is_active {
-            d2d.fill_round_rect(sr.x, sr.y, sr.w, sr.h, sr.h * 0.5, rgba(255, 255, 255, 0.18));
+            d2d.fill_round_rect_v(sr.x, sr.y, sr.w, sr.h, sr.h * 0.5, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.13));
+            d2d.draw_round_rect_v(sr.x, sr.y, sr.w, sr.h, sr.h * 0.5, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0.05), 1.0);
         } else if hits.hovered(sr) {
-            d2d.fill_round_rect(sr.x, sr.y, sr.w, sr.h, sr.h * 0.5, rgba(255, 255, 255, 0.06));
+            d2d.fill_round_rect(sr.x, sr.y, sr.w, sr.h, sr.h * 0.5, rgba(255, 255, 255, 0.07));
         }
         d2d.draw_text(
             lbl,
@@ -428,21 +448,31 @@ fn slider_thin(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, val: f32, fill: 
     let hov = hits.mouse.map(|(x, y)| x >= r.x - 4.0 && x <= r.x + r.w + 4.0 && y >= r.y - 6.0 && y <= r.y + r.h + 6.0).unwrap_or(false);
     let th = if hov { 6.0 } else { 4.0 };
     let cy = r.cy();
-    d2d.fill_round_rect(r.x, cy - th * 0.5, r.w, th, th * 0.5, rgba(255, 255, 255, 0.14));
-    d2d.fill_round_rect(r.x, cy - th * 0.5, (r.w * v).max(th), th, th * 0.5, fill);
-    if hov {
-        d2d.fill_circle(r.x + r.w * v, cy, 6.0, PILL_WHITE);
-    }
+    d2d.fill_round_rect(r.x, cy - th * 0.5, r.w, th, th * 0.5, rgba(255, 255, 255, 0.12));
+    let fw = (r.w * v).max(th);
+    d2d.fill_round_rect_diag(r.x, cy - th * 0.5, fw, th, th * 0.5, fill, lighten(fill, 0.35));
+    let hx = r.x + fw.max(r.w * v);
+    // Luminous head: soft halo always, solid knob while hovered.
+    d2d.fill_glow(hx, cy, 11.0, 11.0, with_alpha(fill, if hov { 0.55 } else { 0.35 }));
+    d2d.fill_circle(hx, cy, if hov { 6.0 } else { 3.6 }, PILL_WHITE);
     hits.push_slider(r, kind, id);
 }
 
-/// Control-Center style thick slider with an icon area on the left.
+/// Control-Center style thick slider: glass track, glowing gradient fill, a lit top edge.
 fn slider_thick(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, val: f32, fill: D2D1_COLOR_F, kind: u8, id: u32) {
     let v = val.clamp(0.0, 1.0);
     let rad = r.h * 0.5;
-    d2d.fill_round_rect(r.x, r.y, r.w, r.h, rad, TRACK_BG);
+    glass(d2d, r, rad, 0.9);
     let fw = (r.w * v).max(r.h);
-    d2d.fill_round_rect(r.x, r.y, fw, r.h, rad, with_alpha(fill, if hits.hovered(r) { 0.95 } else { 0.85 }));
+    let hov = hits.hovered(r);
+    d2d.push_clip(r.x, r.y, fw, r.h);
+    d2d.fill_round_rect_diag(r.x, r.y, r.w, r.h, rad, with_alpha(fill, if hov { 1.0 } else { 0.92 }), with_alpha(lighten(fill, 0.3), if hov { 1.0 } else { 0.92 }));
+    d2d.fill_round_rect_v(r.x, r.y, r.w, r.h * 0.5, rad, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.0));
+    d2d.pop_clip();
+    // Soft light leaking past the fill's end.
+    d2d.push_clip(r.x + rad, r.y, (r.w - 2.0 * rad).max(1.0), r.h);
+    d2d.fill_glow(r.x + fw, r.cy(), 20.0, r.h * 0.7, with_alpha(fill, 0.30));
+    d2d.pop_clip();
     hits.push_slider(r, kind, id);
 }
 
@@ -457,9 +487,10 @@ fn text_input(
     left_pad: f32,
 ) {
     let hov = hits.hovered(r);
-    d2d.fill_round_rect(r.x, r.y, r.w, r.h, r.h * 0.5, if focused || hov { rgba(255, 255, 255, 0.10) } else { TRACK_BG });
+    glass(d2d, r, r.h * 0.5, if focused { 2.0 } else if hov { 1.5 } else { 1.0 });
     if focused {
-        d2d.draw_round_rect(r.x, r.y, r.w, r.h, r.h * 0.5, with_alpha(SKY, 0.8), 1.2);
+        d2d.draw_round_rect(r.x, r.y, r.w, r.h, r.h * 0.5, with_alpha(SKY, 0.85), 1.4);
+        d2d.fill_glow(r.x + r.w * 0.5, r.y + r.h, r.w * 0.5, r.h * 1.4, with_alpha(SKY, 0.10));
     }
     let tx = r.x + left_pad;
     let tw = r.w - left_pad - 14.0;
@@ -483,17 +514,27 @@ fn text_input(
     hits.push(r, UiAction::FocusInput(id));
 }
 
-fn draw_eq_bars(d2d: &D2dRenderer, x: f32, cy: f32, n: usize, bw: f32, gap: f32, max_h: f32, t: f32, playing: bool, col: D2D1_COLOR_F) {
+/// Rounded-square icon badge with a coloured glow, used by peeks.
+fn badge(d2d: &D2dRenderer, r: Rect, col: D2D1_COLOR_F) {
+    d2d.fill_glow(r.cx(), r.cy() + 3.0, r.w * 0.95, r.h * 0.85, with_alpha(col, 0.28));
+    d2d.fill_round_rect_v(r.x, r.y, r.w, r.h, 14.0, with_alpha(col, 0.40), with_alpha(col, 0.15));
+    d2d.draw_round_rect_v(r.x, r.y, r.w, r.h, 14.0, with_alpha(col, 0.65), with_alpha(col, 0.10), 1.0);
+}
+
+/// Spectrum-style bars: rounded, gradient, with a soft glow underneath.
+fn draw_spectrum(d2d: &D2dRenderer, x: f32, cy: f32, n: usize, bw: f32, gap: f32, max_h: f32, t: f32, playing: bool, col: D2D1_COLOR_F) {
     for i in 0..n {
         let fi = i as f32;
         let h = if playing {
-            let a = (t * 7.3 + fi * 1.7).sin() * 0.5 + 0.5;
-            let b = (t * 4.1 + fi * 2.9).sin() * 0.5 + 0.5;
-            (0.25 + 0.75 * (a * 0.6 + b * 0.4)) * max_h
+            let a = (t * 6.1 + fi * 1.9).sin() * 0.5 + 0.5;
+            let b = (t * 3.7 + fi * 2.3).sin() * 0.5 + 0.5;
+            let c = (t * 9.3 + fi * 0.7).sin() * 0.5 + 0.5;
+            (0.2 + 0.8 * (a * 0.45 + b * 0.35 + c * 0.2)) * max_h
         } else {
-            max_h * 0.18
+            max_h * 0.16
         };
-        d2d.fill_round_rect(x + fi * (bw + gap), cy - h * 0.5, bw, h, bw * 0.5, col);
+        let bx = x + fi * (bw + gap);
+        d2d.fill_round_rect_v(bx, cy - h * 0.5, bw, h, bw * 0.5, lighten(col, 0.35), col);
     }
 }
 
@@ -572,6 +613,32 @@ fn draw_icon_x(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
 // Shell
 // ============================================================================
 
+/// Colour a tab bathes the panel in (the music tab uses the album accent).
+fn tab_tint(tab: ExpandedTab, data: &ShellData<'_>) -> D2D1_COLOR_F {
+    match tab {
+        ExpandedTab::Today => rgba(132, 118, 255, 1.0),
+        ExpandedTab::Media => data.accent(),
+        ExpandedTab::Tasks => EMERALD,
+        ExpandedTab::Timer => SKY,
+        ExpandedTab::Water => WATER_CYAN,
+        ExpandedTab::Shelf => rgba(255, 168, 92, 1.0),
+        ExpandedTab::HUD => rgba(255, 112, 172, 1.0),
+        ExpandedTab::Settings => rgba(120, 146, 200, 1.0),
+    }
+}
+
+/// Tint at the (fractional) position of the header highlight, so colour glides between tabs.
+fn panel_tint(sm: &NotchStateMachine, data: &ShellData<'_>) -> D2D1_COLOR_F {
+    if sm.active_tab == ExpandedTab::Settings {
+        return tab_tint(ExpandedTab::Settings, data);
+    }
+    let n = ExpandedTab::ALL.len();
+    let p = sm.tab_pos.value.clamp(0.0, (n - 1) as f32);
+    let a = p.floor() as usize;
+    let b = (a + 1).min(n - 1);
+    mix(tab_tint(ExpandedTab::ALL[a], data), tab_tint(ExpandedTab::ALL[b], data), p - a as f32)
+}
+
 pub fn draw_shell(
     d2d: &D2dRenderer,
     sm: &NotchStateMachine,
@@ -612,6 +679,18 @@ pub fn draw_shell(
         return;
     }
 
+    let ch = cfg.collapsed_height;
+    let exp_p = ease((h - ch) / (sm.expanded_h - ch).max(1.0));
+    let tint = panel_tint(sm, data);
+    // Live music: the island's edge picks up the cover colour.
+    let live_music = data.media.has_track() && data.media.is_playing;
+    let edge = if exp_p > 0.02 {
+        mix(rgba(255, 255, 255, 0.06), with_alpha(tint, 0.34), exp_p)
+    } else if live_music {
+        with_alpha(data.accent(), 0.30)
+    } else {
+        rgba(255, 255, 255, 0.07)
+    };
     match cfg.style {
         NotchStyle::FloatingPill => {
             if let Ok(grad) = d2d.linear_gradient(y, y + h, BG_TOP, BG_BOTTOM) {
@@ -627,16 +706,28 @@ pub fn draw_shell(
                 };
                 unsafe { d2d.target.FillRoundedRectangle(&rr, &grad) };
             }
-            d2d.draw_round_rect(x, y, w, h, r.min(h * 0.5), BORDER_SPECULAR, 1.0);
+            d2d.draw_round_rect(x, y, w, h, r.min(h * 0.5), edge, 1.0);
+            if exp_p > 0.02 {
+                d2d.push_clip(x + r * 0.5, y + r * 0.5, w - r, h - r);
+                d2d.fill_glow(x + w * 0.2, y + h * 0.95, w * 0.4, h * 0.7, with_alpha(tint, 0.22 * exp_p));
+                d2d.pop_clip();
+            }
         }
         _ => {
             let ear = (r * 0.45).clamp(8.0, 14.0);
-            d2d.draw_top_edge_notch(x, y, w, h, r, ear, BG_TOP, BG_BOTTOM, rgba(255, 255, 255, 0.05));
+            d2d.draw_top_edge_notch(x, y, w, h, r, ear, BG_TOP, BG_BOTTOM, edge);
+            let outline = (x, y, w, h, r, ear);
+            if exp_p > 0.02 {
+                // Aurora: tab-tinted light pooling bottom-left, a violet wash top-right.
+                d2d.glow_in_notch(outline, (x + w * 0.14, y + h * 1.02, w * 0.62, h * 1.0), with_alpha(tint, 0.30 * exp_p));
+                d2d.glow_in_notch(outline, (x + w * 0.94, y + h * 0.0, w * 0.46, h * 0.75), with_alpha(mix(tint, VIOLET, 0.65), 0.15 * exp_p));
+            } else if live_music {
+                d2d.glow_in_notch(outline, (x + 26.0, y + h * 0.5, w * 0.55, h * 1.6), with_alpha(data.accent(), 0.22));
+            }
         }
     }
 
     d2d.push_clip(x, y, w, h);
-    let ch = cfg.collapsed_height;
     match sm.state {
         NotchState::Peek => {
             let target_h = if sm.peek.as_ref().map(|p| p.kind.is_hud()).unwrap_or(false) {
@@ -754,7 +845,7 @@ fn draw_collapsed(
         if !draw_lyric_ticker(d2d, data, x + GUTTER, y, tw, h) {
             draw_swap_text(d2d, data, &data.media.title, data.prev_title, x + GUTTER, y, tw, h, TEXT_PRIMARY, &d2d.font_lyric, 1);
         }
-        draw_eq_bars(d2d, x + w - 34.0, cy, 4, 3.0, 2.4, 14.0, data.anim_t, true, data.accent());
+        draw_spectrum(d2d, x + w - 38.0, cy, 5, 2.8, 2.2, 14.0, data.anim_t, true, data.accent());
         return;
     }
 
@@ -827,12 +918,31 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     let e = 1.0 - (1.0 - p).powi(3);
     let travel = h * 0.55;
     let ink = data.accent_text(0.32);
+    // How far through its own line we are (0..1): long lines scroll across this span.
+    let span = |i: usize| -> f64 {
+        let end = lines.get(i + 1).map(|l| l.time_secs).unwrap_or(lines[i].time_secs + 5.0);
+        (end - lines[i].time_secs).max(1.5)
+    };
+    let line_x = |i: usize, text: &str, t: f64| -> (f32, f32, u8) {
+        let tw = d2d.measure_text(text, &d2d.font_lyric);
+        if tw <= w {
+            return (x, w, 1);
+        }
+        // Hold the start for a moment, glide to the end, hold again.
+        let f = (((t - lines[i].time_secs) / span(i) - 0.12) / 0.68).clamp(0.0, 1.0) as f32;
+        let f = f * f * (3.0 - 2.0 * f);
+        (x - (tw - w) * f, tw + 12.0, 0)
+    };
     d2d.push_clip(x, y, w, h);
     if e < 1.0 && idx > 0 {
-        d2d.draw_text(text_of(idx - 1), x, y - travel * e, w, h, with_alpha(ink, 1.0 - e), &d2d.font_lyric, 1);
+        let t = text_of(idx - 1);
+        let (lx, lw, al) = line_x(idx - 1, t, lines[idx].time_secs);
+        d2d.draw_text(t, lx, y - travel * e, lw, h, with_alpha(ink, 1.0 - e), &d2d.font_lyric, al);
     }
     let a = if idx > 0 { e } else { 1.0 };
-    d2d.draw_text(text_of(idx), x, y + travel * (1.0 - a), w, h, with_alpha(ink, a), &d2d.font_lyric, 1);
+    let t = text_of(idx);
+    let (lx, lw, al) = line_x(idx, t, pos);
+    d2d.draw_text(t, lx, y + travel * (1.0 - a), lw, h, with_alpha(ink, a), &d2d.font_lyric, al);
     d2d.pop_clip();
     true
 }
@@ -918,17 +1028,17 @@ fn draw_peek(
     match &p.kind {
         PeekKind::Media => {
             draw_art(d2d, data, lead, 10.0);
-            draw_eq_bars(d2d, x + w - 36.0, cy, 4, 3.0, 2.4, 16.0, data.anim_t, data.media.is_playing, data.accent());
+            draw_spectrum(d2d, x + w - 40.0, cy, 5, 3.0, 2.4, 16.0, data.anim_t, data.media.is_playing, data.accent());
             trailing_w = 48.0;
         }
         PeekKind::Charging { pct, plugged } => {
-            d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(if *plugged { EMERALD } else { AMBER }, 0.16));
+            badge(d2d, lead, if *plugged { EMERALD } else { AMBER });
             draw_battery_glyph(d2d, lead.cx() - 11.0, lead.cy(), 22.0, *pct, *plugged);
             d2d.draw_text(&format!("{pct}%"), x + w - 70.0, y, 52.0, h, if *plugged { EMERALD } else { TEXT_SECONDARY }, &d2d.font_title, 2);
             trailing_w = 70.0;
         }
         PeekKind::LowBattery(pct) => {
-            d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(ROSE, 0.16));
+            badge(d2d, lead, ROSE);
             draw_battery_glyph(d2d, lead.cx() - 11.0, lead.cy(), 22.0, *pct, false);
         }
         PeekKind::Image => {
@@ -936,7 +1046,7 @@ fn draw_peek(
                 d2d.fill_round_rect(lead.x - 1.0, lead.y - 1.0, lead.w + 2.0, lead.h + 2.0, 10.0, rgba(255, 255, 255, 0.18));
                 d2d.draw_bitmap_rounded(bmp, lead.x, lead.y, lead.w, lead.h, 9.0, 1.0);
             } else {
-                d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(VIOLET, 0.16));
+                badge(d2d, lead, VIOLET);
                 draw_icon_layers(d2d, lead.cx(), lead.cy(), 8.5, VIOLET);
             }
             let save = Rect::new(x + w - 70.0, cy - 14.0, 56.0, 28.0);
@@ -944,7 +1054,7 @@ fn draw_peek(
             trailing_w = 80.0;
         }
         PeekKind::Download => {
-            d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(EMERALD, 0.16));
+            badge(d2d, lead, EMERALD);
             draw_icon_download(d2d, lead.cx(), lead.cy(), 8.5, EMERALD);
             // Whole peek reveals the file in Explorer; the pill opens it.
             hits.push(Rect::new(x, y, w, h), UiAction::RevealDownload);
@@ -974,8 +1084,8 @@ fn draw_peek(
                 PeekKind::Notice => (ROSE, draw_icon_x),
                 _ => (SKY, draw_icon_widgets),
             };
-            d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(col, 0.16));
-            icon(d2d, lead.cx(), lead.cy(), 8.5, col);
+            badge(d2d, lead, col);
+            icon(d2d, lead.cx(), lead.cy(), 8.5, lighten(col, 0.35));
         }
     }
     let tx = x + 66.0;
@@ -987,6 +1097,10 @@ fn draw_peek(
 // ============================================================================
 // Expanded panel
 // ============================================================================
+
+fn tint_for_header(sm: &NotchStateMachine, data: &ShellData<'_>) -> D2D1_COLOR_F {
+    panel_tint(sm, data)
+}
 
 fn draw_expanded(
     d2d: &D2dRenderer,
@@ -1003,66 +1117,85 @@ fn draw_expanded(
     let ix = x + pad;
     let iw = w - pad * 2.0;
 
-    // ---- Header: tab strip + settings / pin / collapse ----
+    // ---- Header: floating dock with a springy sliding highlight + settings / pin / collapse ----
     let track_y = y + 10.0;
-    let track_h = 30.0;
-    let track_w = iw - 104.0;
+    let track_h = 34.0;
+    let track_w = iw - 112.0;
     hits.header = Some(Rect::new(ix, track_y, iw, track_h));
-    d2d.fill_round_rect(ix, track_y, track_w, track_h, 15.0, TRACK_BG);
+    glass(d2d, Rect::new(ix, track_y, track_w, track_h), track_h * 0.5, 1.0);
 
     let tabs = ExpandedTab::ALL;
-    let active_w = 92.0_f32;
-    let inactive_w = (track_w - 6.0 - active_w) / (tabs.len() as f32 - 1.0);
-    let mut cur_x = ix + 3.0;
-    for tab in tabs {
-        let active = sm.active_tab == tab;
-        let tw = if active { active_w } else { inactive_w };
-        let r = Rect::new(cur_x, track_y + 3.0, tw, track_h - 6.0);
-        cur_x += tw;
-        if active {
-            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 12.0, rgba(255, 255, 255, 0.16));
-        } else if hits.hovered(r) {
-            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 12.0, rgba(255, 255, 255, 0.07));
+    let n = tabs.len();
+    let active_w = 104.0_f32;
+    let inactive_w = (track_w - 8.0 - active_w) / (n as f32 - 1.0);
+    // Weight of each tab = how much the sliding highlight sits on it (two neighbours mid-slide).
+    let pos = sm.tab_pos.value;
+    let in_settings = sm.active_tab == ExpandedTab::Settings;
+    let weight = |i: usize| -> f32 { if in_settings { 0.0 } else { (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0) } };
+    let widths: Vec<f32> = (0..n).map(|i| inactive_w + (active_w - inactive_w) * weight(i)).collect();
+    let mut lefts = Vec::with_capacity(n);
+    let mut cur_x = ix + 4.0;
+    for wd in &widths {
+        lefts.push(cur_x);
+        cur_x += wd;
+    }
+    // Highlight: weighted blend of the tabs it is moving between.
+    let tot: f32 = (0..n).map(weight).sum();
+    if tot > 0.01 {
+        let hl_x: f32 = (0..n).map(|i| weight(i) * lefts[i]).sum::<f32>() / tot;
+        let hl_w: f32 = (0..n).map(|i| weight(i) * widths[i]).sum::<f32>() / tot;
+        let hr = Rect::new(hl_x, track_y + 3.0, hl_w, track_h - 6.0);
+        d2d.fill_glow(hr.cx(), hr.cy() + 4.0, hr.w * 0.8, hr.h * 1.2, with_alpha(tint_for_header(sm, data), 0.30 * tot.min(1.0)));
+        d2d.fill_round_rect_v(hr.x, hr.y, hr.w, hr.h, hr.h * 0.5, rgba(255, 255, 255, 0.28 * tot.min(1.0)), rgba(255, 255, 255, 0.13 * tot.min(1.0)));
+        d2d.draw_round_rect_v(hr.x, hr.y, hr.w, hr.h, hr.h * 0.5, rgba(255, 255, 255, 0.38 * tot.min(1.0)), rgba(255, 255, 255, 0.06 * tot.min(1.0)), 1.0);
+    }
+    for (i, tab) in tabs.iter().copied().enumerate() {
+        let wgt = weight(i);
+        let r = Rect::new(lefts[i], track_y + 3.0, widths[i], track_h - 6.0);
+        let hov = hits.hovered(r);
+        if wgt < 0.3 && hov {
+            d2d.fill_round_rect(r.x + 1.0, r.y, r.w - 2.0, r.h, r.h * 0.5, rgba(255, 255, 255, 0.07));
         }
-        let col = if active || hits.hovered(r) { TEXT_PRIMARY } else { TEXT_SECONDARY };
-        let icx = if active { r.x + 16.0 } else { r.cx() };
+        let col = if wgt > 0.5 || hov { TEXT_PRIMARY } else { TEXT_SECONDARY };
+        let icx = r.cx() + (r.x + 19.0 - r.cx()) * wgt;
         let icy = r.cy();
         match tab {
-            ExpandedTab::Today => draw_icon_today(d2d, icx, icy, 6.8, col),
-            ExpandedTab::Media => draw_icon_music(d2d, icx, icy, 6.8, col),
-            ExpandedTab::Water => draw_icon_water(d2d, icx, icy, 6.8, col),
-            ExpandedTab::Timer => draw_icon_timer_dial(d2d, icx, icy, 6.8, col),
-            ExpandedTab::Tasks => draw_icon_tasks_list(d2d, icx, icy, 6.8, col),
-            ExpandedTab::Shelf => draw_icon_shelf_folder(d2d, icx, icy, 6.8, col),
-            ExpandedTab::HUD => draw_icon_sliders_hud(d2d, icx, icy, 6.8, col),
-            ExpandedTab::Settings => draw_icon_gear(d2d, icx, icy, 6.8, col),
+            ExpandedTab::Today => draw_icon_today(d2d, icx, icy, 7.0, col),
+            ExpandedTab::Media => draw_icon_music(d2d, icx, icy, 7.0, col),
+            ExpandedTab::Water => draw_icon_water(d2d, icx, icy, 7.0, col),
+            ExpandedTab::Timer => draw_icon_timer_dial(d2d, icx, icy, 7.0, col),
+            ExpandedTab::Tasks => draw_icon_tasks_list(d2d, icx, icy, 7.0, col),
+            ExpandedTab::Shelf => draw_icon_shelf_folder(d2d, icx, icy, 7.0, col),
+            ExpandedTab::HUD => draw_icon_sliders_hud(d2d, icx, icy, 7.0, col),
+            ExpandedTab::Settings => draw_icon_gear(d2d, icx, icy, 7.0, col),
         }
-        if active {
-            d2d.draw_text(tab.label(), r.x + 28.0, r.y, r.w - 32.0, r.h, TEXT_PRIMARY, &d2d.font_semibold, 0);
+        if wgt > 0.25 {
+            let a = ((wgt - 0.25) / 0.75).clamp(0.0, 1.0);
+            d2d.draw_text(tab.label(), r.x + 33.0, r.y, r.w - 36.0, r.h, with_alpha(TEXT_PRIMARY, a), &d2d.font_semibold, 0);
         }
         // Small badges: open tasks / shelf count
         let badge = match tab {
-            ExpandedTab::Tasks if !active && data.open_tasks > 0 => Some(data.open_tasks),
-            ExpandedTab::Shelf if !active && !data.shelf.is_empty() => Some(data.shelf.len()),
-            _ => None,
+            ExpandedTab::Tasks if wgt < 0.3 && data.open_tasks > 0 => true,
+            ExpandedTab::Shelf if wgt < 0.3 && !data.shelf.is_empty() => true,
+            _ => false,
         };
-        if badge.is_some() {
-            d2d.fill_circle(r.cx() + 7.0, r.y + 6.0, 3.0, SKY);
+        if badge {
+            d2d.fill_circle(r.cx() + 8.0, r.y + 6.0, 3.2, rgba(8, 10, 18, 1.0));
+            d2d.fill_circle(r.cx() + 8.0, r.y + 6.0, 2.6, SKY);
         }
         hits.push(r, UiAction::SelectTab(tab));
     }
 
     let by_btn = track_y + track_h * 0.5;
-    let bx0 = x + w - pad - 13.0;
-    icon_button(d2d, hits, bx0, by_btn, 13.0, false, UiAction::Collapse, |d, cx, cy, c| draw_icon_chevron_up(d, cx, cy, 5.5, c));
-    icon_button(d2d, hits, bx0 - 32.0, by_btn, 13.0, sm.pinned_open, UiAction::TogglePin, |d, cx, cy, c| draw_icon_pin(d, cx, cy, 5.5, c, false));
-    let in_settings = sm.active_tab == ExpandedTab::Settings;
+    let bx0 = x + w - pad - 14.0;
+    icon_button(d2d, hits, bx0, by_btn, 14.0, false, UiAction::Collapse, |d, cx, cy, c| draw_icon_chevron_up(d, cx, cy, 5.5, c));
+    icon_button(d2d, hits, bx0 - 34.0, by_btn, 14.0, sm.pinned_open, UiAction::TogglePin, |d, cx, cy, c| draw_icon_pin(d, cx, cy, 5.5, c, false));
     icon_button(
         d2d,
         hits,
-        bx0 - 64.0,
+        bx0 - 68.0,
         by_btn,
-        13.0,
+        14.0,
         in_settings,
         if in_settings { UiAction::SelectTab(ExpandedTab::Today) } else { UiAction::SelectTab(ExpandedTab::Settings) },
         |d, cx, cy, c| draw_icon_gear(d, cx, cy, 5.8, c),
@@ -1085,39 +1218,86 @@ fn draw_expanded(
 
 // ---- Home ----------------------------------------------------------------
 
-fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
-    // Search
-    let sr = Rect::new(b.x, b.y, b.w, 32.0);
-    let focused = data.focused_input == Some(0);
-    let placeholder = if focused { "Search the web · try 12*8, 5 km to mi, 20 usd to eur, t 20m, open notepad" } else { "Search the web" };
-    text_input(d2d, hits, sr, data.search_text, placeholder, focused, 0, 34.0);
-    draw_icon_search(d2d, sr.x + 18.0, sr.cy(), 5.8, if focused { SKY } else { TEXT_MUTED });
-    if !focused && data.search_text.is_empty() {
-        d2d.draw_text("Ctrl+Alt+Space", sr.x + sr.w - 120.0, sr.y, 106.0, sr.h, TEXT_MUTED, &d2d.font_tiny, 2);
+fn greeting() -> &'static str {
+    match local_now().wHour {
+        5..=11 => "Good morning",
+        12..=16 => "Good afternoon",
+        17..=21 => "Good evening",
+        _ => "Good night",
     }
+}
 
-    let top = b.y + 42.0;
-    let hgt = b.h - 42.0;
+/// A small progress ring with a value and caption beside it.
+fn stat_ring(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, frac: f32, col: D2D1_COLOR_F, value: &str, label: &str, action: UiAction) {
+    let hov = hits.hovered(r);
+    if hov {
+        d2d.fill_round_rect(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0, 12.0, rgba(255, 255, 255, 0.06));
+    }
+    let rc = (r.x + 17.0, r.cy());
+    d2d.draw_circle(rc.0, rc.1, 14.0, rgba(255, 255, 255, 0.10), 3.6);
+    d2d.draw_arc_ring(rc.0, rc.1, 14.0, -90.0, frac.clamp(0.0, 1.0) * 360.0, col, 3.6);
+    if frac > 0.02 {
+        d2d.fill_glow(rc.0, rc.1, 20.0, 20.0, with_alpha(col, 0.18));
+    }
+    d2d.draw_text(value, r.x + 38.0, r.y + 2.0, r.w - 38.0, 18.0, TEXT_PRIMARY, &d2d.font_semibold, 0);
+    d2d.draw_text(label, r.x + 38.0, r.y + 19.0, r.w - 38.0, 14.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    hits.push(r, action);
+}
+
+fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+    // ---- Top row: search + greeting/clock ----
+    let clock_w = 150.0;
+    let sr = Rect::new(b.x, b.y, b.w - clock_w - 12.0, 36.0);
+    let focused = data.focused_input == Some(0);
+    let placeholder = if focused { "Search · 12*8, 5 km to mi, 20 usd to eur, t 20m, open notepad" } else { "Search the web" };
+    text_input(d2d, hits, sr, data.search_text, placeholder, focused, 0, 38.0);
+    draw_icon_search(d2d, sr.x + 20.0, sr.cy(), 6.0, if focused { SKY } else { TEXT_MUTED });
+    if !focused && data.search_text.is_empty() {
+        d2d.draw_text("Ctrl+Alt+Space", sr.x + sr.w - 112.0, sr.y, 98.0, sr.h, TEXT_MUTED, &d2d.font_tiny, 2);
+    }
+    let cr = Rect::new(b.x + b.w - clock_w, b.y - 1.0, clock_w, 38.0);
+    d2d.draw_text(&clock_hhmm(), cr.x, cr.y, cr.w, 22.0, TEXT_PRIMARY, &d2d.font_title, 2);
+    d2d.draw_text(&format!("{} · {}", greeting(), long_date()), cr.x - 70.0, cr.y + 21.0, cr.w + 70.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 2);
+
+    let top = b.y + 46.0;
+    let hgt = b.h - 46.0;
     let gap = 10.0;
-    let left = Rect::new(b.x, top, (b.w - gap) * 0.48, hgt);
+    let left = Rect::new(b.x, top, (b.w - gap) * 0.46, hgt);
     let right = Rect::new(left.x + left.w + gap, top, b.w - left.w - gap, hgt);
 
-    // Left: now playing, or a big clock when nothing plays.
+    // ---- Left: now playing (cover bleeds in from the right edge), or the day ----
     card(d2d, left);
     if data.media.has_track() {
-        let art = Rect::new(left.x + 14.0, left.y + 14.0, 72.0, 72.0);
-        if data.art.is_some() {
-            d2d.fill_glow(art.cx(), art.cy(), 90.0, 70.0, with_alpha(data.accent(), 0.22));
+        if let Some(bmp) = data.art {
+            let bw = (left.h * 1.25).min(left.w);
+            d2d.draw_bitmap_rounded(bmp, left.x + left.w - bw, left.y, bw, left.h, 20.0, 0.30);
+            if let Ok(g) = d2d.linear_gradient_xy((left.x + left.w - bw, 0.0), (left.x + left.w, 0.0), rgba(6, 7, 14, 1.0), rgba(6, 7, 14, 0.0)) {
+                let rr = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT {
+                    rect: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+                        left: left.x + left.w - bw,
+                        top: left.y,
+                        right: left.x + left.w,
+                        bottom: left.y + left.h,
+                    },
+                    radiusX: 20.0,
+                    radiusY: 20.0,
+                };
+                unsafe { d2d.target.FillRoundedRectangle(&rr, &g) };
+            }
+            card(d2d, left);
         }
-        draw_art(d2d, data, art, 12.0);
+        let art = Rect::new(left.x + 14.0, left.y + 14.0, 64.0, 64.0);
+        d2d.fill_glow(art.cx(), art.cy() + 4.0, 70.0, 56.0, with_alpha(data.accent(), 0.30));
+        draw_art(d2d, data, art, 14.0);
         hits.push(art, UiAction::SelectTab(ExpandedTab::Media));
         let tx = art.x + art.w + 12.0;
         let tw = left.x + left.w - tx - 12.0;
-        d2d.draw_text(&data.media.source_name, tx, art.y + 2.0, tw, 16.0, data.accent(), &d2d.font_tiny, 0);
-        d2d.draw_text(&data.media.title, tx, art.y + 18.0, tw, 22.0, TEXT_PRIMARY, &d2d.font_bold, 0);
-        d2d.draw_text(&data.media.artist, tx, art.y + 40.0, tw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
+        d2d.draw_text(&data.media.source_name, tx, art.y + 1.0, tw, 14.0, data.accent(), &d2d.font_tiny, 0);
+        draw_swap_text(d2d, data, &data.media.title, data.prev_title, tx, art.y + 15.0, tw, 22.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+        draw_swap_text(d2d, data, &data.media.artist, data.prev_artist, tx, art.y + 38.0, tw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
+        draw_spectrum(d2d, tx, art.y + 64.0, 5, 3.0, 2.6, 12.0, data.anim_t, data.media.is_playing, data.accent());
 
-        let sl = Rect::new(left.x + 14.0, art.y + art.h + 14.0, left.w - 28.0, 10.0);
+        let sl = Rect::new(left.x + 16.0, art.y + art.h + 16.0, left.w - 32.0, 10.0);
         let pos = data.media.live_position_secs();
         let dur = data.media.duration_secs;
         if dur > 0.0 {
@@ -1126,31 +1306,32 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
         }
         let cy = sl.y + 40.0;
         let mid = left.cx();
-        icon_button(d2d, hits, mid - 46.0, cy, 15.0, false, UiAction::MediaPrev, |d, x, y, c| draw_icon_prev(d, x, y, 6.0, c));
-        let play = Rect::new(mid - 18.0, cy - 18.0, 36.0, 36.0);
-        d2d.fill_circle(play.cx(), play.cy(), 18.0, if hits.hovered(play) { rgba(255, 255, 255, 1.0) } else { PILL_WHITE });
+        icon_button(d2d, hits, mid - 48.0, cy, 16.0, false, UiAction::MediaPrev, |d, x, y, c| draw_icon_prev(d, x, y, 6.0, c));
+        let play = Rect::new(mid - 20.0, cy - 20.0, 40.0, 40.0);
+        d2d.fill_glow(play.cx(), play.cy() + 3.0, 34.0, 28.0, with_alpha(data.accent(), 0.32));
+        d2d.fill_circle(play.cx(), play.cy(), 20.0, if hits.hovered(play) { rgba(255, 255, 255, 1.0) } else { PILL_WHITE });
         if data.media.is_playing {
-            draw_icon_pause(d2d, play.cx(), play.cy(), 7.0, ICON_ON_WHITE);
+            draw_icon_pause(d2d, play.cx(), play.cy(), 7.5, ICON_ON_WHITE);
         } else {
-            draw_icon_play(d2d, play.cx() + 1.0, play.cy(), 7.0, ICON_ON_WHITE);
+            draw_icon_play(d2d, play.cx() + 1.0, play.cy(), 7.5, ICON_ON_WHITE);
         }
         hits.push(play, UiAction::MediaTogglePlay);
-        icon_button(d2d, hits, mid + 46.0, cy, 15.0, false, UiAction::MediaNext, |d, x, y, c| draw_icon_next(d, x, y, 6.0, c));
+        icon_button(d2d, hits, mid + 48.0, cy, 16.0, false, UiAction::MediaNext, |d, x, y, c| draw_icon_next(d, x, y, 6.0, c));
     } else {
-        d2d.draw_text(&clock_hhmm(), left.x + 18.0, left.y + 22.0, left.w - 36.0, 44.0, TEXT_PRIMARY, &d2d.font_hero, 0);
-        d2d.draw_text(&long_date(), left.x + 18.0, left.y + 66.0, left.w - 36.0, 20.0, TEXT_SECONDARY, &d2d.font_small, 0);
-        // Day progress
         let t = local_now();
         let frac = (t.wHour as f32 * 60.0 + t.wMinute as f32) / 1440.0;
-        let pr = Rect::new(left.x + 18.0, left.y + 100.0, left.w - 36.0, 6.0);
-        d2d.fill_round_rect(pr.x, pr.y, pr.w, pr.h, 3.0, TRACK_BG);
-        d2d.fill_round_rect(pr.x, pr.y, pr.w * frac, pr.h, 3.0, with_alpha(SKY, 0.8));
+        d2d.fill_glow(left.x + 50.0, left.y + 52.0, 110.0, 90.0, with_alpha(SKY, 0.10));
+        d2d.draw_text(&clock_hhmm(), left.x + 18.0, left.y + 18.0, left.w - 36.0, 50.0, TEXT_PRIMARY, &d2d.font_hero, 0);
+        d2d.draw_text(&long_date(), left.x + 18.0, left.y + 70.0, left.w - 36.0, 20.0, TEXT_SECONDARY, &d2d.font_small, 0);
+        let pr = Rect::new(left.x + 18.0, left.y + 106.0, left.w - 36.0, 6.0);
+        d2d.fill_round_rect(pr.x, pr.y, pr.w, pr.h, 3.0, rgba(255, 255, 255, 0.10));
+        d2d.fill_round_rect_diag(pr.x, pr.y, (pr.w * frac).max(6.0), pr.h, 3.0, SKY, VIOLET);
         d2d.draw_text(&format!("{}% of the day", (frac * 100.0) as u32), left.x + 18.0, pr.y + 10.0, left.w - 36.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
-        d2d.draw_text("Play something and it shows up here", left.x + 18.0, left.y + left.h - 34.0, left.w - 36.0, 18.0, TEXT_MUTED, &d2d.font_tiny, 0);
+        d2d.draw_text("Play something and it lands here", left.x + 18.0, left.y + left.h - 34.0, left.w - 36.0, 18.0, TEXT_MUTED, &d2d.font_tiny, 0);
     }
 
-    // Right top: today summary
-    let rt = Rect::new(right.x, right.y, right.w, 112.0);
+    // ---- Right top: week strip + what's next ----
+    let rt = Rect::new(right.x, right.y, right.w, 86.0);
     card(d2d, rt);
     let t = local_now();
     let wd = ((t.wDayOfWeek as usize) + 6) % 7; // Monday = 0
@@ -1159,70 +1340,66 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
     for (i, d) in days.iter().enumerate() {
         let cx = rt.x + 12.0 + i as f32 * cell;
         if i == wd {
-            d2d.fill_round_rect(cx + 3.0, rt.y + 10.0, cell - 6.0, 22.0, 11.0, PILL_WHITE);
+            d2d.fill_glow(cx + cell * 0.5, rt.y + 21.0, 22.0, 18.0, with_alpha(VIOLET, 0.35));
+            d2d.fill_round_rect_v(cx + 4.0, rt.y + 10.0, cell - 8.0, 22.0, 11.0, rgba(255, 255, 255, 1.0), rgba(222, 226, 246, 1.0));
         }
         d2d.draw_text(d, cx, rt.y + 10.0, cell, 22.0, if i == wd { ICON_ON_WHITE } else { TEXT_MUTED }, &d2d.font_semibold, 1);
     }
-    let row_y = rt.y + 42.0;
+    let row_y = rt.y + 44.0;
     if let Some(task) = data.next_task {
-        d2d.fill_round_rect(rt.x + 12.0, row_y, 64.0, 22.0, 11.0, with_alpha(SKY, 0.16));
-        d2d.draw_text(&task.due_text(), rt.x + 12.0, row_y, 64.0, 22.0, SKY, &d2d.font_semibold, 1);
-        d2d.draw_text(&task.title, rt.x + 84.0, row_y, rt.w - 96.0, 22.0, TEXT_PRIMARY, &d2d.font_small, 0);
+        d2d.fill_round_rect_v(rt.x + 12.0, row_y, 62.0, 24.0, 12.0, with_alpha(SKY, 0.30), with_alpha(SKY, 0.14));
+        d2d.draw_text(&task.due_text(), rt.x + 12.0, row_y, 62.0, 24.0, lighten(SKY, 0.3), &d2d.font_semibold, 1);
+        d2d.draw_text(&task.title, rt.x + 84.0, row_y, rt.w - 96.0, 24.0, TEXT_PRIMARY, &d2d.font_small, 0);
     } else {
-        d2d.draw_text("Nothing scheduled — enjoy the day", rt.x + 14.0, row_y, rt.w - 28.0, 22.0, TEXT_SECONDARY, &d2d.font_small, 0);
-    }
-    // Mini stats row
-    let sy = rt.y + 76.0;
-    let stat_w = (rt.w - 24.0) / 3.0;
-    let water_pct = (data.water.taken_ml as f32 / data.water.goal_ml.max(1) as f32 * 100.0).round() as u32;
-    let focus_stat = match live_timer(data.timer, data.quick) {
-        Some(t) => (t.formatted_remaining(), if t.quick { "timer" } else { "focusing" }),
-        None if data.stopwatch.running => (format_clock(data.stopwatch.elapsed()), "stopwatch"),
-        None => (format!("{}m", data.timer.focus_secs / 60), "focus"),
-    };
-    let stats: [(String, &str, D2D1_COLOR_F, UiAction); 3] = [
-        (format!("{}", data.open_tasks), "tasks left", EMERALD, UiAction::SelectTab(ExpandedTab::Tasks)),
-        (format!("{water_pct}%"), "hydrated", WATER_CYAN, UiAction::SelectTab(ExpandedTab::Water)),
-        (focus_stat.0, focus_stat.1, SKY, UiAction::SelectTab(ExpandedTab::Timer)),
-    ];
-    for (i, (v, l, c, a)) in stats.iter().enumerate() {
-        let r = Rect::new(rt.x + 12.0 + i as f32 * stat_w, sy, stat_w - 4.0, 28.0);
-        if hits.hovered(r) {
-            d2d.fill_round_rect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, 8.0, rgba(255, 255, 255, 0.05));
-        }
-        d2d.draw_text(v, r.x + 2.0, r.y, 60.0, 16.0, *c, &d2d.font_semibold, 0);
-        d2d.draw_text(l, r.x + 2.0, r.y + 14.0, r.w, 14.0, TEXT_MUTED, &d2d.font_tiny, 0);
-        hits.push(r, *a);
+        d2d.draw_text("Nothing scheduled — enjoy the day", rt.x + 14.0, row_y, rt.w - 28.0, 24.0, TEXT_SECONDARY, &d2d.font_small, 0);
     }
 
-    // Right bottom: quick launch
-    let rb = Rect::new(right.x, rt.y + rt.h + 10.0, right.w, right.h - rt.h - 10.0);
+    // ---- Right middle: three live gauges ----
+    let rg = Rect::new(right.x, rt.y + rt.h + 8.0, right.w, 58.0);
+    card(d2d, rg);
+    let water_frac = data.water.taken_ml as f32 / data.water.goal_ml.max(1) as f32;
+    let total = (data.open_tasks + data.done_tasks).max(1);
+    let (focus_val, focus_lbl, focus_frac) = match live_timer(data.timer, data.quick) {
+        Some(t) => (t.formatted_remaining(), if t.quick { "timer" } else { "focusing" }, 1.0 - t.progress()),
+        None if data.stopwatch.running => (format_clock(data.stopwatch.elapsed()), "stopwatch", (data.stopwatch.elapsed().as_secs_f32() % 60.0) / 60.0),
+        None => (format!("{}m", data.timer.focus_secs / 60), "focus", 0.0),
+    };
+    let cw = (rg.w - 16.0) / 3.0;
+    let cells: [(f32, D2D1_COLOR_F, String, &str, UiAction); 3] = [
+        (data.done_tasks as f32 / total as f32, EMERALD, format!("{}", data.open_tasks), "tasks left", UiAction::SelectTab(ExpandedTab::Tasks)),
+        (water_frac, WATER_CYAN, format!("{}%", (water_frac * 100.0).round() as u32), "hydrated", UiAction::SelectTab(ExpandedTab::Water)),
+        (focus_frac, SKY, focus_val, focus_lbl, UiAction::SelectTab(ExpandedTab::Timer)),
+    ];
+    for (i, (f, c, v, l, a)) in cells.iter().enumerate() {
+        stat_ring(d2d, hits, Rect::new(rg.x + 10.0 + i as f32 * cw, rg.y + 12.0, cw - 8.0, 34.0), *f, *c, v, l, *a);
+    }
+
+    // ---- Right bottom: quick launch ----
+    let rb = Rect::new(right.x, rg.y + rg.h + 8.0, right.w, right.y + right.h - (rg.y + rg.h + 8.0));
     card(d2d, rb);
     if data.focused_input == Some(2) {
         let ir = Rect::new(rb.x + 10.0, rb.cy() - 15.0, rb.w - 20.0, 30.0);
         text_input(d2d, hits, ir, data.app_input, "App path, URL or folder — Enter to pin", true, 2, 14.0);
     } else {
-        d2d.draw_text("Quick launch", rb.x + 14.0, rb.y + 6.0, rb.w - 28.0, 18.0, TEXT_MUTED, &d2d.font_tiny, 0);
-        let chip_y = rb.y + 28.0;
-        let mut cx = rb.x + 12.0;
-        let max_x = rb.x + rb.w - 12.0;
+        let chip_y = rb.cy() - 16.0;
+        let mut cx = rb.x + 10.0;
+        let max_x = rb.x + rb.w - 10.0;
         for (i, sc) in data.shortcuts.iter().enumerate() {
             let label_w = d2d.measure_text(&sc.name, &d2d.font_small).min(110.0);
-            let cw = label_w + 40.0;
-            if cx + cw > max_x - 34.0 {
+            let cw = label_w + 42.0;
+            if cx + cw > max_x - 38.0 {
                 break;
             }
-            let r = Rect::new(cx, chip_y, cw, 30.0);
+            let r = Rect::new(cx, chip_y, cw, 32.0);
             let hov = hits.hovered(r);
-            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 15.0, if hov { SURFACE_HOVER } else { TRACK_BG });
+            glass(d2d, r, 16.0, if hov { 2.0 } else { 1.2 });
             let mono = name_color(&sc.name);
-            d2d.fill_circle(r.x + 15.0, r.cy(), 9.0, mono);
+            d2d.fill_circle(r.x + 16.0, r.cy(), 10.0, mono);
             let initial: String = sc.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            d2d.draw_text(&initial, r.x + 6.0, r.y, 18.0, r.h, ICON_ON_WHITE, &d2d.font_semibold, 1);
-            d2d.draw_text(&sc.name, r.x + 29.0, r.y, label_w + 6.0, r.h, TEXT_PRIMARY, &d2d.font_small, 0);
+            d2d.draw_text(&initial, r.x + 6.0, r.y, 20.0, r.h, ICON_ON_WHITE, &d2d.font_semibold, 1);
+            d2d.draw_text(&sc.name, r.x + 31.0, r.y, label_w + 6.0, r.h, TEXT_PRIMARY, &d2d.font_small, 0);
             hits.push(r, UiAction::LaunchShortcut(i));
             if hov {
-                // Remove affordance
                 let xr = Rect::new(r.x + r.w - 12.0, r.y - 4.0, 14.0, 14.0);
                 d2d.fill_circle(xr.cx(), xr.cy(), 7.0, rgba(60, 60, 66, 1.0));
                 draw_icon_x(d2d, xr.cx(), xr.cy(), 2.6, TEXT_PRIMARY);
@@ -1230,12 +1407,15 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
             }
             cx += cw + 8.0;
         }
-        icon_button(d2d, hits, max_x - 15.0, chip_y + 15.0, 15.0, false, UiAction::FocusInput(2), |d, x, y, c| draw_icon_plus(d, x, y, 5.5, c));
+        if data.shortcuts.is_empty() {
+            d2d.draw_text("Pin apps, folders and links here", rb.x + 14.0, rb.y, rb.w - 60.0, rb.h, TEXT_MUTED, &d2d.font_small, 0);
+        }
+        icon_button(d2d, hits, max_x - 16.0, rb.cy(), 16.0, false, UiAction::FocusInput(2), |d, x, y, c| draw_icon_plus(d, x, y, 5.5, c));
     }
 
     // Command result floats over the cards, drawn last so it also wins hit-testing.
     if let Some(cmd) = data.command {
-        draw_command_row(d2d, cmd, Rect::new(b.x, b.y + 36.0, b.w, 44.0), hits);
+        draw_command_row(d2d, cmd, Rect::new(b.x, b.y + 42.0, b.w, 44.0), hits);
     }
 }
 
@@ -1302,7 +1482,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     let accent = data.accent();
     // Cover + transport block: a fixed 136 DIP tall row; the lyrics drawer hangs below it.
     let art = Rect::new(b.x, b.y, 136.0, 136.0);
-    d2d.fill_glow(art.cx(), art.cy() + 8.0, 160.0, 110.0, with_alpha(accent, 0.20));
+    d2d.fill_glow(art.cx(), art.cy() + 10.0, 150.0, 120.0, with_alpha(accent, 0.38));
     draw_art(d2d, data, art, 22.0);
 
     let rx = art.x + art.w + 20.0;
@@ -1322,6 +1502,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         hits.push(chip, UiAction::MediaCycleSource);
     }
 
+    draw_spectrum(d2d, rx + rw - 34.0, b.y + 10.0, 6, 3.0, 2.6, 14.0, data.anim_t, m.is_playing, accent);
     let title = if m.title.is_empty() { "Unknown title" } else { &m.title };
     draw_swap_text(d2d, data, title, data.prev_title, rx, b.y + 24.0, rw, 26.0, TEXT_PRIMARY, &d2d.font_title, 0);
     let join = |artist: &str, album: &str| match (artist.is_empty(), album.is_empty()) {
@@ -1503,7 +1684,7 @@ fn draw_timer_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
 
 /// Big progress ring in the left card; shared by the countdown and stopwatch modes.
 fn draw_ring_card(d2d: &D2dRenderer, left: Rect, frac: f32, col: D2D1_COLOR_F, dot: bool) -> (f32, f32, f32) {
-    card(d2d, left);
+    card_tinted(d2d, left, col, 0.16);
     let rc = (left.cx(), left.cy());
     let rad = (left.h * 0.5 - 22.0).min(96.0);
     d2d.draw_circle(rc.0, rc.1, rad, rgba(255, 255, 255, 0.08), 8.0);
@@ -1643,7 +1824,7 @@ fn draw_stopwatch(d2d: &D2dRenderer, sw: &Stopwatch, left: Rect, body: Rect, hit
 fn draw_water_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let wtr = data.water;
     let left = Rect::new(b.x, b.y, 240.0, b.h);
-    card(d2d, left);
+    card_tinted(d2d, left, WATER_CYAN, 0.16);
     let ratio = (wtr.taken_ml as f32 / wtr.goal_ml.max(1) as f32).clamp(0.0, 1.0);
 
     // Glass with animated water surface
@@ -1864,7 +2045,7 @@ fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mu
 
     if has_dc {
         let dr = Rect::new(b.x, mr.y + mr.h + 8.0, b.w, 44.0);
-        d2d.fill_round_rect(dr.x, dr.y, dr.w, dr.h, 16.0, with_alpha(DISCORD_BLURPLE, 0.16));
+        card_tinted(d2d, dr, DISCORD_BLURPLE, 0.30);
         d2d.fill_circle(dr.x + 22.0, dr.cy(), 6.0, if data.discord.in_call { EMERALD } else { DISCORD_BLURPLE });
         let status = if data.discord.in_call { "Discord · In voice" } else { "Discord · Not in a call" };
         d2d.draw_text(status, dr.x + 36.0, dr.y, 220.0, dr.h, TEXT_PRIMARY, &d2d.font_semibold, 0);

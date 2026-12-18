@@ -26,7 +26,7 @@ use crate::ui::shell::{draw_shell, expanded_height_for, ShellData, UiHitMap};
 use crate::ui::theme::{rgba, SKY};
 
 fn settle(sm: &mut NotchStateMachine) {
-    for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius, &mut sm.tab_fade] {
+    for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius, &mut sm.tab_fade, &mut sm.tab_pos] {
         s.value = s.target;
         s.velocity = 0.0;
     }

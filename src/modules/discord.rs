@@ -2,17 +2,20 @@
 //!
 //! A background thread checks whether Discord is running and whether it holds
 //! an *active microphone capture session* — a reliable signal that the user is
-//! in a voice call. Mute/deafen are performed by sending the user's Discord
-//! keybinds (configured in Discord → Settings → Keybinds).
+//! in a voice call. Mute/deafen act on Windows audio directly (no Discord
+//! keybinds needed, and the state shown is read back from the real devices):
+//! Mute silences the default communications microphone, Deafen additionally
+//! mutes Discord's own output.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows::core::Interface;
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eCapture, eCommunications, eConsole, AudioSessionStateActive, IAudioSessionControl2,
-    IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eCapture, eCommunications, eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired,
+    IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -20,11 +23,6 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-    VK_CONTROL, VK_LWIN, VK_MENU, VK_SHIFT,
-};
-
 use crate::config::AppConfig;
 
 #[derive(Debug, Clone, Default)]
@@ -96,56 +94,75 @@ fn has_active_capture(en: &IMMDeviceEnumerator, pids: &[u32]) -> bool {
     false
 }
 
-pub fn send_hotkey_combo(combo: &str) -> bool {
-    let mut vks = Vec::new();
-    for p in combo.split('+').map(str::trim).filter(|s| !s.is_empty()) {
-        let vk = match p.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => VK_CONTROL,
-            "shift" => VK_SHIFT,
-            "alt" => VK_MENU,
-            "win" => VK_LWIN,
-            s if s.len() == 1 && s.as_bytes()[0].is_ascii_alphanumeric() => {
-                VIRTUAL_KEY(s.as_bytes()[0].to_ascii_uppercase() as u16)
-            }
-            s if s.starts_with('f') && s[1..].parse::<u16>().map(|n| (1..=24).contains(&n)).unwrap_or(false) => {
-                VIRTUAL_KEY(0x70 + s[1..].parse::<u16>().unwrap_or(1) - 1)
-            }
-            _ => return false,
-        };
-        vks.push(vk);
+fn enumerator() -> Option<IMMDeviceEnumerator> {
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok() }
+}
+
+/// The default communications microphone's endpoint volume.
+fn mic_endpoint(en: &IMMDeviceEnumerator) -> Option<IAudioEndpointVolume> {
+    unsafe {
+        let dev = en
+            .GetDefaultAudioEndpoint(eCapture, eCommunications)
+            .or_else(|_| en.GetDefaultAudioEndpoint(eCapture, eConsole))
+            .ok()?;
+        dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()
     }
-    if vks.is_empty() {
-        return false;
+}
+
+fn mic_muted(en: &IMMDeviceEnumerator) -> Option<bool> {
+    let ep = mic_endpoint(en)?;
+    unsafe { ep.GetMute().ok().map(|b| b.as_bool()) }
+}
+
+fn set_mic_muted(en: &IMMDeviceEnumerator, mute: bool) -> bool {
+    mic_endpoint(en).map(|ep| unsafe { ep.SetMute(mute, std::ptr::null()).is_ok() }).unwrap_or(false)
+}
+
+/// Mutes (or reads) every Discord playback session on the default output.
+/// Returns whether all found sessions are muted, or None when Discord has no session.
+fn discord_output(en: &IMMDeviceEnumerator, set: Option<bool>) -> Option<bool> {
+    let pids = discord_pids();
+    if pids.is_empty() {
+        return None;
     }
-    let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
-                ..Default::default()
-            },
-        },
-    };
-    let mut inputs: Vec<INPUT> = vks.iter().map(|&vk| key(vk, false)).collect();
-    inputs.extend(vks.iter().rev().map(|&vk| key(vk, true)));
-    unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) as usize == inputs.len() }
+    let mut found = false;
+    let mut all_muted = true;
+    unsafe {
+        let dev = en.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let mgr = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).ok()?;
+        let list = mgr.GetSessionEnumerator().ok()?;
+        for i in 0..list.GetCount().unwrap_or(0) {
+            let Ok(ctrl) = list.GetSession(i) else { continue };
+            if ctrl.GetState().map(|s| s == AudioSessionStateExpired).unwrap_or(false) {
+                continue;
+            }
+            let Ok(c2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
+            if !pids.contains(&c2.GetProcessId().unwrap_or(0)) {
+                continue;
+            }
+            let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() else { continue };
+            found = true;
+            if let Some(m) = set {
+                let _ = vol.SetMute(m, std::ptr::null());
+            }
+            if !vol.GetMute().map(|b| b.as_bool()).unwrap_or(false) {
+                all_muted = false;
+            }
+        }
+    }
+    found.then_some(all_muted)
 }
 
 pub struct DiscordController {
     pub state: Arc<Mutex<DiscordVoiceState>>,
     stop_flag: Arc<AtomicBool>,
-    mute_hotkey: String,
-    deafen_hotkey: String,
 }
 
 impl DiscordController {
-    pub fn new(cfg: &AppConfig) -> Self {
+    pub fn new(_cfg: &AppConfig) -> Self {
         Self {
             state: Arc::new(Mutex::new(DiscordVoiceState::default())),
             stop_flag: Arc::new(AtomicBool::new(false)),
-            mute_hotkey: cfg.discord_mute_hotkey.clone(),
-            deafen_hotkey: cfg.discord_deafen_hotkey.clone(),
         }
     }
 
@@ -158,22 +175,21 @@ impl DiscordController {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 }
-                let en: Option<IMMDeviceEnumerator> =
-                    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok() };
+                let en = enumerator();
                 while !stop.load(Ordering::Relaxed) {
                     let pids = discord_pids();
                     let running = !pids.is_empty();
                     let in_call = running && en.as_ref().map(|e| has_active_capture(e, &pids)).unwrap_or(false);
+                    // Mute state comes from the real devices, so it also follows changes made elsewhere.
+                    let muted = en.as_ref().and_then(mic_muted).unwrap_or(false);
+                    let deaf = running && en.as_ref().and_then(|e| discord_output(e, None)).unwrap_or(false);
                     if let Ok(mut g) = st.lock() {
                         g.discord_running = running;
-                        if g.in_call && !in_call {
-                            // Call ended: our guessed toggle state no longer applies.
-                            g.muted = false;
-                            g.deafened = false;
-                        }
                         g.in_call = in_call;
+                        g.muted = muted;
+                        g.deafened = deaf;
                     }
-                    std::thread::sleep(Duration::from_secs(3));
+                    std::thread::sleep(Duration::from_millis(1500));
                 }
             })
             .ok();
@@ -188,19 +204,32 @@ impl DiscordController {
     }
 
     pub fn toggle_mute(&self) {
-        if send_hotkey_combo(&self.mute_hotkey) {
-            if let Ok(mut g) = self.state.lock() {
-                g.muted = !g.muted;
+        let Some(en) = enumerator() else { return };
+        let now = mic_muted(&en).unwrap_or(false);
+        // Un-muting while deafened would leave you listening-deaf, so lift both together.
+        if now {
+            let _ = discord_output(&en, Some(false));
+        }
+        let ok = set_mic_muted(&en, !now);
+        if let Ok(mut g) = self.state.lock() {
+            if ok {
+                g.muted = !now;
+            }
+            if now {
+                g.deafened = false;
             }
         }
     }
 
     pub fn toggle_deafen(&self) {
-        if send_hotkey_combo(&self.deafen_hotkey) {
-            if let Ok(mut g) = self.state.lock() {
-                g.deafened = !g.deafened;
-                g.muted = g.deafened;
-            }
+        let Some(en) = enumerator() else { return };
+        let deaf = discord_output(&en, None).unwrap_or(false);
+        let next = !deaf;
+        let found = discord_output(&en, Some(next)).is_some();
+        let _ = set_mic_muted(&en, next);
+        if let Ok(mut g) = self.state.lock() {
+            g.deafened = next && found;
+            g.muted = next;
         }
     }
 }
