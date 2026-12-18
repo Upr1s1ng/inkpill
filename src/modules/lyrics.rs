@@ -160,7 +160,7 @@ pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
 fn cache_path(track_key: &str) -> PathBuf {
     let dir = app_data_dir().join("lyrics_cache");
     let _ = fs::create_dir_all(&dir);
-    let mut hash: u64 = 14695981039346656037 ^ 0x2; // v2: artist-checked lyrics only
+    let mut hash: u64 = 14695981039346656037 ^ 0x3; // v2: artist-checked lyrics only
     for b in track_key.as_bytes() {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(1099511628211);
@@ -410,7 +410,7 @@ fn best_lrclib(key: &str, body: &str, duration: f64, artist: &str) -> Option<(St
             }
         }
         let d = if let JsonVal::Obj(m) = it { m.get("duration").and_then(JsonVal::as_f64).unwrap_or(0.0) } else { 0.0 };
-        if duration >= 1.0 && d > 0.0 && (d - duration).abs() > 10.0 {
+        if duration >= 1.0 && d > 0.0 && (d - duration).abs() > 3.5 {
             continue;
         }
         let score = (if res.synced.is_empty() { 1000.0 } else { 0.0 })
@@ -447,7 +447,7 @@ fn netease(key: &str, title: &str, artist: &str, duration: f64) -> Option<(Strin
             }
         }
         let dur = m.get("duration").and_then(JsonVal::as_f64).unwrap_or(0.0) / 1000.0;
-        if duration >= 1.0 && dur > 0.0 && (dur - duration).abs() > 8.0 {
+        if duration >= 1.0 && dur > 0.0 && (dur - duration).abs() > 3.5 {
             continue;
         }
         let Some(id) = m.get("id").and_then(JsonVal::as_f64) else { continue };
