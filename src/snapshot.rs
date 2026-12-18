@@ -53,7 +53,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     let dpi = 144.0f32;
     let scale = dpi / 96.0;
     let cw = cfg.expanded_width + 48.0;
-    let ch = cfg.expanded_height + 90.0 + cfg.top_margin_px + 24.0;
+    let ch = cfg.expanded_height + 172.0 + cfg.top_margin_px + 24.0;
     let (d2d, bmp, wic) = D2dRenderer::new_offscreen((cw * scale) as u32, (ch * scale) as u32, dpi)?;
 
     let art = fake_art();
@@ -95,6 +95,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         AppAudioSession { pid: 3, name: "Chrome".into(), volume: 0.3, muted: true },
     ];
     let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into() };
+    let update = crate::modules::updater::UpdateState { status: crate::modules::updater::UpStatus::Available("0.2.0".into()) };
     let discord = DiscordVoiceState { discord_running: true, in_call: true, muted: false, deafened: false, rpc: crate::modules::discord::RpcStatus::Ready };
     let shortcuts = vec![AppShortcut { id: 1, name: "Terminal".into(), target: "wt.exe".into() }, AppShortcut { id: 2, name: "Notepad".into(), target: "notepad.exe".into() }];
     let shelf = vec![ShelfItem { path: "C:\\a.pdf".into(), name: "Quarterly report.pdf".into(), size_label: "2.4 MB".into() }, ShelfItem { path: "C:\\b.png".into(), name: "screenshot-2026-12-16.png".into(), size_label: "812 KB".into() }];
@@ -147,6 +148,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             app_sessions: &sessions,
             discord: &discord,
             spotify: &spotify,
+            update: &update,
             search_text: cmd_text.unwrap_or(""),
             task_input: "",
             app_input: "",

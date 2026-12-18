@@ -57,6 +57,8 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 1. Download `notch.exe` (or the zip) from **[Releases](https://github.com/Upr1s1ng/notch/releases)**.
 2. Run it. Notch sits at the top of the screen; right-click the island or the tray icon for *Start with Windows* and *Quit*.
 
+**Updating.** After the first install Notch updates itself: *Settings → Updates* checks the latest GitHub Release (automatically every 12 h unless you turn *Auto-check* off) and **Install & restart** downloads `notch.exe`, verifies it against the release's `SHA256SUMS.txt`, swaps it in and relaunches. Nothing installs without your click. Store (MSIX) installs update through the Store.
+
 **Windows SmartScreen / Smart App Control.** Builds are not signed with a paid certificate unless the release says so. If Windows shows *"Windows protected your PC"* click **More info → Run anyway**. If *Smart App Control* is **On**, Windows blocks every unsigned program: either build it yourself (below) or turn that feature off. You can verify a download came from this repository's CI with `gh attestation verify notch.exe --owner Upr1s1ng`. Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Optional setup
@@ -136,6 +138,7 @@ Notch has no telemetry and no account. It makes these requests, only when the fe
 | Feature | Host | What is sent |
 | --- | --- | --- |
 | Lyrics | `lrclib.net`, `music.163.com` | track title, artist, album, duration |
+| Update check | `api.github.com`, `github.com` | nothing but the request itself (latest release of this repo) |
 | Currency conversion | `api.frankfurter.dev` | the currency codes you typed |
 | Discord control | `discord.com` (token exchange), local pipe | your own app's client id/secret |
 

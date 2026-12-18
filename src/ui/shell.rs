@@ -61,6 +61,9 @@ pub enum UiAction {
     ToggleHomeItem(usize),
     DiscordSetup,
     ToggleHomeDiscord,
+    ToggleAutoUpdate,
+    UpdateCheck,
+    UpdateInstall,
     SpotifyConnect,
     SpotifyDisconnect,
     ToggleDropdown(u8),
@@ -234,6 +237,7 @@ pub struct ShellData<'a> {
     pub app_sessions: &'a [AppAudioSession],
     pub discord: &'a DiscordVoiceState,
     pub spotify: &'a crate::modules::spotify::SpotifyState,
+    pub update: &'a crate::modules::updater::UpdateState,
     pub search_text: &'a str,
     pub task_input: &'a str,
     pub app_input: &'a str,
@@ -300,7 +304,7 @@ pub fn expanded_height_for(cfg: &AppConfig, tab: ExpandedTab, has_session: bool,
     match tab {
         ExpandedTab::Media if has_session => MUSIC_H + if lyrics_on { LYRICS_DRAWER_H + 10.0 } else { 0.0 },
         ExpandedTab::Media => 220.0,
-        ExpandedTab::Settings => cfg.expanded_height + 128.0,
+        ExpandedTab::Settings => cfg.expanded_height + 170.0,
         ExpandedTab::Today if cfg.home_discord => cfg.expanded_height + 52.0,
         _ => cfg.expanded_height,
     }
@@ -2357,13 +2361,44 @@ fn draw_spotify_row(d2d: &D2dRenderer, hits: &mut UiHitMap, data: &ShellData<'_>
     }
 }
 
+fn draw_update_strip(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, r: Rect, hits: &mut UiHitMap) {
+    use crate::modules::updater::{UpStatus, CURRENT};
+    card(d2d, r);
+    d2d.draw_text("Updates", r.x + 14.0, r.y, 70.0, r.h, TEXT_SECONDARY, &d2d.font_small, 0);
+    let btn = Rect::new(r.x + r.w - 150.0 - 8.0, r.y + 4.0, 150.0, r.h - 8.0);
+    let auto = Rect::new(btn.x - 120.0, r.y + 4.0, 112.0, r.h - 8.0);
+    let (msg, col) = match &data.update.status {
+        UpStatus::Idle => (format!("Notch v{CURRENT}"), TEXT_MUTED),
+        UpStatus::Checking => ("Checking…".to_string(), TEXT_SECONDARY),
+        UpStatus::UpToDate => (format!("v{CURRENT} · you're up to date"), EMERALD),
+        UpStatus::Available(v) => (format!("v{v} is available (you have v{CURRENT})"), AMBER),
+        UpStatus::Downloading => ("Downloading and verifying…".to_string(), AMBER),
+        UpStatus::Error(e) => (e.chars().take(48).collect(), ROSE),
+    };
+    d2d.draw_text(&msg, r.x + 84.0, r.y, auto.x - r.x - 88.0, r.h, col, &d2d.font_small, 0);
+    // Auto-check chip.
+    let hov = hits.hovered(auto);
+    if cfg.auto_update {
+        d2d.fill_round_rect_v(auto.x, auto.y, auto.w, auto.h, auto.h * 0.5, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
+    } else {
+        d2d.fill_round_rect(auto.x, auto.y, auto.w, auto.h, auto.h * 0.5, rgba(255, 255, 255, if hov { 0.10 } else { 0.04 }));
+    }
+    d2d.draw_text("Auto-check", auto.x, auto.y, auto.w, auto.h, if cfg.auto_update { TEXT_PRIMARY } else { TEXT_MUTED }, &d2d.font_small, 1);
+    hits.push(auto, UiAction::ToggleAutoUpdate);
+    match &data.update.status {
+        UpStatus::Available(_) => button(d2d, hits, btn, "Install & restart", Btn::Tinted(EMERALD), UiAction::UpdateInstall),
+        UpStatus::Checking | UpStatus::Downloading => button(d2d, hits, btn, "Please wait…", Btn::Secondary, UiAction::ToggleExpand),
+        _ => button(d2d, hits, btn, "Check now", Btn::Secondary, UiAction::UpdateCheck),
+    }
+}
+
 // ---- Settings ----------------------------------------------------------------
 
 fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let gap = 12.0;
     let col_w = (b.w - gap) * 0.5;
-    let left = Rect::new(b.x, b.y, col_w, b.h - 26.0 - 84.0);
-    let right = Rect::new(b.x + col_w + gap, b.y, col_w, b.h - 26.0 - 84.0);
+    let left = Rect::new(b.x, b.y, col_w, b.h - 26.0 - 126.0);
+    let right = Rect::new(b.x + col_w + gap, b.y, col_w, b.h - 26.0 - 126.0);
     card(d2d, left);
     card(d2d, right);
 
@@ -2445,6 +2480,7 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
         d2d.draw_text(name, cr.x, cr.y, cr.w, cr.h, if on { TEXT_PRIMARY } else { TEXT_MUTED }, &d2d.font_small, 1);
         hits.push(cr, UiAction::ToggleHomeItem(k));
     }
+    draw_update_strip(d2d, cfg, data, Rect::new(b.x, hy + 42.0, b.w, 34.0), hits);
     let sy = right.y + 6.0 + 5.0 * row_h + 6.0;
     d2d.draw_text("Style", rx, sy, 60.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
     let styles = [NotchStyle::TopEdge, NotchStyle::FloatingPill, NotchStyle::Minimal];

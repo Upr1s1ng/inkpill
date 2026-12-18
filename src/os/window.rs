@@ -71,6 +71,7 @@ use crate::modules::command::{self, CmdKind, Command};
 use crate::modules::devices::{self, DeviceEvent, DeviceMonitor};
 use crate::modules::discord::DiscordController;
 use crate::modules::spotify::SpotifyController;
+use crate::modules::updater::{UpStatus, Updater};
 use crate::modules::downloads::DownloadWatcher;
 use crate::modules::lyrics::{active_line_index, fetch_lyrics_async, line_transition_near, LyricsResult};
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
@@ -120,6 +121,7 @@ const WM_DOWNLOAD_DONE: u32 = WM_APP + 8;
 const WM_DEVICES_UPDATE: u32 = WM_APP + 9;
 /// Exchange rates finished loading: repaint so "20 usd to eur" can show its answer.
 const WM_RATES_READY: u32 = WM_APP + 10;
+const WM_UPDATE_STATE: u32 = WM_APP + 11;
 const WM_DEVICECHANGE: u32 = 0x0219;
 
 const IDM_TOGGLE: usize = 1001;
@@ -198,6 +200,8 @@ struct WindowInner {
     discord: DiscordController,
     spotify: SpotifyController,
     spotify_synced: bool,
+    updater: Updater,
+    update_announced: String,
     downloads: DownloadWatcher,
     last_download: Option<String>,
     /// Thumbnail of the last clipboard image (fingerprint, pixels) and its device bitmap.
@@ -349,6 +353,8 @@ impl NotchWindow {
         discord.start();
         let spotify = SpotifyController::new();
         spotify.start();
+        let updater = Updater::new(hwnd, WM_UPDATE_STATE, cfg.auto_update);
+        updater.start_auto();
         let (lyrics_tx, lyrics_rx) = mpsc::channel();
         let mut timer = TimerState::default();
         timer.configure(cfg.pomodoro_focus_mins, cfg.pomodoro_short_break_mins);
@@ -404,6 +410,8 @@ impl NotchWindow {
             discord,
             spotify,
             spotify_synced: false,
+            updater,
+            update_announced: String::new(),
             downloads: DownloadWatcher::spawn(hwnd, WM_DOWNLOAD_DONE),
             last_download: None,
             shot_thumb: None,
@@ -503,7 +511,7 @@ impl WindowInner {
     fn canvas_dip(&self) -> (f32, f32) {
         (
             self.cfg.expanded_width + CANVAS_PAD_W,
-            self.cfg.expanded_height + 130.0 + self.cfg.top_margin_px + CANVAS_PAD_H,
+            self.cfg.expanded_height + 172.0 + self.cfg.top_margin_px + CANVAS_PAD_H,
         )
     }
 
@@ -905,6 +913,7 @@ impl WindowInner {
         let (cw, _) = self.canvas_dip();
         let dc_state = self.discord.snapshot();
         let sp_state = self.spotify.snapshot();
+        let up_state = self.updater.snapshot();
         // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
         let tasks_tab = self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
         let filtered = if tasks_tab { self.tasks.filtered(self.task_filter) } else { Vec::new() };
@@ -941,6 +950,7 @@ impl WindowInner {
             app_sessions: &self.app_sessions,
             discord: &dc_state,
             spotify: &sp_state,
+            update: &up_state,
             search_text: &self.search_text,
             task_input: &self.task_input,
             app_input: &self.app_input,
@@ -1380,6 +1390,13 @@ impl WindowInner {
                 self.dropdown = if self.dropdown == Some(i) { None } else { Some(i) };
             }
             UiAction::DiscordSetup => self.discord.open_setup(),
+            UiAction::ToggleAutoUpdate => {
+                self.cfg.auto_update = !self.cfg.auto_update;
+                self.updater.set_auto(self.cfg.auto_update);
+                self.cfg.save();
+            }
+            UiAction::UpdateCheck => self.updater.check(),
+            UiAction::UpdateInstall => self.updater.install(),
             UiAction::ToggleHomeDiscord => {
                 self.cfg.home_discord = !self.cfg.home_discord;
                 self.cfg.save();
@@ -2131,6 +2148,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DEVICES_UPDATE => {
             w.on_devices();
+            LRESULT(0)
+        }
+        WM_UPDATE_STATE => {
+            // A new release was found: peek once per version, and refresh Settings.
+            if let UpStatus::Available(v) = w.updater.snapshot().status {
+                if w.update_announced != v {
+                    w.update_announced = v.clone();
+                    let cfg = w.cfg.clone();
+                    w.sm.show_peek(PeekKind::Download, "Update available", format!("Notch v{v} · open Settings to install"), &cfg);
+                }
+            }
+            if w.visible {
+                w.paint();
+            }
             LRESULT(0)
         }
         WM_RATES_READY => {

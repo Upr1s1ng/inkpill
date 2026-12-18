@@ -101,6 +101,8 @@ pub struct AppConfig {
     pub device_alerts: bool,
     /// Show the Discord mute / deafen card on the Home tab.
     pub home_discord: bool,
+    /// Look for new releases in the background (installing is always a click).
+    pub auto_update: bool,
 }
 
 impl Default for AppConfig {
@@ -143,6 +145,7 @@ impl Default for AppConfig {
             download_alerts: true,
             device_alerts: true,
             home_discord: false,
+            auto_update: true,
         }
     }
 }
@@ -218,6 +221,9 @@ impl AppConfig {
         if let Some(b) = map.get("home_discord").and_then(JsonVal::as_bool) {
             cfg.home_discord = b;
         }
+        if let Some(b) = map.get("auto_update").and_then(JsonVal::as_bool) {
+            cfg.auto_update = b;
+        }
         if let Some(b) = map.get("open_click").and_then(JsonVal::as_bool) {
             cfg.open_click = b;
         }
@@ -277,6 +283,7 @@ impl AppConfig {
         map.insert("hidden_tabs".into(), JsonVal::Num(self.hidden_tabs as f64));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("home_discord".into(), JsonVal::Bool(self.home_discord));
+        map.insert("auto_update".into(), JsonVal::Bool(self.auto_update));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
