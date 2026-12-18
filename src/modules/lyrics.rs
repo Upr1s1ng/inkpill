@@ -6,8 +6,9 @@ use std::sync::mpsc::Sender;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-    WINHTTP_FLAG_SECURE,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
+    WINHTTP_QUERY_STATUS_CODE,
 };
 
 use crate::config::app_data_dir;
@@ -130,6 +131,25 @@ pub(crate) fn winhttp_post_form(host: &str, path: &str, body: &str) -> Result<St
 }
 
 fn winhttp_do(host: &str, path_and_query: &str, verb: &str, body_out: Option<&str>) -> Result<String, String> {
+    let (_, body) = winhttp_full(host, path_and_query, verb, body_out, None)?;
+    if body.is_empty() {
+        return Err("empty response".into());
+    }
+    Ok(body)
+}
+
+/// Authenticated JSON API call: returns (HTTP status, body); the body may be empty (204).
+pub(crate) fn winhttp_api(host: &str, path_and_query: &str, verb: &str, bearer: &str) -> Result<(u32, String), String> {
+    winhttp_full(host, path_and_query, verb, None, Some(bearer))
+}
+
+fn winhttp_full(
+    host: &str,
+    path_and_query: &str,
+    verb: &str,
+    body_out: Option<&str>,
+    bearer: Option<&str>,
+) -> Result<(u32, String), String> {
     unsafe {
         let agent = HSTRING::from("NotchWindows/0.1");
         let h_session = WinHttpOpen(
@@ -164,17 +184,39 @@ fn winhttp_do(host: &str, path_and_query: &str, verb: &str, body_out: Option<&st
             let _ = WinHttpCloseHandle(h_session);
             return Err("WinHttpOpenRequest failed".into());
         }
+        let mut hdr_text = String::new();
+        if let Some(t) = bearer {
+            hdr_text.push_str(&format!("Authorization: Bearer {t}\r\n"));
+        }
         let sent = match body_out {
             Some(b) => {
-                let hdr: Vec<u16> = "Content-Type: application/x-www-form-urlencoded\r\n".encode_utf16().collect();
+                hdr_text.push_str("Content-Type: application/x-www-form-urlencoded\r\n");
+                let hdr: Vec<u16> = hdr_text.encode_utf16().collect();
                 WinHttpSendRequest(h_req, Some(&hdr), Some(b.as_ptr() as *const _), b.len() as u32, b.len() as u32, 0).is_ok()
             }
-            None => WinHttpSendRequest(h_req, None, None, 0, 0, 0).is_ok(),
+            None => {
+                if verb != "GET" {
+                    hdr_text.push_str("Content-Length: 0\r\n");
+                }
+                let hdr: Vec<u16> = hdr_text.encode_utf16().collect();
+                let h = if hdr.is_empty() { None } else { Some(&hdr[..]) };
+                WinHttpSendRequest(h_req, h, None, 0, 0, 0).is_ok()
+            }
         };
         let ok = sent
             && WinHttpReceiveResponse(h_req, std::ptr::null_mut()).is_ok();
         let mut body = Vec::new();
+        let mut status: u32 = 0;
         if ok {
+            let mut len = std::mem::size_of::<u32>() as u32;
+            let _ = WinHttpQueryHeaders(
+                h_req,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some(&mut status as *mut u32 as *mut _),
+                &mut len,
+                std::ptr::null_mut(),
+            );
             loop {
                 let mut avail: u32 = 0;
                 if WinHttpQueryDataAvailable(h_req, &mut avail).is_err() || avail == 0 {
@@ -193,10 +235,10 @@ fn winhttp_do(host: &str, path_and_query: &str, verb: &str, body_out: Option<&st
         let _ = WinHttpCloseHandle(h_req);
         let _ = WinHttpCloseHandle(h_conn);
         let _ = WinHttpCloseHandle(h_session);
-        if body.is_empty() {
-            return Err("empty response".into());
+        if !ok {
+            return Err("request failed".into());
         }
-        String::from_utf8(body).map_err(|_| "invalid utf8".into())
+        String::from_utf8(body).map(|b| (status, b)).map_err(|_| "invalid utf8".into())
     }
 }
 

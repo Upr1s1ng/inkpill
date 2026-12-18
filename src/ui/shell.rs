@@ -729,9 +729,9 @@ pub fn draw_shell(
             }
             d2d.draw_round_rect(x, y, w, h, r.min(h * 0.5), edge, 1.0);
             if exp_p > 0.02 {
-                d2d.push_clip(x + r * 0.5, y + r * 0.5, w - r, h - r);
-                d2d.fill_glow(x + w * 0.2, y + h * 0.95, w * 0.4, h * 0.7, with_alpha(tint, 0.22 * exp_p));
-                d2d.pop_clip();
+                let rad = r.min(h * 0.5);
+                d2d.glow_in_round_rect((x, y, w, h, rad), (x + w * 0.14, y + h * 1.02, w * 0.62, h), with_alpha(tint, 0.30 * exp_p));
+                d2d.glow_in_round_rect((x, y, w, h, rad), (x + w * 0.94, y, w * 0.46, h * 0.75), with_alpha(mix(tint, VIOLET, 0.65), 0.15 * exp_p));
             }
         }
         _ => {

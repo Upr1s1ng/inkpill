@@ -276,6 +276,17 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         render(&format!("tab_{}", tab.label().to_lowercase()), &sm, &cfg, &media, t, true);
     }
 
+    // Pill style expanded: glow must stay inside the rounded corners.
+    for tab in [ExpandedTab::Settings, ExpandedTab::Media] {
+        cfg.style = NotchStyle::FloatingPill;
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.expanded_h = expanded_height_for(&cfg, tab, true, true);
+        sm.expand(tab, &cfg);
+        settle(&mut sm);
+        render(&format!("pill_tab_{}", tab.label().to_lowercase()), &sm, &cfg, &media, &stopped, true);
+        cfg.style = NotchStyle::TopEdge;
+    }
+
     {
         let mut sm = NotchStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, false);

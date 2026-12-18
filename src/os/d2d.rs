@@ -640,6 +640,17 @@ impl D2dRenderer {
         Some(path)
     }
 
+    /// Radial glow painted only inside a rounded rectangle (pill style counterpart of `glow_in_notch`).
+    pub fn glow_in_round_rect(&self, rr: (f32, f32, f32, f32, f32), glow: (f32, f32, f32, f32), color: D2D1_COLOR_F) {
+        let (x, y, w, h, r) = rr;
+        let mut clear = color;
+        clear.a = 0.0;
+        if let Ok(b) = self.radial_gradient(glow.0, glow.1, glow.2, glow.3, color, clear) {
+            let shape = D2D1_ROUNDED_RECT { rect: rect(x, y, w, h), radiusX: r, radiusY: r };
+            unsafe { self.target.FillRoundedRectangle(&shape, &b) };
+        }
+    }
+
     /// Radial glow painted only inside the notch outline (so it never bleeds past the rounded corners).
     pub fn glow_in_notch(
         &self,
