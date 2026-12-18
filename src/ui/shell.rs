@@ -150,6 +150,8 @@ pub const SLIDER_DC_OUT: u8 = 7;
 #[derive(Default)]
 pub struct UiHitMap {
     pub buttons: Vec<(Rect, UiAction)>,
+    /// Small controls drawn on top of larger click targets (checked before `buttons`).
+    pub priority: Vec<(Rect, UiAction)>,
     pub sliders: Vec<(Rect, u8, u32)>,
     /// Pointer position in DIPs, if over the island.
     pub mouse: Option<(f32, f32)>,
@@ -167,6 +169,7 @@ pub struct UiHitMap {
 impl UiHitMap {
     pub fn clear(&mut self) {
         self.buttons.clear();
+        self.priority.clear();
         self.sliders.clear();
         self.header = None;
         self.scroll_area = None;
@@ -183,7 +186,14 @@ impl UiHitMap {
         self.sliders.push((rect, kind, id));
     }
 
+    pub fn push_priority(&mut self, rect: Rect, action: UiAction) {
+        self.priority.push((rect, action));
+    }
+
     pub fn hit_test(&self, px: f32, py: f32) -> Option<UiAction> {
+        if let Some((_, a)) = self.priority.iter().rev().find(|(r, _)| r.contains(px, py)) {
+            return Some(*a);
+        }
         self.buttons
             .iter()
             .rev()
@@ -1814,7 +1824,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         for (r, lbl, a) in [(minus, "−", UiAction::LyricSync(-100)), (plus, "+", UiAction::LyricSync(100))] {
             d2d.fill_round_rect(r.x, r.y, r.w, r.h, 8.0, rgba(255, 255, 255, if hits.hovered(r) { 0.16 } else { 0.07 }));
             d2d.draw_text(lbl, r.x, r.y, r.w, r.h, TEXT_SECONDARY, &d2d.font_tiny, 1);
-            hits.push(r, a);
+            hits.push_priority(r, a);
         }
         d2d.draw_text(&format!("Sync {:+.1}s", lead), minus.x + 22.0, y, 68.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 1);
     }
