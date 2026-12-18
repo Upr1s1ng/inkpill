@@ -2,6 +2,27 @@
 use std::time::Instant;
 
 use crate::config::{AppConfig, NotchStyle};
+use crate::modules::devices::NetKind;
+
+/// Which tool the Focus tab is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusMode {
+    Pomodoro,
+    Timer,
+    Stopwatch,
+}
+
+impl FocusMode {
+    pub const ALL: [Self; 3] = [Self::Pomodoro, Self::Timer, Self::Stopwatch];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pomodoro => "Focus",
+            Self::Timer => "Timer",
+            Self::Stopwatch => "Stopwatch",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotchState {
@@ -128,6 +149,16 @@ pub enum PeekKind {
     Download,
     /// An image landed on the clipboard (e.g. a Win+Shift+S snip).
     Image,
+    /// A USB device was plugged in (true) or removed (false).
+    Usb(bool),
+    /// A Bluetooth device connected (true) or disconnected (false).
+    Bluetooth(bool),
+    /// Wi-Fi / Ethernet / VPN came up or went down.
+    Network { kind: NetKind, up: bool },
+    /// Something was copied to the clipboard (command bar results).
+    Copied,
+    /// A command could not be carried out.
+    Notice,
 }
 
 impl PeekKind {
@@ -342,6 +373,8 @@ impl NotchStateMachine {
             PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) => 5.0,
             PeekKind::Download => 4.5,
             PeekKind::Image => 5.0,
+            PeekKind::Copied => 2.0,
+            PeekKind::Notice => 3.5,
             _ => (cfg.peek_duration_ms.max(800) as f32) / 1000.0,
         };
         let now = Instant::now();

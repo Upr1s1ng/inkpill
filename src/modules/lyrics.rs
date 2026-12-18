@@ -113,7 +113,7 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-fn winhttp_get(host: &str, path_and_query: &str) -> Result<String, String> {
+pub(crate) fn winhttp_get(host: &str, path_and_query: &str) -> Result<String, String> {
     unsafe {
         let agent = HSTRING::from("NotchWindows/0.1");
         let h_session = WinHttpOpen(

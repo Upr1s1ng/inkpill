@@ -1,0 +1,1059 @@
+//! The Home search box as a command bar.
+//!
+//! Anything typed there is first tried as, in order: a timer (`t 20m tea`), the
+//! stopwatch (`sw`), `open <app>`, a unit or currency conversion (`5 km to mi`,
+//! `100 usd to eur`), `X% of Y`, and plain maths (`12*8.5`, `sqrt(2)^3`).
+//! Anything else is a normal web search, and a leading `?` forces one.
+//!
+//! [`parse`] is pure (it only reads the exchange-rate cache), so the result row
+//! can be recomputed on every repaint while the user types.
+
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+use crate::modules::rates;
+use crate::modules::shortcuts::AppShortcut;
+use crate::modules::timer::QUICK_MAX_SECS;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CmdKind {
+    Calc,
+    Convert,
+    Timer { secs: u64, label: String },
+    Stopwatch,
+    Open { target: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Command {
+    pub kind: CmdKind,
+    /// Headline of the result row: "= 102", "= 3.106856 mi", "Start 20m timer".
+    pub title: String,
+    /// What Enter does, shown at the right of the row.
+    pub hint: &'static str,
+    /// Text Enter puts on the clipboard (maths and conversions).
+    pub copy: Option<String>,
+    /// Needs exchange rates (a fetch may be in flight).
+    pub uses_rates: bool,
+}
+
+impl Command {
+    fn new(kind: CmdKind, title: String, hint: &'static str) -> Self {
+        Self { kind, title, hint, copy: None, uses_rates: false }
+    }
+}
+
+/// The command the text means, or `None` for a plain web search.
+pub fn parse(input: &str, shortcuts: &[AppShortcut]) -> Option<Command> {
+    let s = input.trim();
+    if s.is_empty() || s.starts_with('?') {
+        return None;
+    }
+    parse_timer(s)
+        .or_else(|| parse_open(s, shortcuts))
+        .or_else(|| parse_convert(s))
+        .or_else(|| parse_percent_of(s))
+        .or_else(|| parse_calc(s))
+}
+
+/// The web-search text for `input` (a leading `?` is dropped).
+pub fn search_query(input: &str) -> &str {
+    let s = input.trim();
+    s.strip_prefix('?').map(str::trim).unwrap_or(s)
+}
+
+/// Opens a path, URL, protocol (`ms-settings:`) or program. True on success.
+pub fn launch(target: &str) -> bool {
+    let t = HSTRING::from(target);
+    let r = unsafe { ShellExecuteW(Some(HWND::default()), PCWSTR::null(), &t, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    r.0 as isize > 32
+}
+
+fn split_word(s: &str) -> (&str, &str) {
+    match s.find(char::is_whitespace) {
+        Some(i) => (&s[..i], s[i..].trim_start()),
+        None => (s, ""),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Timers
+// ---------------------------------------------------------------------------
+
+fn parse_timer(s: &str) -> Option<Command> {
+    let (word, rest) = split_word(s);
+    match word.to_ascii_lowercase().as_str() {
+        "sw" | "stopwatch" if rest.is_empty() || rest.eq_ignore_ascii_case("start") => {
+            Some(Command::new(CmdKind::Stopwatch, "Start stopwatch".into(), "Enter to start"))
+        }
+        "t" | "timer" => {
+            let (secs, label) = parse_duration_prefix(rest)?;
+            let words = fmt_words(secs);
+            let title = if label.is_empty() { format!("Start {words} timer") } else { format!("Start {words} timer · {label}") };
+            Some(Command::new(CmdKind::Timer { secs, label }, title, "Enter to start"))
+        }
+        _ => None,
+    }
+}
+
+fn unit_secs(u: &str) -> Option<u64> {
+    Some(match u {
+        "s" | "sec" | "secs" | "second" | "seconds" => 1,
+        "m" | "min" | "mins" | "minute" | "minutes" => 60,
+        "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+        _ => return None,
+    })
+}
+
+/// One duration word: "20m", "1h30m", "1.5h", "90s", "1:30" or a bare "25"
+/// (minutes). The flag is true for the bare form.
+fn duration_token(tok: &str) -> Option<(f64, bool)> {
+    if tok.contains(':') {
+        let parts = tok.split(':').map(|p| p.parse::<u64>().ok()).collect::<Option<Vec<u64>>>()?;
+        let secs = match parts.as_slice() {
+            [m, s] if *s < 60 => m.saturating_mul(60).saturating_add(*s),
+            [h, m, s] if *m < 60 && *s < 60 => h.saturating_mul(3600).saturating_add(m * 60 + s),
+            _ => return None,
+        };
+        return Some((secs as f64, false));
+    }
+    let b = tok.as_bytes();
+    let (mut i, mut total, mut groups, mut bare) = (0usize, 0.0f64, 0, false);
+    while i < b.len() {
+        let st = i;
+        while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+            i += 1;
+        }
+        if st == i {
+            return None;
+        }
+        let num: f64 = tok[st..i].parse().ok()?;
+        let ust = i;
+        while i < b.len() && b[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        let unit = tok[ust..i].to_ascii_lowercase();
+        let mult = if unit.is_empty() {
+            if groups == 0 && i == b.len() {
+                bare = true;
+                60
+            } else {
+                return None;
+            }
+        } else {
+            unit_secs(&unit)?
+        };
+        total += num * mult as f64;
+        groups += 1;
+    }
+    (groups > 0).then_some((total, bare))
+}
+
+/// The leading duration of `rest` and whatever follows it as a label.
+fn parse_duration_prefix(rest: &str) -> Option<(u64, String)> {
+    let toks: Vec<&str> = rest.split_whitespace().collect();
+    let (mut total, bare) = duration_token(toks.first()?)?;
+    let mut used = 1;
+    if bare {
+        // "20 min": a bare number followed by a unit word.
+        if let Some(mult) = toks.get(1).and_then(|u| unit_secs(&u.to_ascii_lowercase())) {
+            total *= mult as f64 / 60.0;
+            used = 2;
+        }
+    } else {
+        // "1h 30m": further parts that carry a unit add up.
+        while let Some((extra, false)) = toks.get(used).and_then(|t| duration_token(t)) {
+            total += extra;
+            used += 1;
+        }
+    }
+    let secs = total.round();
+    if !(1.0..=QUICK_MAX_SECS as f64).contains(&secs) {
+        return None;
+    }
+    Some((secs as u64, toks[used..].join(" ")))
+}
+
+/// "1h 30m", "20m", "45s".
+pub fn fmt_words(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, (secs / 60) % 60, secs % 60);
+    let mut parts = Vec::new();
+    if h > 0 {
+        parts.push(format!("{h}h"));
+    }
+    if m > 0 {
+        parts.push(format!("{m}m"));
+    }
+    if s > 0 || parts.is_empty() {
+        parts.push(format!("{s}s"));
+    }
+    parts.join(" ")
+}
+
+// ---------------------------------------------------------------------------
+// open <something>
+// ---------------------------------------------------------------------------
+
+const ALIASES: &[(&[&str], &str, &str)] = &[
+    (&["settings"], "ms-settings:", "Settings"),
+    (&["task manager", "taskmgr"], "taskmgr.exe", "Task Manager"),
+    (&["calculator", "calc"], "calc.exe", "Calculator"),
+    (&["notepad"], "notepad.exe", "Notepad"),
+    (&["paint", "mspaint"], "mspaint.exe", "Paint"),
+    (&["terminal", "windows terminal"], "wt.exe", "Terminal"),
+    (&["cmd", "command prompt"], "cmd.exe", "Command Prompt"),
+    (&["powershell"], "powershell.exe", "PowerShell"),
+    (&["explorer", "files", "file explorer"], "explorer.exe", "File Explorer"),
+    (&["control panel", "control"], "control.exe", "Control Panel"),
+    (&["snipping tool", "snip"], "ms-screenclip:", "Snipping Tool"),
+    (&["downloads"], "shell:Downloads", "Downloads"),
+    (&["documents"], "shell:Personal", "Documents"),
+    (&["pictures"], "shell:My Pictures", "Pictures"),
+    (&["desktop"], "shell:Desktop", "Desktop"),
+];
+
+const FILE_EXTS: &[&str] = &[
+    "exe", "msc", "cpl", "lnk", "txt", "bat", "cmd", "ps1", "pdf", "doc", "docx", "xls", "xlsx", "png", "jpg", "jpeg", "gif", "zip",
+    "msi", "dll", "log", "ini", "json", "md", "csv",
+];
+
+fn parse_open(s: &str, shortcuts: &[AppShortcut]) -> Option<Command> {
+    let (word, rest) = split_word(s);
+    if rest.is_empty() || !matches!(word.to_ascii_lowercase().as_str(), "open" | "launch" | "run") {
+        return None;
+    }
+    let (name, target) = resolve_open(rest, shortcuts);
+    Some(Command::new(CmdKind::Open { target }, format!("Open {name}"), "Enter to open"))
+}
+
+/// (display name, what to hand to ShellExecute).
+fn resolve_open(query: &str, shortcuts: &[AppShortcut]) -> (String, String) {
+    let q = query.trim();
+    let lq = q.to_lowercase();
+    // 1. A pinned quick-launch entry (exact name first, then prefix).
+    let pinned = shortcuts
+        .iter()
+        .find(|s| s.name.to_lowercase() == lq)
+        .or_else(|| shortcuts.iter().find(|s| s.name.to_lowercase().starts_with(&lq)));
+    if let Some(sc) = pinned {
+        return (sc.name.clone(), sc.target.clone());
+    }
+    // 2. Well-known Windows tools and folders.
+    for (names, target, label) in ALIASES {
+        if names.contains(&lq.as_str()) {
+            return ((*label).to_string(), (*target).to_string());
+        }
+    }
+    // 3. A bare domain like "github.com" is a website, not a file.
+    if looks_like_domain(&lq) {
+        return (q.to_string(), format!("https://{q}"));
+    }
+    // 4. Whatever was typed: a URL, a path or a program name.
+    (q.to_string(), q.to_string())
+}
+
+fn looks_like_domain(s: &str) -> bool {
+    if s.contains(char::is_whitespace) || s.contains('\\') || s.contains(':') {
+        return false;
+    }
+    let host = s.split('/').next().unwrap_or(s);
+    let Some((name, tld)) = host.rsplit_once('.') else {
+        return false;
+    };
+    !name.is_empty()
+        && (2..=6).contains(&tld.len())
+        && tld.chars().all(|c| c.is_ascii_alphabetic())
+        && !FILE_EXTS.contains(&tld)
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
+// ---------------------------------------------------------------------------
+// Number formatting
+// ---------------------------------------------------------------------------
+
+fn trim_zeros(s: &str) -> String {
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// `v` with about `sig` significant digits and no trailing zeros.
+pub fn fmt_sig(v: f64, sig: i32) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return "0".into();
+    }
+    let a = v.abs();
+    if a >= 1e15 || a < 1e-6 {
+        let s = format!("{:.6e}", v);
+        let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
+        return format!("{}e{}", trim_zeros(m), e);
+    }
+    let mag = a.log10().floor() as i32;
+    let decimals = (sig - 1 - mag).clamp(0, 12) as usize;
+    let s = trim_zeros(&format!("{v:.decimals$}"));
+    if s == "-0" {
+        "0".into()
+    } else {
+        s
+    }
+}
+
+/// Adds thousands separators to the integer part ("1234567.5" -> "1,234,567.5").
+pub fn group(s: &str) -> String {
+    let (sign, rest) = match s.strip_prefix('-') {
+        Some(r) => ("-", r),
+        None => ("", s),
+    };
+    if rest.contains('e') {
+        return s.to_string();
+    }
+    let (int, frac) = match rest.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (rest, None),
+    };
+    let mut out = String::new();
+    for (n, ch) in int.chars().enumerate() {
+        if n > 0 && (int.len() - n) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    match frac {
+        Some(f) => format!("{sign}{out}.{f}"),
+        None => format!("{sign}{out}"),
+    }
+}
+
+fn fmt_money(v: f64) -> String {
+    if v.abs() >= 1.0 {
+        group(&format!("{v:.2}"))
+    } else {
+        fmt_sig(v, 4)
+    }
+}
+
+fn parse_num(s: &str) -> Option<f64> {
+    let v: f64 = s.trim().replace(',', "").parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+// ---------------------------------------------------------------------------
+// Maths
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Num(f64),
+    Id(String),
+    Op(char),
+    LParen,
+    RParen,
+}
+
+fn tokenize(s: &str) -> Option<Vec<Tok>> {
+    let cs: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        match c {
+            c if c.is_whitespace() => i += 1,
+            '0'..='9' | '.' => {
+                let mut num = String::new();
+                while i < cs.len() {
+                    let d = cs[i];
+                    if d.is_ascii_digit() || d == '.' {
+                        num.push(d);
+                        i += 1;
+                    } else if d == ',' && cs.get(i + 1..i + 4).is_some_and(|g| g.iter().all(char::is_ascii_digit)) && !cs.get(i + 4).is_some_and(char::is_ascii_digit) {
+                        i += 1; // thousands separator: 1,200
+                    } else {
+                        break;
+                    }
+                }
+                // Exponent: 1e3, 2.5E-4 (only when digits follow).
+                if matches!(cs.get(i), Some('e' | 'E')) {
+                    let mut j = i + 1;
+                    if matches!(cs.get(j), Some('+' | '-')) {
+                        j += 1;
+                    }
+                    if cs.get(j).is_some_and(char::is_ascii_digit) {
+                        num.extend(&cs[i..j]);
+                        i = j;
+                        while cs.get(i).is_some_and(char::is_ascii_digit) {
+                            num.push(cs[i]);
+                            i += 1;
+                        }
+                    }
+                }
+                out.push(Tok::Num(num.parse().ok()?));
+            }
+            'a'..='z' | 'A'..='Z' | '_' => {
+                let st = i;
+                while i < cs.len() && (cs[i].is_ascii_alphanumeric() || cs[i] == '_') {
+                    i += 1;
+                }
+                out.push(Tok::Id(cs[st..i].iter().collect::<String>().to_ascii_lowercase()));
+            }
+            '*' if cs.get(i + 1) == Some(&'*') => {
+                out.push(Tok::Op('^'));
+                i += 2;
+            }
+            '+' | '-' | '*' | '/' | '%' | '^' => {
+                out.push(Tok::Op(c));
+                i += 1;
+            }
+            '×' | '·' => {
+                out.push(Tok::Op('*'));
+                i += 1;
+            }
+            '÷' => {
+                out.push(Tok::Op('/'));
+                i += 1;
+            }
+            '(' => {
+                out.push(Tok::LParen);
+                i += 1;
+            }
+            ')' => {
+                out.push(Tok::RParen);
+                i += 1;
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn constant(name: &str) -> Option<f64> {
+    match name {
+        "pi" => Some(std::f64::consts::PI),
+        "e" => Some(std::f64::consts::E),
+        "tau" => Some(std::f64::consts::TAU),
+        _ => None,
+    }
+}
+
+fn function(name: &str) -> Option<fn(f64) -> f64> {
+    match name {
+        "sqrt" => Some(f64::sqrt),
+        "cbrt" => Some(f64::cbrt),
+        "abs" => Some(f64::abs),
+        "sin" => Some(f64::sin),
+        "cos" => Some(f64::cos),
+        "tan" => Some(f64::tan),
+        "asin" => Some(f64::asin),
+        "acos" => Some(f64::acos),
+        "atan" => Some(f64::atan),
+        "ln" => Some(f64::ln),
+        "log" => Some(f64::log10),
+        "log2" => Some(f64::log2),
+        "exp" => Some(f64::exp),
+        "round" => Some(f64::round),
+        "floor" => Some(f64::floor),
+        "ceil" => Some(f64::ceil),
+        _ => None,
+    }
+}
+
+struct Parser {
+    t: Vec<Tok>,
+    p: usize,
+    /// Operators, functions and percent signs seen: zero means "just a number".
+    ops: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Tok> {
+        self.t.get(self.p)
+    }
+
+    /// Can a number, name or "(" start at token `i`?
+    fn operand_at(&self, i: usize) -> bool {
+        matches!(self.t.get(i), Some(Tok::Num(_) | Tok::Id(_) | Tok::LParen))
+    }
+
+    fn expr(&mut self) -> Option<f64> {
+        let (mut v, _) = self.term()?;
+        while let Some(Tok::Op(c @ ('+' | '-'))) = self.peek() {
+            let c = *c;
+            self.p += 1;
+            self.ops += 1;
+            let (r, only_pct) = self.term()?;
+            // "100 + 10%" means 100 + 10% of 100.
+            let r = if only_pct { v * r } else { r };
+            v = if c == '+' { v + r } else { v - r };
+        }
+        Some(v)
+    }
+
+    /// Returns the value and whether the term was nothing but a percentage.
+    fn term(&mut self) -> Option<(f64, bool)> {
+        let (mut v, mut only_pct) = self.factor()?;
+        loop {
+            match self.peek() {
+                Some(Tok::Op(c @ ('*' | '/' | '%'))) => {
+                    let c = *c;
+                    self.p += 1;
+                    self.ops += 1;
+                    let (r, _) = self.factor()?;
+                    v = match c {
+                        '*' => v * r,
+                        '/' => v / r,
+                        _ => v % r,
+                    };
+                    only_pct = false;
+                }
+                // Implicit multiplication: "2pi", "3(4+5)".
+                Some(Tok::LParen) => {
+                    self.ops += 1;
+                    let (r, _) = self.factor()?;
+                    v *= r;
+                    only_pct = false;
+                }
+                Some(Tok::Id(n)) if constant(n).is_some() => {
+                    self.ops += 1;
+                    let (r, _) = self.factor()?;
+                    v *= r;
+                    only_pct = false;
+                }
+                _ => return Some((v, only_pct)),
+            }
+        }
+    }
+
+    /// A unary expression with an optional postfix percent ("15%").
+    fn factor(&mut self) -> Option<(f64, bool)> {
+        let mut v = self.unary()?;
+        let mut pct = false;
+        // "%" is a modulo only when an operand follows; otherwise it is "percent".
+        if matches!(self.peek(), Some(Tok::Op('%'))) && !self.operand_at(self.p + 1) {
+            self.p += 1;
+            self.ops += 1;
+            v /= 100.0;
+            pct = true;
+        }
+        Some((v, pct))
+    }
+
+    fn unary(&mut self) -> Option<f64> {
+        match self.peek() {
+            Some(Tok::Op('-')) => {
+                self.p += 1;
+                Some(-self.unary()?)
+            }
+            Some(Tok::Op('+')) => {
+                self.p += 1;
+                self.unary()
+            }
+            _ => self.power(),
+        }
+    }
+
+    fn power(&mut self) -> Option<f64> {
+        let base = self.primary()?;
+        if matches!(self.peek(), Some(Tok::Op('^'))) {
+            self.p += 1;
+            self.ops += 1;
+            // Right associative, and "2^-1" works because the exponent is a unary.
+            let exp = self.unary()?;
+            return Some(base.powf(exp));
+        }
+        Some(base)
+    }
+
+    fn primary(&mut self) -> Option<f64> {
+        match self.t.get(self.p)?.clone() {
+            Tok::Num(n) => {
+                self.p += 1;
+                Some(n)
+            }
+            Tok::LParen => {
+                self.p += 1;
+                let v = self.expr()?;
+                self.close()?;
+                Some(v)
+            }
+            Tok::Id(name) => {
+                self.p += 1;
+                if let Some(c) = constant(&name) {
+                    return Some(c);
+                }
+                let f = function(&name)?;
+                self.ops += 1;
+                let arg = if matches!(self.peek(), Some(Tok::LParen)) {
+                    self.p += 1;
+                    let v = self.expr()?;
+                    self.close()?;
+                    v
+                } else {
+                    self.unary()?
+                };
+                Some(f(arg))
+            }
+            _ => None,
+        }
+    }
+
+    fn close(&mut self) -> Option<()> {
+        if matches!(self.peek(), Some(Tok::RParen)) {
+            self.p += 1;
+            Some(())
+        } else {
+            None
+        }
+    }
+}
+
+/// Evaluates `s`. The flag says the expression did real work (an operator or
+/// function) rather than being a lone number or constant.
+pub fn eval(s: &str) -> Option<(f64, bool)> {
+    let t = tokenize(s)?;
+    if t.is_empty() {
+        return None;
+    }
+    let mut p = Parser { t, p: 0, ops: 0 };
+    let v = p.expr()?;
+    (p.p == p.t.len() && v.is_finite()).then_some((v, p.ops > 0))
+}
+
+fn calc_command(v: f64) -> Command {
+    let raw = fmt_sig(v, 12);
+    let mut c = Command::new(CmdKind::Calc, format!("= {}", group(&raw)), "Enter to copy");
+    c.copy = Some(raw);
+    c
+}
+
+fn parse_calc(s: &str) -> Option<Command> {
+    let (v, worked) = eval(s)?;
+    worked.then(|| calc_command(v))
+}
+
+/// "15% of 80".
+fn parse_percent_of(s: &str) -> Option<Command> {
+    let lower = s.to_ascii_lowercase();
+    let pos = lower.find(" of ")?;
+    let pct = parse_num(s[..pos].trim().strip_suffix('%')?)?;
+    let (base, _) = eval(s[pos + 4..].trim())?;
+    let v = pct / 100.0 * base;
+    v.is_finite().then(|| calc_command(v))
+}
+
+// ---------------------------------------------------------------------------
+// Unit and currency conversion
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cat {
+    Length,
+    Mass,
+    Volume,
+    Time,
+    Data,
+    Speed,
+    Area,
+    Temp,
+}
+
+struct Unit {
+    names: &'static [&'static str],
+    sym: &'static str,
+    cat: Cat,
+    /// Size in the category's base unit (m, kg, L, s, B, m/s, m²). Unused for temperature.
+    f: f64,
+}
+
+const fn u(names: &'static [&'static str], sym: &'static str, cat: Cat, f: f64) -> Unit {
+    Unit { names, sym, cat, f }
+}
+
+const UNITS: &[Unit] = &[
+    u(&["mm", "millimeter", "millimeters", "millimetre", "millimetres"], "mm", Cat::Length, 0.001),
+    u(&["cm", "centimeter", "centimeters", "centimetre", "centimetres"], "cm", Cat::Length, 0.01),
+    u(&["m", "meter", "meters", "metre", "metres"], "m", Cat::Length, 1.0),
+    u(&["km", "kilometer", "kilometers", "kilometre", "kilometres"], "km", Cat::Length, 1000.0),
+    u(&["in", "inch", "inches"], "in", Cat::Length, 0.0254),
+    u(&["ft", "foot", "feet"], "ft", Cat::Length, 0.3048),
+    u(&["yd", "yard", "yards"], "yd", Cat::Length, 0.9144),
+    u(&["mi", "mile", "miles"], "mi", Cat::Length, 1609.344),
+    u(&["nmi", "nautical mile", "nautical miles"], "nmi", Cat::Length, 1852.0),
+    u(&["mg", "milligram", "milligrams"], "mg", Cat::Mass, 1e-6),
+    u(&["g", "gram", "grams", "gramme", "grammes"], "g", Cat::Mass, 0.001),
+    u(&["kg", "kilo", "kilos", "kilogram", "kilograms"], "kg", Cat::Mass, 1.0),
+    u(&["t", "tonne", "tonnes", "metric ton", "metric tons"], "t", Cat::Mass, 1000.0),
+    u(&["oz", "ounce", "ounces"], "oz", Cat::Mass, 0.028349523125),
+    u(&["lb", "lbs", "pound", "pounds"], "lb", Cat::Mass, 0.45359237),
+    u(&["st", "stone", "stones"], "st", Cat::Mass, 6.35029318),
+    u(&["ml", "milliliter", "milliliters", "millilitre", "millilitres"], "ml", Cat::Volume, 0.001),
+    u(&["cl", "centiliter", "centiliters", "centilitre", "centilitres"], "cl", Cat::Volume, 0.01),
+    u(&["l", "liter", "liters", "litre", "litres"], "L", Cat::Volume, 1.0),
+    u(&["gal", "gallon", "gallons"], "gal", Cat::Volume, 3.785411784),
+    u(&["qt", "quart", "quarts"], "qt", Cat::Volume, 0.946352946),
+    u(&["pt", "pint", "pints"], "pt", Cat::Volume, 0.473176473),
+    u(&["cup", "cups"], "cup", Cat::Volume, 0.2365882365),
+    u(&["fl oz", "floz", "fluid ounce", "fluid ounces"], "fl oz", Cat::Volume, 0.0295735295625),
+    u(&["tbsp", "tablespoon", "tablespoons"], "tbsp", Cat::Volume, 0.01478676478125),
+    u(&["tsp", "teaspoon", "teaspoons"], "tsp", Cat::Volume, 0.00492892159375),
+    u(&["ms", "millisecond", "milliseconds"], "ms", Cat::Time, 0.001),
+    u(&["s", "sec", "secs", "second", "seconds"], "s", Cat::Time, 1.0),
+    u(&["min", "mins", "minute", "minutes"], "min", Cat::Time, 60.0),
+    u(&["h", "hr", "hrs", "hour", "hours"], "h", Cat::Time, 3600.0),
+    u(&["d", "day", "days"], "d", Cat::Time, 86_400.0),
+    u(&["wk", "wks", "week", "weeks"], "wk", Cat::Time, 604_800.0),
+    u(&["yr", "yrs", "year", "years"], "yr", Cat::Time, 31_557_600.0),
+    u(&["b", "byte", "bytes"], "B", Cat::Data, 1.0),
+    u(&["kb", "kilobyte", "kilobytes"], "KB", Cat::Data, 1e3),
+    u(&["mb", "megabyte", "megabytes"], "MB", Cat::Data, 1e6),
+    u(&["gb", "gigabyte", "gigabytes"], "GB", Cat::Data, 1e9),
+    u(&["tb", "terabyte", "terabytes"], "TB", Cat::Data, 1e12),
+    u(&["kib", "kibibyte", "kibibytes"], "KiB", Cat::Data, 1024.0),
+    u(&["mib", "mebibyte", "mebibytes"], "MiB", Cat::Data, 1_048_576.0),
+    u(&["gib", "gibibyte", "gibibytes"], "GiB", Cat::Data, 1_073_741_824.0),
+    u(&["tib", "tebibyte", "tebibytes"], "TiB", Cat::Data, 1_099_511_627_776.0),
+    u(&["bit", "bits"], "bit", Cat::Data, 0.125),
+    u(&["kbit", "kilobit", "kilobits"], "Kbit", Cat::Data, 125.0),
+    u(&["mbit", "megabit", "megabits"], "Mbit", Cat::Data, 125_000.0),
+    u(&["gbit", "gigabit", "gigabits"], "Gbit", Cat::Data, 125_000_000.0),
+    u(&["m/s", "mps"], "m/s", Cat::Speed, 1.0),
+    u(&["km/h", "kmh", "kph", "kmph"], "km/h", Cat::Speed, 1.0 / 3.6),
+    u(&["mph"], "mph", Cat::Speed, 0.44704),
+    u(&["kn", "knot", "knots"], "kn", Cat::Speed, 0.514_444_444_4),
+    u(&["ft/s"], "ft/s", Cat::Speed, 0.3048),
+    u(&["m2", "m²", "sqm", "square meter", "square meters", "square metre", "square metres"], "m²", Cat::Area, 1.0),
+    u(&["cm2", "cm²", "sqcm"], "cm²", Cat::Area, 1e-4),
+    u(&["km2", "km²", "sqkm"], "km²", Cat::Area, 1e6),
+    u(&["ha", "hectare", "hectares"], "ha", Cat::Area, 1e4),
+    u(&["acre", "acres", "ac"], "acre", Cat::Area, 4046.8564224),
+    u(&["ft2", "ft²", "sqft", "square foot", "square feet"], "ft²", Cat::Area, 0.09290304),
+    u(&["in2", "in²", "sqin"], "in²", Cat::Area, 6.4516e-4),
+    u(&["yd2", "yd²", "sqyd"], "yd²", Cat::Area, 0.83612736),
+    u(&["mi2", "mi²", "sqmi"], "mi²", Cat::Area, 2_589_988.110336),
+    u(&["c", "°c", "celsius", "degc", "deg c", "degrees celsius"], "°C", Cat::Temp, 0.0),
+    u(&["f", "°f", "fahrenheit", "degf", "deg f", "degrees fahrenheit"], "°F", Cat::Temp, 0.0),
+    u(&["k", "kelvin"], "K", Cat::Temp, 0.0),
+];
+
+enum Found {
+    Phys(&'static Unit),
+    Money(String),
+}
+
+fn find_unit(text: &str) -> Option<Found> {
+    let t = text.trim().trim_end_matches('.').to_lowercase();
+    if t.is_empty() {
+        return None;
+    }
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    for unit in UNITS {
+        if unit.names.contains(&t.as_str()) {
+            return Some(Found::Phys(unit));
+        }
+    }
+    let code = match t.as_str() {
+        "$" => "USD".to_string(),
+        "€" => "EUR".to_string(),
+        "£" => "GBP".to_string(),
+        "¥" => "JPY".to_string(),
+        other => other.to_ascii_uppercase(),
+    };
+    rates::is_currency(&code).then_some(Found::Money(code))
+}
+
+fn temp_to_k(sym: &str, v: f64) -> f64 {
+    match sym {
+        "°C" => v + 273.15,
+        "°F" => (v - 32.0) * 5.0 / 9.0 + 273.15,
+        _ => v,
+    }
+}
+
+fn temp_from_k(sym: &str, k: f64) -> f64 {
+    match sym {
+        "°C" => k - 273.15,
+        "°F" => (k - 273.15) * 9.0 / 5.0 + 32.0,
+        _ => k,
+    }
+}
+
+/// "5 km", "20c", "$50", "100 usd" -> (number, unit text).
+fn parse_amount_unit(left: &str) -> Option<(f64, String)> {
+    let left = left.trim();
+    for sym in ['$', '€', '£', '¥'] {
+        if let Some(rest) = left.strip_prefix(sym) {
+            return Some((parse_num(rest)?, sym.to_string()));
+        }
+    }
+    let end = left.find(char::is_whitespace).unwrap_or(left.len());
+    if let Some(v) = parse_num(&left[..end]) {
+        return Some((v, left[end..].trim().to_string()));
+    }
+    // Glued unit: "5km", "20c", "100°f".
+    let split = left.find(|c: char| c.is_alphabetic() || c == '°')?;
+    Some((parse_num(&left[..split])?, left[split..].trim().to_string()))
+}
+
+fn conversion(left: &str, right: &str) -> Option<Command> {
+    let (value, from_text) = parse_amount_unit(left)?;
+    let from = find_unit(&from_text)?;
+    let to = find_unit(right)?;
+    let (out, label, uses_rates) = match (from, to) {
+        (Found::Phys(a), Found::Phys(b)) if a.cat == b.cat => {
+            let mut out = if a.cat == Cat::Temp { temp_from_k(b.sym, temp_to_k(a.sym, value)) } else { value * a.f / b.f };
+            if out.abs() < 1e-9 {
+                out = 0.0; // float dust from the Kelvin round trip
+            }
+            (Some((fmt_sig(out, 7), group(&fmt_sig(out, 7)))), b.sym.to_string(), false)
+        }
+        (Found::Money(a), Found::Money(b)) => {
+            let out = rates::convert(value, &a, &b).filter(|v| v.is_finite());
+            let shown = out.map(|v| {
+                let money = fmt_money(v);
+                (money.replace(',', ""), money)
+            });
+            (shown, b, true)
+        }
+        _ => return None,
+    };
+    let Some((raw, shown)) = out else {
+        // No rates yet: show a placeholder while the fetch runs.
+        let mut c = Command::new(CmdKind::Convert, "Fetching exchange rates…".into(), "");
+        c.uses_rates = uses_rates;
+        return Some(c);
+    };
+    let mut c = Command::new(CmdKind::Convert, format!("= {shown} {label}"), "Enter to copy");
+    c.copy = Some(format!("{raw} {label}"));
+    c.uses_rates = uses_rates;
+    Some(c)
+}
+
+fn parse_convert(s: &str) -> Option<Command> {
+    let lower = s.to_ascii_lowercase();
+    let lb = lower.as_bytes();
+    // Every separator position (overlaps allowed, so "5 in in cm" works), rightmost first.
+    let mut seps: Vec<(usize, usize)> = Vec::new();
+    for needle in [" to ", " in ", " as ", " into ", "->", "=>"] {
+        let nb = needle.as_bytes();
+        for i in 0..lb.len().saturating_sub(nb.len() - 1) {
+            if lb[i..].starts_with(nb) {
+                seps.push((i, nb.len()));
+            }
+        }
+    }
+    seps.sort_by_key(|s| std::cmp::Reverse(s.0));
+    seps.into_iter().find_map(|(pos, len)| conversion(&s[..pos], &s[pos + len..]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn calc(s: &str) -> Option<String> {
+        parse_calc(s).and_then(|c| c.copy)
+    }
+
+    fn sc(name: &str, target: &str) -> AppShortcut {
+        AppShortcut { id: 1, name: name.into(), target: target.into() }
+    }
+
+    #[test]
+    fn arithmetic() {
+        assert_eq!(calc("12*8.5").as_deref(), Some("102"));
+        assert_eq!(calc("2 + 2").as_deref(), Some("4"));
+        assert_eq!(calc("(1+2)*3").as_deref(), Some("9"));
+        assert_eq!(calc("2^10").as_deref(), Some("1024"));
+        assert_eq!(calc("2**3").as_deref(), Some("8"));
+        assert_eq!(calc("7 % 3").as_deref(), Some("1"));
+        assert_eq!(calc("10/4").as_deref(), Some("2.5"));
+        assert_eq!(calc("0.1+0.2").as_deref(), Some("0.3"));
+        assert_eq!(calc("1/3").as_deref(), Some("0.333333333333"));
+        assert_eq!(calc("1,000+5").as_deref(), Some("1005"));
+        assert_eq!(calc("6 × 7").as_deref(), Some("42"));
+        assert_eq!(calc("1e3 + 1").as_deref(), Some("1001"));
+    }
+
+    #[test]
+    fn precedence_and_unary_minus() {
+        assert_eq!(calc("2+3*4").as_deref(), Some("14"));
+        assert_eq!(calc("-2^2").as_deref(), Some("-4"));
+        assert_eq!(calc("2^-1").as_deref(), Some("0.5"));
+        assert_eq!(calc("2^3^2").as_deref(), Some("512"));
+        assert_eq!(calc("-5+2").as_deref(), Some("-3"));
+        assert_eq!(calc("3*-2").as_deref(), Some("-6"));
+    }
+
+    #[test]
+    fn functions_and_constants() {
+        assert_eq!(calc("sqrt(16)").as_deref(), Some("4"));
+        assert_eq!(calc("sqrt 81").as_deref(), Some("9"));
+        assert_eq!(calc("abs(-3.5)").as_deref(), Some("3.5"));
+        assert_eq!(calc("2pi").as_deref(), Some("6.28318530718"));
+        assert_eq!(calc("3(4+5)").as_deref(), Some("27"));
+        assert_eq!(calc("log(1000)").as_deref(), Some("3"));
+        assert_eq!(calc("round(2.6)").as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn percentages() {
+        assert_eq!(calc("100 + 10%").as_deref(), Some("110"));
+        assert_eq!(calc("100 - 10%").as_deref(), Some("90"));
+        assert_eq!(calc("50%").as_deref(), Some("0.5"));
+        assert_eq!(parse_percent_of("15% of 80").unwrap().copy.as_deref(), Some("12"));
+        assert_eq!(parse_percent_of("12.5% of 2*40").unwrap().copy.as_deref(), Some("10"));
+        assert!(parse_percent_of("what of 80").is_none());
+    }
+
+    #[test]
+    fn plain_text_is_not_maths() {
+        for s in ["2024", "pi", "e", "-5", "rust lifetimes", "iphone 15 pro", "1920x1080", "3 +", "(1+2", "2 2", "sqrt()", "1/0"] {
+            assert!(parse(s, &[]).is_none(), "{s} should be a plain search");
+        }
+        assert!(parse("", &[]).is_none());
+        assert!(parse("   ", &[]).is_none());
+    }
+
+    /// Every example in the README's command-bar table must actually work.
+    #[test]
+    fn readme_examples_all_parse() {
+        for q in [
+            "12*8+3", "2^10", "sqrt(144)", "15% of 80", "100+10%", "5 km to mi", "72 f in c", "2 gb to mb", "90 min to h",
+            "20 usd to eur", "£50 to jpy", "t 20m", "timer 1h30m tea", "t 90s", "sw", "open notepad", "open settings", "open github.com",
+        ] {
+            assert!(parse(q, &[]).is_some(), "README example `{q}` is not understood");
+        }
+        let val = |s: &str| parse(s, &[]).and_then(|c| c.copy).unwrap_or_default();
+        assert_eq!(val("12*8+3"), "99");
+        assert_eq!(val("2^10"), "1024");
+        assert_eq!(val("sqrt(144)"), "12");
+        assert_eq!(val("15% of 80"), "12");
+        assert_eq!(val("100+10%"), "110");
+        assert_eq!(val("90 min to h"), "1.5 h");
+    }
+
+    #[test]
+    fn question_mark_forces_search() {
+        assert!(parse("?2+2", &[]).is_none());
+        assert_eq!(search_query("?2+2"), "2+2");
+        assert_eq!(search_query("  weather  "), "weather");
+    }
+
+    #[test]
+    fn unit_conversions() {
+        let conv = |s: &str| parse(s, &[]).and_then(|c| c.copy);
+        assert_eq!(conv("5 km to mi").as_deref(), Some("3.106856 mi"));
+        assert_eq!(conv("1 mi to km").as_deref(), Some("1.609344 km"));
+        assert_eq!(conv("2.5 kg in lb").as_deref(), Some("5.511557 lb"));
+        assert_eq!(conv("1 gb to mb").as_deref(), Some("1000 MB"));
+        assert_eq!(conv("1 gib to mib").as_deref(), Some("1024 MiB"));
+        assert_eq!(conv("90 min to h").as_deref(), Some("1.5 h"));
+        assert_eq!(conv("100 km/h to mph").as_deref(), Some("62.13712 mph"));
+        assert_eq!(conv("1 acre to m2").as_deref(), Some("4046.856 m²"));
+        assert_eq!(conv("5km to m").as_deref(), Some("5000 m"));
+        assert_eq!(conv("1 cup to ml").as_deref(), Some("236.5882 ml"));
+    }
+
+    #[test]
+    fn temperatures() {
+        let conv = |s: &str| parse(s, &[]).and_then(|c| c.copy);
+        assert_eq!(conv("100 c to f").as_deref(), Some("212 °F"));
+        assert_eq!(conv("32 f to c").as_deref(), Some("0 °C"));
+        assert_eq!(conv("0 k to c").as_deref(), Some("-273.15 °C"));
+        assert_eq!(conv("20c to f").as_deref(), Some("68 °F"));
+    }
+
+    #[test]
+    fn inch_vs_the_word_in() {
+        let conv = |s: &str| parse(s, &[]).and_then(|c| c.copy);
+        assert_eq!(conv("5 in in cm").as_deref(), Some("12.7 cm"));
+        assert_eq!(conv("10 in to cm").as_deref(), Some("25.4 cm"));
+    }
+
+    #[test]
+    fn mismatched_units_are_not_a_conversion() {
+        assert!(parse("5 kg to km", &[]).is_none());
+        assert!(parse("5 to 10", &[]).is_none());
+        assert!(parse("how to in", &[]).is_none());
+        assert!(parse("km to mi", &[]).is_none());
+    }
+
+    #[test]
+    fn grouping_shows_thousands_but_copies_raw() {
+        let c = parse("1 mi to ft", &[]).unwrap();
+        assert_eq!(c.title, "= 5,280 ft");
+        assert_eq!(c.copy.as_deref(), Some("5280 ft"));
+        assert_eq!(parse("1000*1000", &[]).unwrap().title, "= 1,000,000");
+        assert_eq!(group("-1234567.5"), "-1,234,567.5");
+        assert_eq!(group("999"), "999");
+    }
+
+    #[test]
+    fn currency_asks_for_rates_instead_of_guessing() {
+        // Whether rates are cached on this machine or not, it must be a rates command.
+        let c = parse("100 usd to eur", &[]).unwrap();
+        assert!(c.uses_rates && c.kind == CmdKind::Convert);
+        let c = parse("$50 to gbp", &[]).unwrap();
+        assert!(c.uses_rates);
+        assert!(parse("100 usd to kg", &[]).is_none());
+    }
+
+    #[test]
+    fn timers() {
+        let t = |s: &str| match parse(s, &[]).map(|c| c.kind) {
+            Some(CmdKind::Timer { secs, label }) => Some((secs, label)),
+            _ => None,
+        };
+        assert_eq!(t("t 20m"), Some((1200, String::new())));
+        assert_eq!(t("timer 1h30m"), Some((5400, String::new())));
+        assert_eq!(t("t 1h 30m"), Some((5400, String::new())));
+        assert_eq!(t("t 90s"), Some((90, String::new())));
+        assert_eq!(t("t 25"), Some((1500, String::new())));
+        assert_eq!(t("t 20 min"), Some((1200, String::new())));
+        assert_eq!(t("t 1:30"), Some((90, String::new())));
+        assert_eq!(t("t 1.5h"), Some((5400, String::new())));
+        assert_eq!(t("T 5m boil eggs"), Some((300, "boil eggs".into())));
+        assert_eq!(t("t 10 tea"), Some((600, "tea".into())));
+        assert_eq!(t("t"), None);
+        assert_eq!(t("t soon"), None);
+        assert_eq!(t("t 0"), None);
+        assert_eq!(t("t 99h"), None);
+        assert_eq!(t("tea time"), None);
+    }
+
+    #[test]
+    fn stopwatch_words() {
+        for s in ["sw", "stopwatch", "SW start", "stopwatch start"] {
+            assert_eq!(parse(s, &[]).map(|c| c.kind), Some(CmdKind::Stopwatch), "{s}");
+        }
+        assert!(parse("sw boots", &[]).is_none());
+    }
+
+    #[test]
+    fn duration_words() {
+        assert_eq!(fmt_words(1200), "20m");
+        assert_eq!(fmt_words(5400), "1h 30m");
+        assert_eq!(fmt_words(45), "45s");
+        assert_eq!(fmt_words(3725), "1h 2m 5s");
+    }
+
+    #[test]
+    fn open_resolves_pins_aliases_and_sites() {
+        let pins = [sc("GitHub", "https://github.com"), sc("Notepad", "notepad.exe")];
+        let target = |s: &str| match parse(s, &pins).map(|c| c.kind) {
+            Some(CmdKind::Open { target }) => Some(target),
+            _ => None,
+        };
+        assert_eq!(target("open github").as_deref(), Some("https://github.com"));
+        assert_eq!(target("open GIT").as_deref(), Some("https://github.com"));
+        assert_eq!(target("open settings").as_deref(), Some("ms-settings:"));
+        assert_eq!(target("open task manager").as_deref(), Some("taskmgr.exe"));
+        assert_eq!(target("open example.com").as_deref(), Some("https://example.com"));
+        assert_eq!(target("run notepad.exe").as_deref(), Some("notepad.exe"));
+        assert_eq!(target("open C:\\Windows").as_deref(), Some("C:\\Windows"));
+        assert_eq!(target("open readme.txt").as_deref(), Some("readme.txt"));
+        assert_eq!(target("open"), None);
+        assert_eq!(parse("open settings", &pins).unwrap().title, "Open Settings");
+    }
+}

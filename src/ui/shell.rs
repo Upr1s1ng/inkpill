@@ -7,18 +7,21 @@ use crate::config::{AppConfig, NotchStyle};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::brightness::BrightnessState;
 use crate::modules::clipboard::ClipEntry;
+use crate::modules::command::{CmdKind, Command};
+use crate::modules::devices::NetKind;
 use crate::modules::discord::DiscordVoiceState;
 use crate::modules::lyrics::{active_line_index, LyricsResult};
 use crate::modules::privacy::SensorUse;
 use crate::modules::media::MediaSnapshot;
 use crate::modules::shelf::ShelfItem;
 use crate::modules::shortcuts::AppShortcut;
+use crate::modules::stopwatch::{format_centis, format_clock, Stopwatch};
 use crate::modules::system_events::PowerInfo;
 use crate::modules::tasks::{TaskFilter, TaskItem};
-use crate::modules::timer::TimerState;
+use crate::modules::timer::{live_timer, TimerState};
 use crate::modules::water::WaterState;
 use crate::os::d2d::D2dRenderer;
-use crate::state::{ExpandedTab, MascotMood, NotchState, NotchStateMachine, PeekKind};
+use crate::state::{ExpandedTab, FocusMode, MascotMood, NotchState, NotchStateMachine, PeekKind};
 use crate::ui::icons::*;
 use crate::ui::theme::*;
 use crate::util::{fmt_duration, local_now, long_date};
@@ -86,6 +89,13 @@ pub enum UiAction {
     TimerReset,
     TimerPreset(u64, bool), // seconds, is_break
     TimerAdjust(i32),       // minutes
+    SetFocusMode(FocusMode),
+    /// Starts a one-shot countdown (seconds) on the Timer mode.
+    QuickTimer(u64),
+    StopwatchToggle,
+    StopwatchLap,
+    StopwatchReset,
+    ToggleDeviceAlerts,
     LaunchShortcut(usize),
     RemoveShortcut(u64),
     AddShortcut,
@@ -212,6 +222,14 @@ pub struct ShellData<'a> {
     pub done_tasks: usize,
     pub next_task: Option<&'a TaskItem>,
     pub timer: &'a TimerState,
+    /// One-shot countdown (Focus tab, Timer mode) and the stopwatch.
+    pub quick: &'a TimerState,
+    pub stopwatch: &'a Stopwatch,
+    pub focus_mode: FocusMode,
+    /// What the Home search box currently means, if it is more than a web search.
+    pub command: Option<&'a Command>,
+    /// Album-art accent, already cross-faded between tracks.
+    pub accent: D2D1_COLOR_F,
     pub shortcuts: &'a [AppShortcut],
     pub shelf: &'a [ShelfItem],
     pub clips: &'a [ClipEntry],
@@ -228,10 +246,12 @@ pub struct ShellData<'a> {
 
 impl ShellData<'_> {
     fn accent(&self) -> D2D1_COLOR_F {
-        match self.media.accent() {
-            Some((r, g, b)) => rgba(r, g, b, 1.0),
-            None => SKY,
-        }
+        self.accent
+    }
+
+    /// Primary text with a hint of the album accent, for "what's playing now" highlights.
+    fn accent_text(&self, amount: f32) -> D2D1_COLOR_F {
+        mix(TEXT_PRIMARY, self.accent, amount)
     }
 }
 
@@ -519,8 +539,10 @@ pub fn draw_shell(
     // Minimal style collapses to a thin bezel bar with a status dot.
     if cfg.style == NotchStyle::Minimal && sm.state == NotchState::Collapsed && h < cfg.collapsed_height {
         d2d.draw_top_edge_notch(x, y, w, h, 5.0, 5.0, BG_MINIMAL, BG_MINIMAL, rgba(0, 0, 0, 0.0));
-        let dot = if data.timer.running {
+        let dot = if live_timer(data.timer, data.quick).is_some() {
             SKY
+        } else if data.stopwatch.running {
+            AMBER
         } else if data.media.is_playing {
             data.accent()
         } else if data.discord.in_call {
@@ -640,21 +662,35 @@ fn draw_collapsed(
     let cy = y + h * 0.5;
     hits.push(Rect::new(x, y, w, h), UiAction::ToggleExpand);
 
-    // Live activity: focus timer
-    if data.timer.running {
-        let frac = data.timer.progress();
+    // Live activity: a countdown (whichever of focus / quick ends first)
+    if let Some(t) = live_timer(data.timer, data.quick) {
+        let frac = t.progress();
         let rc = x + 22.0;
-        let col = if data.timer.is_break { EMERALD } else { SKY };
+        let col = if t.is_break { EMERALD } else if t.quick { VIOLET } else { SKY };
         d2d.draw_circle(rc, cy, 7.5, rgba(255, 255, 255, 0.15), 2.2);
         d2d.draw_arc_ring(rc, cy, 7.5, -90.0, (1.0 - frac) * 360.0, col, 2.2);
-        d2d.draw_text(&data.timer.label, x + 36.0, y, w * 0.5 - 36.0, h, TEXT_SECONDARY, &d2d.font_small, 0);
-        d2d.draw_text(&data.timer.formatted_remaining(), x + w * 0.5, y, w * 0.5 - 16.0, h, col, &d2d.font_semibold, 2);
+        d2d.draw_text(&t.label, x + 36.0, y, w * 0.5 - 36.0, h, TEXT_SECONDARY, &d2d.font_small, 0);
+        d2d.draw_text(&t.formatted_remaining(), x + w * 0.5, y, w * 0.5 - 16.0, h, col, &d2d.font_semibold, 2);
+        return;
+    }
+
+    // Live activity: stopwatch (the ring sweeps once a minute)
+    if data.stopwatch.running {
+        let rc = x + 22.0;
+        let el = data.stopwatch.elapsed();
+        let sweep = (el.as_secs_f32() % 60.0) / 60.0;
+        d2d.draw_circle(rc, cy, 7.5, rgba(255, 255, 255, 0.15), 2.2);
+        d2d.draw_arc_ring(rc, cy, 7.5, -90.0, sweep * 360.0, AMBER, 2.2);
+        d2d.draw_text("Stopwatch", x + 36.0, y, w * 0.5 - 36.0, h, TEXT_SECONDARY, &d2d.font_small, 0);
+        d2d.draw_text(&format_clock(el), x + w * 0.5, y, w * 0.5 - 16.0, h, AMBER, &d2d.font_semibold, 2);
         return;
     }
 
     // Live activity: music
     if data.media.has_track() && data.media.is_playing {
         let art = Rect::new(x + 9.0, cy - 11.0, 22.0, 22.0);
+        // A soft halo of the cover colour behind the art.
+        d2d.fill_glow(art.cx(), art.cy(), 20.0, 14.0, with_alpha(data.accent(), 0.28));
         draw_art(d2d, data, art, 6.0);
         // Same gutter on both sides so the text is centred on the island.
         const GUTTER: f32 = 46.0;
@@ -734,12 +770,13 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     // easeOutCubic
     let e = 1.0 - (1.0 - p).powi(3);
     let travel = h * 0.55;
+    let ink = data.accent_text(0.32);
     d2d.push_clip(x, y, w, h);
     if e < 1.0 && idx > 0 {
-        d2d.draw_text(text_of(idx - 1), x, y - travel * e, w, h, with_alpha(TEXT_PRIMARY, 1.0 - e), &d2d.font_lyric, 1);
+        d2d.draw_text(text_of(idx - 1), x, y - travel * e, w, h, with_alpha(ink, 1.0 - e), &d2d.font_lyric, 1);
     }
     let a = if idx > 0 { e } else { 1.0 };
-    d2d.draw_text(text_of(idx), x, y + travel * (1.0 - a), w, h, with_alpha(TEXT_PRIMARY, a), &d2d.font_lyric, 1);
+    d2d.draw_text(text_of(idx), x, y + travel * (1.0 - a), w, h, with_alpha(ink, a), &d2d.font_lyric, 1);
     d2d.pop_clip();
     true
 }
@@ -868,6 +905,17 @@ fn draw_peek(
                 PeekKind::AudioDevice(true) => (VIOLET, |d, x, y, r, c| draw_icon_headphones(d, x, y, r, c, false)),
                 PeekKind::AudioDevice(false) => (SKY, |d, x, y, r, c| draw_icon_speaker(d, x, y, r, c, false)),
                 PeekKind::Download => (EMERALD, draw_icon_download),
+                PeekKind::Usb(true) => (SKY, draw_icon_usb),
+                PeekKind::Usb(false) => (TEXT_SECONDARY, draw_icon_usb),
+                PeekKind::Bluetooth(true) => (SKY, draw_icon_bluetooth),
+                PeekKind::Bluetooth(false) => (TEXT_SECONDARY, draw_icon_bluetooth),
+                PeekKind::Network { kind: NetKind::Wifi, up: true } => (EMERALD, draw_icon_wifi),
+                PeekKind::Network { kind: NetKind::Wired, up: true } => (EMERALD, draw_icon_ethernet),
+                PeekKind::Network { kind: NetKind::Vpn, up: true } => (VIOLET, draw_icon_shield),
+                PeekKind::Network { kind: NetKind::Vpn, up: false } => (AMBER, draw_icon_shield),
+                PeekKind::Network { .. } => (ROSE, draw_icon_wifi_off),
+                PeekKind::Copied => (EMERALD, draw_icon_check),
+                PeekKind::Notice => (ROSE, draw_icon_x),
                 _ => (SKY, draw_icon_widgets),
             };
             d2d.fill_circle(lead.cx(), lead.cy(), 21.0, with_alpha(col, 0.16));
@@ -985,7 +1033,8 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
     // Search
     let sr = Rect::new(b.x, b.y, b.w, 32.0);
     let focused = data.focused_input == Some(0);
-    text_input(d2d, hits, sr, data.search_text, "Search the web", focused, 0, 34.0);
+    let placeholder = if focused { "Search the web · try 12*8, 5 km to mi, 20 usd to eur, t 20m, open notepad" } else { "Search the web" };
+    text_input(d2d, hits, sr, data.search_text, placeholder, focused, 0, 34.0);
     draw_icon_search(d2d, sr.x + 18.0, sr.cy(), 5.8, if focused { SKY } else { TEXT_MUTED });
     if !focused && data.search_text.is_empty() {
         d2d.draw_text("Ctrl+Alt+Space", sr.x + sr.w - 120.0, sr.y, 106.0, sr.h, TEXT_MUTED, &d2d.font_tiny, 2);
@@ -1017,7 +1066,7 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
         let dur = data.media.duration_secs;
         if dur > 0.0 {
             let ratio = data.seek_preview.unwrap_or((pos / dur) as f32);
-            slider_thin(d2d, hits, sl, ratio, PILL_WHITE, SLIDER_SEEK, 0);
+            slider_thin(d2d, hits, sl, ratio, data.accent(), SLIDER_SEEK, 0);
         }
         let cy = sl.y + 40.0;
         let mid = left.cx();
@@ -1070,15 +1119,15 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
     let sy = rt.y + 76.0;
     let stat_w = (rt.w - 24.0) / 3.0;
     let water_pct = (data.water.taken_ml as f32 / data.water.goal_ml.max(1) as f32 * 100.0).round() as u32;
+    let focus_stat = match live_timer(data.timer, data.quick) {
+        Some(t) => (t.formatted_remaining(), if t.quick { "timer" } else { "focusing" }),
+        None if data.stopwatch.running => (format_clock(data.stopwatch.elapsed()), "stopwatch"),
+        None => (format!("{}m", data.timer.focus_secs / 60), "focus"),
+    };
     let stats: [(String, &str, D2D1_COLOR_F, UiAction); 3] = [
         (format!("{}", data.open_tasks), "tasks left", EMERALD, UiAction::SelectTab(ExpandedTab::Tasks)),
         (format!("{water_pct}%"), "hydrated", WATER_CYAN, UiAction::SelectTab(ExpandedTab::Water)),
-        (
-            if data.timer.running { data.timer.formatted_remaining() } else { format!("{}m", data.timer.focus_secs / 60) },
-            if data.timer.running { "focusing" } else { "focus" },
-            SKY,
-            UiAction::SelectTab(ExpandedTab::Timer),
-        ),
+        (focus_stat.0, focus_stat.1, SKY, UiAction::SelectTab(ExpandedTab::Timer)),
     ];
     for (i, (v, l, c, a)) in stats.iter().enumerate() {
         let r = Rect::new(rt.x + 12.0 + i as f32 * stat_w, sy, stat_w - 4.0, 28.0);
@@ -1126,6 +1175,53 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
             cx += cw + 8.0;
         }
         icon_button(d2d, hits, max_x - 15.0, chip_y + 15.0, 15.0, false, UiAction::FocusInput(2), |d, x, y, c| draw_icon_plus(d, x, y, 5.5, c));
+    }
+
+    // Command result floats over the cards, drawn last so it also wins hit-testing.
+    if let Some(cmd) = data.command {
+        draw_command_row(d2d, cmd, Rect::new(b.x, b.y + 36.0, b.w, 44.0), hits);
+    }
+}
+
+/// The inline answer under the search box: "= 1,056", "Start 20 min timer", "Open Notepad".
+fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitMap) {
+    let ready = !cmd.hint.is_empty();
+    let col = match cmd.kind {
+        CmdKind::Calc | CmdKind::Convert => SKY,
+        CmdKind::Timer { .. } => SKY,
+        CmdKind::Stopwatch => AMBER,
+        CmdKind::Open { .. } => VIOLET,
+    };
+    let hov = ready && hits.hovered(r);
+    d2d.fill_round_rect(r.x, r.y, r.w, r.h, 14.0, if hov { rgba(30, 34, 50, 0.99) } else { rgba(18, 20, 30, 0.985) });
+    d2d.draw_round_rect(r.x, r.y, r.w, r.h, 14.0, with_alpha(col, if ready { 0.55 } else { 0.25 }), 1.2);
+
+    let badge = Rect::new(r.x + 10.0, r.cy() - 14.0, 28.0, 28.0);
+    d2d.fill_circle(badge.cx(), badge.cy(), 14.0, with_alpha(col, 0.18));
+    match cmd.kind {
+        CmdKind::Calc | CmdKind::Convert => {
+            d2d.draw_text("=", badge.x, badge.y - 1.0, badge.w, badge.h, col, &d2d.font_bold, 1);
+        }
+        CmdKind::Timer { .. } => draw_icon_timer_dial(d2d, badge.cx(), badge.cy(), 7.5, col),
+        CmdKind::Stopwatch => draw_icon_stopwatch(d2d, badge.cx(), badge.cy(), 7.5, col),
+        CmdKind::Open { .. } => draw_icon_widgets(d2d, badge.cx(), badge.cy(), 7.5, col),
+    }
+
+    let title = cmd.title.strip_prefix("= ").unwrap_or(&cmd.title);
+    let hint_w = if ready { 96.0 } else { 0.0 };
+    d2d.draw_text(
+        title,
+        r.x + 48.0,
+        r.y,
+        r.w - 48.0 - hint_w - 14.0,
+        r.h,
+        if ready { TEXT_PRIMARY } else { TEXT_SECONDARY },
+        &d2d.font_bold,
+        0,
+    );
+    if ready {
+        d2d.draw_text(cmd.hint, r.x + r.w - hint_w - 14.0, r.y, hint_w, r.h, TEXT_MUTED, &d2d.font_tiny, 2);
+        hits.push(r, UiAction::SubmitSearch);
     }
 }
 
@@ -1185,7 +1281,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     let sy = b.y + 84.0;
     if dur > 0.0 {
         let ratio = data.seek_preview.unwrap_or((pos / dur) as f32);
-        slider_thin(d2d, hits, Rect::new(rx, sy, rw, 10.0), ratio, PILL_WHITE, SLIDER_SEEK, 0);
+        slider_thin(d2d, hits, Rect::new(rx, sy, rw, 10.0), ratio, accent, SLIDER_SEEK, 0);
         let shown = ratio as f64 * dur;
         d2d.draw_text(&fmt_duration(shown), rx, sy + 10.0, 60.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
         d2d.draw_text(&format!("-{}", fmt_duration(dur - shown)), rx + rw - 60.0, sy + 10.0, 60.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 2);
@@ -1234,7 +1330,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
                 rr.y,
                 rr.w,
                 rr.h,
-                if is_cur { TEXT_PRIMARY } else if hov { TEXT_SECONDARY } else { TEXT_MUTED },
+                if is_cur { data.accent_text(0.55) } else if hov { TEXT_SECONDARY } else { TEXT_MUTED },
                 if is_cur { &d2d.font_bold } else { &d2d.font_small },
                 1,
             );
@@ -1328,52 +1424,154 @@ fn draw_tasks_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
 // ---- Focus timer -----------------------------------------------------------
 
 fn draw_timer_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
-    let t = data.timer;
-    let col = if t.is_break { EMERALD } else { SKY };
     let left = Rect::new(b.x, b.y, 230.0, b.h);
+    let rx = left.x + left.w + 18.0;
+    let rw = b.x + b.w - rx;
+    let labels: Vec<&str> = FocusMode::ALL.iter().map(|m| m.label()).collect();
+    let active = FocusMode::ALL.iter().position(|m| *m == data.focus_mode).unwrap_or(0);
+    segmented(d2d, hits, Rect::new(rx, b.y, rw, 28.0), &labels, active, |i| UiAction::SetFocusMode(FocusMode::ALL[i]));
+    let body = Rect::new(rx, b.y + 40.0, rw, b.h - 40.0);
+    match data.focus_mode {
+        FocusMode::Pomodoro => draw_countdown(d2d, data.timer, false, left, body, hits),
+        FocusMode::Timer => draw_countdown(d2d, data.quick, true, left, body, hits),
+        FocusMode::Stopwatch => draw_stopwatch(d2d, data.stopwatch, left, body, hits),
+    }
+}
+
+/// Big progress ring in the left card; shared by the countdown and stopwatch modes.
+fn draw_ring_card(d2d: &D2dRenderer, left: Rect, frac: f32, col: D2D1_COLOR_F, dot: bool) -> (f32, f32, f32) {
     card(d2d, left);
     let rc = (left.cx(), left.cy());
     let rad = (left.h * 0.5 - 22.0).min(96.0);
     d2d.draw_circle(rc.0, rc.1, rad, rgba(255, 255, 255, 0.08), 8.0);
-    let remaining_frac = 1.0 - t.progress();
-    d2d.draw_arc_ring(rc.0, rc.1, rad, -90.0, remaining_frac * 360.0, col, 8.0);
-    if t.running {
-        // Leading dot
-        let a = (-90.0 + remaining_frac * 360.0f32).to_radians();
+    d2d.draw_arc_ring(rc.0, rc.1, rad, -90.0, frac * 360.0, col, 8.0);
+    if dot {
+        let a = (-90.0 + frac * 360.0f32).to_radians();
         d2d.fill_circle(rc.0 + rad * a.cos(), rc.1 + rad * a.sin(), 6.0, PILL_WHITE);
     }
-    d2d.draw_text(&t.formatted_remaining(), rc.0 - rad, rc.1 - 24.0, rad * 2.0, 40.0, TEXT_PRIMARY, &d2d.font_hero, 1);
-    d2d.draw_text(&t.label, rc.0 - rad, rc.1 + 16.0, rad * 2.0, 18.0, col, &d2d.font_semibold, 1);
+    (rc.0, rc.1, rad)
+}
 
-    let rx = left.x + left.w + 18.0;
-    let rw = b.x + b.w - rx;
-    d2d.draw_text(if t.running { "In progress" } else if t.remaining_secs < t.total_secs as f64 { "Paused" } else { "Ready" }, rx, b.y + 4.0, rw, 22.0, TEXT_PRIMARY, &d2d.font_title, 0);
-    let sub = if t.running {
-        format!("Ends at {}", t.until_done_clock())
+/// Pomodoro (`quick == false`) and the one-shot timer (`quick == true`).
+fn draw_countdown(d2d: &D2dRenderer, t: &TimerState, quick: bool, left: Rect, body: Rect, hits: &mut UiHitMap) {
+    let col = if t.is_break {
+        EMERALD
+    } else if quick {
+        VIOLET
     } else {
-        format!("Would end at {}", t.until_done_clock())
+        SKY
     };
-    d2d.draw_text(&sub, rx, b.y + 28.0, rw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
-    for i in 0..t.total_rounds.min(8) {
-        let filled = i + 1 < t.round || (i + 1 == t.round && t.is_break);
-        let current = i + 1 == t.round && !t.is_break;
-        d2d.fill_round_rect(rx + i as f32 * 22.0, b.y + 54.0, 16.0, 6.0, 3.0, if filled { col } else if current { with_alpha(col, 0.45) } else { TRACK_BG });
+    let (cx, cy, rad) = draw_ring_card(d2d, left, 1.0 - t.progress(), col, t.running);
+    d2d.draw_text(&t.formatted_remaining(), cx - rad, cy - 24.0, rad * 2.0, 40.0, TEXT_PRIMARY, &d2d.font_hero, 1);
+    d2d.draw_text(&t.label, cx - rad, cy + 16.0, rad * 2.0, 18.0, col, &d2d.font_semibold, 1);
+
+    let (rx, rw) = (body.x, body.w);
+    let state = if t.running {
+        "In progress"
+    } else if t.remaining_secs < t.total_secs as f64 {
+        "Paused"
+    } else {
+        "Ready"
+    };
+    d2d.draw_text(state, rx, body.y, rw, 22.0, TEXT_PRIMARY, &d2d.font_title, 0);
+    let sub = if t.running { format!("Ends at {}", t.until_done_clock()) } else { format!("Would end at {}", t.until_done_clock()) };
+    d2d.draw_text(&sub, rx, body.y + 24.0, rw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
+
+    // Pomodoro shows its round pips; the one-shot timer has none, so everything moves up.
+    let mut by = body.y + 48.0;
+    if !quick {
+        for i in 0..t.total_rounds.min(8) {
+            let filled = i + 1 < t.round || (i + 1 == t.round && t.is_break);
+            let current = i + 1 == t.round && !t.is_break;
+            d2d.fill_round_rect(rx + i as f32 * 22.0, by + 4.0, 16.0, 6.0, 3.0, if filled { col } else if current { with_alpha(col, 0.45) } else { TRACK_BG });
+        }
+        d2d.draw_text(&format!("Round {} of {}", t.round, t.total_rounds), rx + t.total_rounds.min(8) as f32 * 22.0 + 6.0, by - 3.0, 120.0, 20.0, TEXT_MUTED, &d2d.font_tiny, 0);
+        by += 22.0;
     }
-    d2d.draw_text(&format!("Round {} of {}", t.round, t.total_rounds), rx + t.total_rounds.min(8) as f32 * 22.0 + 6.0, b.y + 47.0, 120.0, 20.0, TEXT_MUTED, &d2d.font_tiny, 0);
 
-    let cy = b.y + 78.0;
-    button(d2d, hits, Rect::new(rx, cy, 120.0, 36.0), if t.running { "Pause" } else { "Start" }, Btn::Primary, UiAction::TimerToggle);
-    button(d2d, hits, Rect::new(rx + 128.0, cy, 84.0, 36.0), "Reset", Btn::Secondary, UiAction::TimerReset);
-    button(d2d, hits, Rect::new(rx + 220.0, cy, 52.0, 36.0), "−5", Btn::Secondary, UiAction::TimerAdjust(-5));
-    button(d2d, hits, Rect::new(rx + 280.0, cy, 52.0, 36.0), "+5", Btn::Secondary, UiAction::TimerAdjust(5));
+    let step = if quick { 1 } else { 5 };
+    button(d2d, hits, Rect::new(rx, by, 120.0, 36.0), if t.running { "Pause" } else { "Start" }, Btn::Primary, UiAction::TimerToggle);
+    button(d2d, hits, Rect::new(rx + 128.0, by, 84.0, 36.0), "Reset", Btn::Secondary, UiAction::TimerReset);
+    button(d2d, hits, Rect::new(rx + 220.0, by, 52.0, 36.0), &format!("−{step}"), Btn::Secondary, UiAction::TimerAdjust(-step));
+    button(d2d, hits, Rect::new(rx + 280.0, by, 52.0, 36.0), &format!("+{step}"), Btn::Secondary, UiAction::TimerAdjust(step));
 
-    d2d.draw_text("Presets", rx, cy + 48.0, rw, 18.0, TEXT_MUTED, &d2d.font_tiny, 0);
-    let presets: [(&str, u64, bool); 4] = [("Focus 25", 1500, false), ("Deep 50", 3000, false), ("Break 5", 300, true), ("Long 15", 900, true)];
-    let pw = (rw - 3.0 * 8.0) / 4.0;
-    for (i, (lbl, secs, brk)) in presets.iter().enumerate() {
-        let r = Rect::new(rx + i as f32 * (pw + 8.0), cy + 68.0, pw, 32.0);
-        let is_cur = t.total_secs == *secs && t.is_break == *brk;
-        button(d2d, hits, r, lbl, if is_cur { Btn::Tinted(if *brk { EMERALD } else { SKY }) } else { Btn::Secondary }, UiAction::TimerPreset(*secs, *brk));
+    d2d.draw_text(if quick { "Start a timer" } else { "Presets" }, rx, by + 46.0, rw, 18.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    let py = by + 66.0;
+    if quick {
+        let presets: [(&str, u64); 6] = [("1m", 60), ("5m", 300), ("10m", 600), ("15m", 900), ("30m", 1800), ("1h", 3600)];
+        let gap = 6.0;
+        let pw = (rw - gap * 5.0) / 6.0;
+        for (i, (lbl, secs)) in presets.iter().enumerate() {
+            let r = Rect::new(rx + i as f32 * (pw + gap), py, pw, 32.0);
+            let is_cur = t.total_secs == *secs;
+            button(d2d, hits, r, lbl, if is_cur { Btn::Tinted(VIOLET) } else { Btn::Secondary }, UiAction::QuickTimer(*secs));
+        }
+    } else {
+        let presets: [(&str, u64, bool); 4] = [("Focus 25", 1500, false), ("Deep 50", 3000, false), ("Break 5", 300, true), ("Long 15", 900, true)];
+        let pw = (rw - 3.0 * 8.0) / 4.0;
+        for (i, (lbl, secs, brk)) in presets.iter().enumerate() {
+            let r = Rect::new(rx + i as f32 * (pw + 8.0), py, pw, 32.0);
+            let is_cur = t.total_secs == *secs && t.is_break == *brk;
+            button(d2d, hits, r, lbl, if is_cur { Btn::Tinted(if *brk { EMERALD } else { SKY }) } else { Btn::Secondary }, UiAction::TimerPreset(*secs, *brk));
+        }
+    }
+}
+
+fn draw_stopwatch(d2d: &D2dRenderer, sw: &Stopwatch, left: Rect, body: Rect, hits: &mut UiHitMap) {
+    let el = sw.elapsed();
+    // One lap of the ring per minute.
+    let sweep = (el.as_secs_f32() % 60.0) / 60.0;
+    let (cx, cy, rad) = draw_ring_card(d2d, left, if sw.is_idle() { 0.0 } else { sweep.max(0.004) }, AMBER, sw.running);
+    d2d.draw_text(&format_clock(el), cx - rad, cy - 24.0, rad * 2.0, 40.0, TEXT_PRIMARY, &d2d.font_hero, 1);
+    d2d.draw_text(&format_centis(el), cx - rad, cy + 16.0, rad * 2.0, 18.0, AMBER, &d2d.font_semibold, 1);
+
+    let (rx, rw) = (body.x, body.w);
+    let state = if sw.running {
+        "Running"
+    } else if sw.is_idle() {
+        "Ready"
+    } else {
+        "Paused"
+    };
+    d2d.draw_text(state, rx, body.y, rw, 22.0, TEXT_PRIMARY, &d2d.font_title, 0);
+    let sub = match sw.laps.len() {
+        0 => "Press Lap to mark a split".to_string(),
+        1 => "1 lap".to_string(),
+        n => format!("{n} laps"),
+    };
+    d2d.draw_text(&sub, rx, body.y + 24.0, rw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
+
+    let by = body.y + 48.0;
+    button(d2d, hits, Rect::new(rx, by, 120.0, 36.0), if sw.running { "Pause" } else { "Start" }, Btn::Primary, UiAction::StopwatchToggle);
+    button(d2d, hits, Rect::new(rx + 128.0, by, 84.0, 36.0), "Lap", if sw.running { Btn::Secondary } else { Btn::Tinted(TEXT_MUTED) }, UiAction::StopwatchLap);
+    button(d2d, hits, Rect::new(rx + 220.0, by, 84.0, 36.0), "Reset", Btn::Secondary, UiAction::StopwatchReset);
+
+    // Newest laps first; the fastest and slowest splits get a colour once there are enough to compare.
+    let rows = sw.lap_rows();
+    let ly = by + 48.0;
+    if rows.is_empty() {
+        d2d.draw_text("Laps show up here", rx, ly + 4.0, rw, 18.0, TEXT_MUTED, &d2d.font_tiny, 0);
+        return;
+    }
+    let (best, worst) = if rows.len() >= 3 {
+        let splits = rows.iter().map(|r| r.1);
+        (splits.clone().min(), splits.max())
+    } else {
+        (None, None)
+    };
+    for (i, (n, split, total)) in rows.iter().take(4).enumerate() {
+        let r = Rect::new(rx, ly + i as f32 * 24.0, rw, 22.0);
+        d2d.fill_round_rect(r.x, r.y, r.w, r.h, 8.0, if i % 2 == 0 { rgba(255, 255, 255, 0.04) } else { rgba(255, 255, 255, 0.0) });
+        let c = if Some(*split) == best {
+            EMERALD
+        } else if Some(*split) == worst {
+            ROSE
+        } else {
+            TEXT_PRIMARY
+        };
+        d2d.draw_text(&format!("Lap {n}"), r.x + 10.0, r.y, 60.0, r.h, TEXT_MUTED, &d2d.font_small, 0);
+        d2d.draw_text(&format!("{}{}", format_clock(*split), format_centis(*split)), r.x + 70.0, r.y, 100.0, r.h, c, &d2d.font_semibold, 0);
+        d2d.draw_text(&format_clock(*total), r.x + r.w - 110.0, r.y, 100.0, r.h, TEXT_SECONDARY, &d2d.font_small, 2);
     }
 }
 
@@ -1641,16 +1839,17 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
 
     let rx = right.x + 14.0;
     let rw = right.w - 28.0;
-    let rows2: [(&str, bool, UiAction); 4] = [
+    let rows2: [(&str, bool, UiAction); 5] = [
         ("Show track changes", cfg.media_peek, UiAction::ToggleMediaPeek),
         ("Download alerts", cfg.download_alerts, UiAction::ToggleDownloadAlerts),
+        ("USB, Bluetooth & network alerts", cfg.device_alerts, UiAction::ToggleDeviceAlerts),
         ("Sound on reminders", cfg.chimes_enabled, UiAction::ToggleChimes),
         ("Mascot eyes", cfg.mascot_enabled, UiAction::ToggleMascot),
     ];
     for (i, (lbl, on, act)) in rows2.iter().enumerate() {
         switch(d2d, hits, Rect::new(rx, right.y + 6.0 + i as f32 * row_h, rw, row_h), lbl, *on, *act);
     }
-    let sy = right.y + 6.0 + 4.0 * row_h + 6.0;
+    let sy = right.y + 6.0 + 5.0 * row_h + 6.0;
     d2d.draw_text("Style", rx, sy, 60.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
     let styles = [NotchStyle::TopEdge, NotchStyle::FloatingPill, NotchStyle::Minimal];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);

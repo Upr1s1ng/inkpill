@@ -402,3 +402,71 @@ pub fn draw_icon_gear(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COL
         d2d.draw_line(x1, y1, x2, y2, col, 1.6);
     }
 }
+
+/// Bluetooth rune.
+pub fn draw_icon_bluetooth(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_polyline(
+        &[
+            (cx - r * 0.55, cy - r * 0.45),
+            (cx + r * 0.5, cy + r * 0.45),
+            (cx, cy + r * 0.95),
+            (cx, cy - r * 0.95),
+            (cx + r * 0.5, cy - r * 0.45),
+            (cx - r * 0.55, cy + r * 0.45),
+        ],
+        col,
+        1.6,
+    );
+}
+
+/// USB trident: a stem with a circle at the base, and a square, a circle and an arrow head on its branches.
+pub fn draw_icon_usb(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let top = cy - r * 0.75;
+    let base = cy + r * 0.55;
+    d2d.draw_line(cx, top, cx, base, col, 1.5);
+    d2d.fill_circle(cx, base + r * 0.2, r * 0.22, col);
+    d2d.fill_triangle((cx, top - r * 0.28), (cx - r * 0.2, top + r * 0.1), (cx + r * 0.2, top + r * 0.1), col);
+    // Left branch ends in a square, right branch in a ring.
+    d2d.draw_polyline(&[(cx, cy + r * 0.1), (cx - r * 0.5, cy - r * 0.15), (cx - r * 0.5, cy - r * 0.32)], col, 1.3);
+    d2d.fill_rect(cx - r * 0.62, cy - r * 0.5, r * 0.24, r * 0.2, col);
+    d2d.draw_polyline(&[(cx, cy - r * 0.1), (cx + r * 0.5, cy - r * 0.35), (cx + r * 0.5, cy - r * 0.45)], col, 1.3);
+    d2d.draw_circle(cx + r * 0.5, cy - r * 0.58, r * 0.14, col, 1.2);
+}
+
+fn wifi_arcs(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let oy = cy + r * 0.6;
+    for k in 1..=3 {
+        d2d.draw_arc_ring(cx, oy, r * 0.42 * k as f32, -135.0, 90.0, col, 1.6);
+    }
+    d2d.fill_circle(cx, oy, r * 0.13, col);
+}
+
+/// Wi-Fi fan.
+pub fn draw_icon_wifi(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    wifi_arcs(d2d, cx, cy, r, col);
+}
+
+/// Wi-Fi fan with a slash through it.
+pub fn draw_icon_wifi_off(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    wifi_arcs(d2d, cx, cy, r, col);
+    d2d.draw_line(cx - r * 0.85, cy - r * 0.7, cx + r * 0.85, cy + r * 0.8, ROSE, 1.8);
+}
+
+/// A network plug.
+pub fn draw_icon_ethernet(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_round_rect(cx - r * 0.7, cy - r * 0.8, r * 1.4, r * 1.0, 2.0, col, 1.5);
+    for k in 0..3 {
+        let x = cx - r * 0.35 + k as f32 * r * 0.35;
+        d2d.draw_line(x, cy - r * 0.62, x, cy - r * 0.25, col, 1.2);
+    }
+    d2d.draw_line(cx, cy + r * 0.2, cx, cy + r * 0.55, col, 1.5);
+    d2d.draw_line(cx - r * 0.55, cy + r * 0.55, cx + r * 0.55, cy + r * 0.55, col, 1.5);
+}
+
+/// A stopwatch: a ring with a crown and one hand.
+pub fn draw_icon_stopwatch(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    d2d.draw_circle(cx, cy + r * 0.12, r * 0.72, col, 1.5);
+    d2d.draw_line(cx - r * 0.2, cy - r * 0.78, cx + r * 0.2, cy - r * 0.78, col, 1.5);
+    d2d.draw_line(cx, cy - r * 0.78, cx, cy - r * 0.6, col, 1.5);
+    d2d.draw_line(cx, cy + r * 0.12, cx + r * 0.32, cy - r * 0.22, col, 1.5);
+}

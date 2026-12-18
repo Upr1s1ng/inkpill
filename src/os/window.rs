@@ -67,6 +67,8 @@ use crate::modules::audio::{looks_like_headphones, AppAudioSession, AudioControl
 use crate::modules::privacy::{sensors_in_use, SensorUse};
 use crate::modules::brightness::{BrightnessState, BrightnessWorker};
 use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
+use crate::modules::command::{self, CmdKind, Command};
+use crate::modules::devices::{self, DeviceEvent, DeviceMonitor};
 use crate::modules::discord::DiscordController;
 use crate::modules::downloads::DownloadWatcher;
 use crate::modules::lyrics::{fetch_lyrics_async, line_transition_near, LyricsResult};
@@ -75,12 +77,14 @@ use crate::modules::screenshot::{clipboard_has_only_image, read_clipboard_image,
 use crate::modules::search::open_google_search;
 use crate::modules::shelf::FileShelf;
 use crate::modules::shortcuts::ShortcutManager;
+use crate::modules::stopwatch::Stopwatch;
 use crate::modules::system_events::{power_info, SysEvent, SystemEventMonitor};
 use crate::modules::tasks::{TaskFilter, TaskManager};
-use crate::modules::timer::TimerState;
+use crate::modules::timer::{live_timer, TimerState};
 use crate::modules::water::WaterTracker;
 use crate::os::d2d::D2dRenderer;
-use crate::state::{ExpandedTab, NotchState, NotchStateMachine, PeekKind};
+use crate::state::{ExpandedTab, FocusMode, NotchState, NotchStateMachine, PeekKind};
+use crate::ui::theme::rgba;
 use crate::ui::shell::{
     draw_shell, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_SEEK,
     SLIDER_VOLUME,
@@ -94,6 +98,11 @@ const TIMER_AMBIENT_ID: usize = 4;
 const TIMER_REPLAY_ID: usize = 5;
 static MISSED_MEDIA: AtomicBool = AtomicBool::new(false);
 static MISSED_DOWNLOADS: AtomicBool = AtomicBool::new(false);
+static MISSED_DEVICES: AtomicBool = AtomicBool::new(false);
+/// How long the album accent takes to cross-fade when the track changes.
+const ACCENT_FADE_SECS: f32 = 0.6;
+/// Accent when nothing is playing (matches `theme::SKY`).
+const DEFAULT_ACCENT: (u8, u8, u8) = (77, 171, 255);
 const HOTKEY_TOGGLE_HIDE: i32 = 1;
 const HOTKEY_SEARCH: i32 = 2;
 const HOTKEY_EXPAND: i32 = 3;
@@ -105,6 +114,10 @@ const WM_DRAG_ENTER: u32 = WM_APP + 5;
 const WM_DRAG_LEAVE: u32 = WM_APP + 6;
 const WM_DRAG_DROP: u32 = WM_APP + 7;
 const WM_DOWNLOAD_DONE: u32 = WM_APP + 8;
+const WM_DEVICES_UPDATE: u32 = WM_APP + 9;
+/// Exchange rates finished loading: repaint so "20 usd to eur" can show its answer.
+const WM_RATES_READY: u32 = WM_APP + 10;
+const WM_DEVICECHANGE: u32 = 0x0219;
 
 const IDM_TOGGLE: usize = 1001;
 const IDM_AUTOSTART: usize = 1002;
@@ -179,6 +192,16 @@ struct WindowInner {
     sys_events: SystemEventMonitor,
     tasks: TaskManager,
     timer: TimerState,
+    /// One-shot countdown (Focus tab → Timer), separate from the Pomodoro so neither disturbs the other.
+    quick: TimerState,
+    stopwatch: Stopwatch,
+    focus_mode: FocusMode,
+    devices: DeviceMonitor,
+    last_usb: Option<(DeviceEvent, Instant)>,
+    /// Album accent cross-fade: colour we started from, colour we are heading to, and when it began.
+    accent_from: (u8, u8, u8),
+    accent_to: (u8, u8, u8),
+    accent_t0: Instant,
     shortcuts: ShortcutManager,
     shelf: FileShelf,
     clipboard: ClipboardHistory,
@@ -341,6 +364,14 @@ impl NotchWindow {
             sys_events: SystemEventMonitor::new(),
             tasks: TaskManager::load(),
             timer,
+            quick: TimerState::new_quick(),
+            stopwatch: Stopwatch::default(),
+            focus_mode: FocusMode::Pomodoro,
+            devices: DeviceMonitor::spawn(hwnd, WM_DEVICES_UPDATE),
+            last_usb: None,
+            accent_from: DEFAULT_ACCENT,
+            accent_to: DEFAULT_ACCENT,
+            accent_t0: now,
             shortcuts: ShortcutManager::load(),
             shelf: FileShelf::load(),
             clipboard: ClipboardHistory::default(),
@@ -372,6 +403,7 @@ impl NotchWindow {
             SetTimer(Some(hwnd), TIMER_SLOW_ID, 1000, None);
             SetTimer(Some(hwnd), TIMER_FAST_ID, 100, None);
         }
+        devices::register_usb_notifications(hwnd);
 
         {
             let mut w = inner.borrow_mut();
@@ -464,18 +496,22 @@ impl WindowInner {
     /// Runs a ~30 fps timer only while something on screen is animating ambiently.
     fn update_ambient(&mut self) {
         let playing = self.media_snap.is_playing && self.media_snap.has_track();
+        let counting = live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running;
         let need = self.visible
-            && match self.sm.state {
-                NotchState::Collapsed => playing && !self.timer.running,
-                NotchState::Peek => self.sm.peek.as_ref().map(|p| p.kind == PeekKind::Media).unwrap_or(false),
-                NotchState::Expanded => match self.sm.active_tab {
-                    ExpandedTab::Media | ExpandedTab::Today => playing || self.seek_preview.is_some(),
-                    ExpandedTab::Water => true,
-                    ExpandedTab::Shelf => self.drag_active,
-                    _ => false,
-                },
-                NotchState::Hidden => false,
-            };
+            && (self.accent_settling()
+                || match self.sm.state {
+                    NotchState::Collapsed => playing && !counting,
+                    NotchState::Peek => self.sm.peek.as_ref().map(|p| p.kind == PeekKind::Media).unwrap_or(false),
+                    NotchState::Expanded => match self.sm.active_tab {
+                        ExpandedTab::Media | ExpandedTab::Today => playing || self.seek_preview.is_some(),
+                        ExpandedTab::Water => true,
+                        ExpandedTab::Shelf => self.drag_active,
+                        // The stopwatch shows hundredths of a second.
+                        ExpandedTab::Timer => self.focus_mode == FocusMode::Stopwatch && self.stopwatch.running,
+                        _ => false,
+                    },
+                    NotchState::Hidden => false,
+                });
         // 60 fps while the collapsed lyric ticker is up so line slides look smooth.
         let ms = if need
             && self.sm.state == NotchState::Collapsed
@@ -500,7 +536,7 @@ impl WindowInner {
     }
 
     fn update_live_width(&mut self) {
-        let w = if self.timer.running {
+        let w = if live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running {
             Some(250.0)
         } else if self.media_snap.is_playing && self.media_snap.has_track() {
             if lyric_ticker_active(&self.lyrics_res, self.show_lyrics, true) {
@@ -572,11 +608,35 @@ impl WindowInner {
                 self.sm.show_peek(PeekKind::Media, snap.title.clone(), snap.artist.clone(), &cfg);
             }
         }
+        self.sync_accent(snap.accent());
         self.media_snap = snap;
         self.drain_lyrics();
         self.update_live_width();
         self.tick();
         self.paint();
+    }
+
+    /// Starts a cross-fade when the cover colour changes (new track, or its art arriving late).
+    fn sync_accent(&mut self, target: Option<(u8, u8, u8)>) {
+        let target = target.unwrap_or(DEFAULT_ACCENT);
+        if target != self.accent_to {
+            self.accent_from = self.accent_rgb();
+            self.accent_to = target;
+            self.accent_t0 = Instant::now();
+        }
+    }
+
+    fn accent_settling(&self) -> bool {
+        self.accent_from != self.accent_to && self.accent_t0.elapsed().as_secs_f32() < ACCENT_FADE_SECS
+    }
+
+    /// The accent right now, part-way through any cross-fade (smoothstep).
+    fn accent_rgb(&self) -> (u8, u8, u8) {
+        let t = (self.accent_t0.elapsed().as_secs_f32() / ACCENT_FADE_SECS).clamp(0.0, 1.0);
+        let e = t * t * (3.0 - 2.0 * t);
+        let ch = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * e).round() as u8;
+        let (f, to) = (self.accent_from, self.accent_to);
+        (ch(f.0, to.0), ch(f.1, to.1), ch(f.2, to.2))
     }
 
     fn drain_lyrics(&mut self) {
@@ -697,6 +757,17 @@ impl WindowInner {
         let tasks_tab = self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
         let filtered = if tasks_tab { self.tasks.filtered(self.task_filter) } else { Vec::new() };
         let open = self.tasks.open_count();
+        // Home search doubles as a command bar (maths, units, currency, timers, "open …").
+        let cmd: Option<Command> =
+            if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Today && !self.search_text.is_empty() {
+                command::parse(&self.search_text, &self.shortcuts.items)
+            } else {
+                None
+            };
+        if cmd.as_ref().is_some_and(|c| c.uses_rates) {
+            crate::modules::rates::ensure_fresh(self.hwnd.0 as isize, WM_RATES_READY);
+        }
+        let (ar, ag, ab) = self.accent_rgb();
         let data = ShellData {
             anim_t: self.started.elapsed().as_secs_f32(),
             media: &self.media_snap,
@@ -720,6 +791,11 @@ impl WindowInner {
             done_tasks: self.tasks.items.len() - open,
             next_task: self.tasks.next_due(),
             timer: &self.timer,
+            quick: &self.quick,
+            stopwatch: &self.stopwatch,
+            focus_mode: self.focus_mode,
+            command: cmd.as_ref(),
+            accent: rgba(ar, ag, ab, 1.0),
             shortcuts: &self.shortcuts.items,
             shelf: &self.shelf.items,
             clips: &self.clipboard.entries,
@@ -958,6 +1034,56 @@ impl WindowInner {
         }
     }
 
+    /// The countdown the Focus tab is controlling: the Pomodoro, or the one-shot timer.
+    fn countdown_mut(&mut self) -> &mut TimerState {
+        if self.focus_mode == FocusMode::Timer {
+            &mut self.quick
+        } else {
+            &mut self.timer
+        }
+    }
+
+    /// Enter on a command-bar result. Shows its confirmation as a peek once the island collapses.
+    fn run_command(&mut self, cmd: Command) {
+        let (kind, title, subtitle): (PeekKind, &str, String) = match cmd.kind {
+            CmdKind::Calc | CmdKind::Convert => {
+                // No copy text means the exchange rates are still loading: keep the box as it is.
+                let Some(text) = cmd.copy.clone() else {
+                    return;
+                };
+                self.clipboard.copy_to_clipboard(self.hwnd, &text);
+                (PeekKind::Copied, "Copied", text)
+            }
+            CmdKind::Timer { secs, ref label } => {
+                self.quick.start_quick(secs, label);
+                self.focus_mode = FocusMode::Timer;
+                let words = command::fmt_words(secs);
+                let sub = if label.is_empty() { words } else { format!("{words} · {label}") };
+                (PeekKind::Timer, "Timer started", sub)
+            }
+            CmdKind::Stopwatch => {
+                self.stopwatch.start();
+                self.focus_mode = FocusMode::Stopwatch;
+                (PeekKind::Timer, "Stopwatch running", "Open the Focus tab to lap".to_string())
+            }
+            CmdKind::Open { ref target } => {
+                if command::launch(target) {
+                    (PeekKind::Copied, "", String::new())
+                } else {
+                    (PeekKind::Notice, "Couldn't open", target.clone())
+                }
+            }
+        };
+        let cfg = self.cfg.clone();
+        self.search_text.clear();
+        self.set_smart_focus(None);
+        self.sm.collapse(&cfg);
+        // A launched app is its own confirmation.
+        if !title.is_empty() {
+            self.sm.show_peek(kind, title, subtitle, &cfg);
+        }
+    }
+
     fn handle_action(&mut self, act: UiAction) {
         let cfg = self.cfg.clone();
         match act {
@@ -1023,12 +1149,29 @@ impl WindowInner {
             UiAction::SubmitSearch => {
                 let q = self.search_text.trim().to_string();
                 if !q.is_empty() {
-                    open_google_search(&q);
-                    self.search_text.clear();
-                    self.set_smart_focus(None);
-                    self.sm.collapse(&cfg);
+                    match command::parse(&q, &self.shortcuts.items) {
+                        Some(cmd) => self.run_command(cmd),
+                        None => {
+                            open_google_search(command::search_query(&q));
+                            self.search_text.clear();
+                            self.set_smart_focus(None);
+                            self.sm.collapse(&cfg);
+                        }
+                    }
                 }
             }
+            UiAction::ToggleDeviceAlerts => {
+                self.cfg.device_alerts = !self.cfg.device_alerts;
+                self.cfg.save();
+            }
+            UiAction::SetFocusMode(m) => self.focus_mode = m,
+            UiAction::QuickTimer(secs) => {
+                self.quick.start_quick(secs, "Timer");
+                self.focus_mode = FocusMode::Timer;
+            }
+            UiAction::StopwatchToggle => self.stopwatch.toggle(),
+            UiAction::StopwatchLap => self.stopwatch.lap(),
+            UiAction::StopwatchReset => self.stopwatch.reset(),
             UiAction::DiscordMute => self.discord.toggle_mute(),
             UiAction::DiscordDeafen => self.discord.toggle_deafen(),
             UiAction::MediaTogglePlay => {
@@ -1074,12 +1217,12 @@ impl WindowInner {
             UiAction::ToggleTask(id) => self.tasks.toggle_done(id),
             UiAction::DeleteTask(id) => self.tasks.delete(id),
             UiAction::ClearCompletedTasks => self.tasks.clear_completed(),
-            UiAction::TimerToggle => self.timer.toggle(),
-            UiAction::TimerReset => self.timer.reset(),
+            UiAction::TimerToggle => self.countdown_mut().toggle(),
+            UiAction::TimerReset => self.countdown_mut().reset(),
             UiAction::TimerPreset(secs, brk) => {
                 self.timer.set_preset(secs, if brk { "Break" } else { "Focus" })
             }
-            UiAction::TimerAdjust(m) => self.timer.adjust_minutes(m as i64),
+            UiAction::TimerAdjust(m) => self.countdown_mut().adjust_minutes(m as i64),
             UiAction::LaunchShortcut(idx) => {
                 if let Some(sc) = self.shortcuts.items.get(idx) {
                     self.shortcuts.launch(&sc.target);
@@ -1197,6 +1340,11 @@ impl WindowInner {
             self.important_peek(PeekKind::Timer, t.into(), s.into());
             chime = true;
         }
+        if self.quick.tick() {
+            let sub = if self.quick.label == "Timer" { command::fmt_words(self.quick.total_secs) } else { self.quick.label.clone() };
+            self.important_peek(PeekKind::Timer, "Timer done".into(), sub);
+            chime = true;
+        }
         if chime && cfg.chimes_enabled && self.sm.state != NotchState::Hidden {
             play_chime();
         }
@@ -1217,7 +1365,7 @@ impl WindowInner {
         if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD && self.slow_ticks.is_multiple_of(2) {
             self.app_sessions = self.audio.list_app_sessions();
         }
-        let has_live = self.media_snap.is_playing || self.timer.running;
+        let has_live = self.media_snap.is_playing || live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running;
         self.sm.update_mascot_idle(&cfg, has_live);
         self.drain_lyrics();
         self.update_live_width();
@@ -1268,6 +1416,49 @@ impl WindowInner {
         self.last_download = paths.last().cloned();
         let cfg = self.cfg.clone();
         self.sm.show_peek(PeekKind::Download, "Download complete", subtitle, &cfg);
+        self.tick();
+        if self.visible {
+            self.paint();
+        }
+    }
+
+    /// Bluetooth / network events from the watcher threads.
+    fn on_devices(&mut self) {
+        let events = self.devices.drain();
+        // Drain even when alerts are off so the queue never grows.
+        if !self.cfg.device_alerts {
+            return;
+        }
+        for ev in events {
+            self.show_device_peek(&ev);
+        }
+    }
+
+    /// A USB arrival/removal from `WM_DEVICECHANGE`. Composite devices announce several
+    /// interfaces, so the same event repeated within a couple of seconds is shown once.
+    fn on_usb_event(&mut self, ev: DeviceEvent) {
+        if !self.cfg.device_alerts {
+            return;
+        }
+        let now = Instant::now();
+        if let Some((last, at)) = &self.last_usb {
+            if *last == ev && now.duration_since(*at) < Duration::from_secs(2) {
+                return;
+            }
+        }
+        self.last_usb = Some((ev.clone(), now));
+        self.show_device_peek(&ev);
+    }
+
+    fn show_device_peek(&mut self, ev: &DeviceEvent) {
+        let kind = match ev {
+            DeviceEvent::Usb { connected, .. } => PeekKind::Usb(*connected),
+            DeviceEvent::Bluetooth { connected, .. } => PeekKind::Bluetooth(*connected),
+            DeviceEvent::Network { kind, up, .. } => PeekKind::Network { kind: *kind, up: *up },
+        };
+        let (title, subtitle) = ev.text();
+        let cfg = self.cfg.clone();
+        self.sm.show_peek(kind, title, subtitle, &cfg);
         self.tick();
         if self.visible {
             self.paint();
@@ -1591,6 +1782,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         let missed = match msg {
             WM_MEDIA_UPDATE => Some(&MISSED_MEDIA),
             WM_DOWNLOAD_DONE => Some(&MISSED_DOWNLOADS),
+            WM_DEVICES_UPDATE => Some(&MISSED_DEVICES),
             _ => None,
         };
         if let Some(flag) = missed {
@@ -1656,6 +1848,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_DOWNLOAD_DONE => {
             w.on_downloads();
             LRESULT(0)
+        }
+        WM_DEVICES_UPDATE => {
+            w.on_devices();
+            LRESULT(0)
+        }
+        WM_RATES_READY => {
+            // The answer to "20 usd to eur" is ready: redraw so the result row updates.
+            if w.visible {
+                w.paint();
+            }
+            LRESULT(0)
+        }
+        WM_DEVICECHANGE => {
+            // USB plug/unplug. Returning TRUE (1) tells Windows we accept the change.
+            if let Some(ev) = devices::usb_event(wparam.0, lparam.0) {
+                w.on_usb_event(ev);
+            }
+            LRESULT(1)
         }
         WM_BRIGHT_UPDATE => {
             w.on_brightness_update();
@@ -1912,6 +2122,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     }
                     if MISSED_DOWNLOADS.swap(false, Ordering::Relaxed) {
                         w.on_downloads();
+                    }
+                    if MISSED_DEVICES.swap(false, Ordering::Relaxed) {
+                        w.on_devices();
                     }
                 }
                 // A queued frame can be lost (e.g. dropped by the borrow guard during a

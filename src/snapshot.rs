@@ -2,25 +2,28 @@
 //! Used to check visuals without ever showing a window (safe while gaming).
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::config::{AppConfig, NotchStyle};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::brightness::BrightnessState;
 use crate::modules::clipboard::ClipEntry;
+use crate::modules::command;
+use crate::modules::devices::NetKind;
 use crate::modules::discord::DiscordVoiceState;
 use crate::modules::lyrics::{LrcLine, LyricsResult};
 use crate::modules::media::{ArtImage, MediaSnapshot};
 use crate::modules::shelf::ShelfItem;
 use crate::modules::shortcuts::AppShortcut;
+use crate::modules::stopwatch::Stopwatch;
 use crate::modules::system_events::PowerInfo;
 use crate::modules::tasks::{TaskFilter, TaskItem};
 use crate::modules::timer::TimerState;
 use crate::modules::water::WaterState;
 use crate::os::d2d::D2dRenderer;
-use crate::state::{ExpandedTab, NotchStateMachine, PeekKind};
+use crate::state::{ExpandedTab, FocusMode, NotchStateMachine, PeekKind};
 use crate::ui::shell::{draw_shell, ShellData, UiHitMap};
-use crate::ui::theme::rgba;
+use crate::ui::theme::{rgba, SKY};
 
 fn settle(sm: &mut NotchStateMachine) {
     for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius, &mut sm.tab_fade] {
@@ -96,9 +99,32 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     let shelf = vec![ShelfItem { path: "C:\\a.pdf".into(), name: "Quarterly report.pdf".into(), size_label: "2.4 MB".into() }, ShelfItem { path: "C:\\b.png".into(), name: "screenshot-2026-12-16.png".into(), size_label: "812 KB".into() }];
     let clips = vec![ClipEntry { text: "https://github.com/Upr1s1ng/notch".into(), preview: "https://github.com/Upr1s1ng/notch".into() }, ClipEntry { text: "cargo build --release".into(), preview: "cargo build --release".into() }];
 
+    // One-shot timer and stopwatch states, picked by snapshot name below.
+    let quick_idle = TimerState::new_quick();
+    let mut quick_run = TimerState::new_quick();
+    quick_run.start_quick(600, "Tea");
+    quick_run.remaining_secs = 252.0;
+    let sw_idle = Stopwatch::default();
+    let secs = Duration::from_secs_f32;
+    let mut sw_run = Stopwatch::paused_at(secs(134.37), vec![secs(31.2), secs(58.9), secs(97.4)]);
+    sw_run.start();
+    let sw_paused = Stopwatch::paused_at(secs(134.37), vec![secs(31.2), secs(58.9), secs(97.4)]);
+
     let mut frame = 0usize;
     let mut render = |name: &str, sm: &NotchStateMachine, cfg: &AppConfig, media: &MediaSnapshot, timer: &TimerState, show_lyrics: bool| {
         let art_bmp = d2d.create_bitmap(art.w, art.h, &art.bgra);
+        // Command-bar cases type their query into the Home search box.
+        let cmd_text = [
+            ("cmd_calc", "1250 * 1.15 + 3"),
+            ("cmd_convert", "5 km to mi"),
+            ("cmd_timer", "t 20m tea"),
+            ("cmd_open", "open notepad"),
+            ("cmd_stopwatch", "sw"),
+        ]
+        .iter()
+        .find(|(n, _)| name.contains(n))
+        .map(|(_, t)| *t);
+        let command = cmd_text.and_then(|t| command::parse(t, &shortcuts));
         let data = ShellData {
             anim_t: 1.3,
             media,
@@ -112,16 +138,33 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             brightness: BrightnessState { level: 0.7, supported: true },
             app_sessions: &sessions,
             discord: &discord,
-            search_text: "",
+            search_text: cmd_text.unwrap_or(""),
             task_input: "",
             app_input: "",
-            focused_input: None,
+            focused_input: cmd_text.map(|_| 0),
             task_filter: TaskFilter::Today,
             tasks: &tasks,
             open_tasks: 2,
             done_tasks: 1,
             next_task: tasks.first().copied(),
             timer,
+            quick: if name.contains("quickrun") { &quick_run } else { &quick_idle },
+            stopwatch: if name.contains("swrun") {
+                &sw_run
+            } else if name.contains("swpaused") {
+                &sw_paused
+            } else {
+                &sw_idle
+            },
+            focus_mode: if name.contains("swrun") || name.contains("swpaused") || name.contains("swidle") {
+                FocusMode::Stopwatch
+            } else if name.contains("quick") {
+                FocusMode::Timer
+            } else {
+                FocusMode::Pomodoro
+            },
+            command: command.as_ref(),
+            accent: media.accent().map(|(r, g, b)| rgba(r, g, b, 1.0)).unwrap_or(SKY),
             shortcuts: &shortcuts,
             shelf: &shelf,
             clips: &clips,
@@ -196,6 +239,17 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_image", PeekKind::Image, "Image copied", "1920 × 1080 · Save to keep it on the shelf"),
         ("peek_download", PeekKind::Download, "Download complete", "Notch_x64.msix"),
         ("peek_timer", PeekKind::Timer, "Focus session done", "Nice work — take a short break"),
+        ("peek_usb_in", PeekKind::Usb(true), "USB device connected", "USB GAMING MOUSE"),
+        ("peek_usb_out", PeekKind::Usb(false), "USB device removed", "USB GAMING MOUSE"),
+        ("peek_bt_in", PeekKind::Bluetooth(true), "Bluetooth connected", "WH-1000XM5"),
+        ("peek_bt_out", PeekKind::Bluetooth(false), "Bluetooth disconnected", "WH-1000XM5"),
+        ("peek_wifi_up", PeekKind::Network { kind: NetKind::Wifi, up: true }, "Wi-Fi connected", "SLT-Fiber-9FC4_plus"),
+        ("peek_wired_up", PeekKind::Network { kind: NetKind::Wired, up: true }, "Ethernet connected", "Network"),
+        ("peek_vpn_up", PeekKind::Network { kind: NetKind::Vpn, up: true }, "VPN connected", "Work VPN"),
+        ("peek_vpn_down", PeekKind::Network { kind: NetKind::Vpn, up: false }, "VPN disconnected", "Work VPN"),
+        ("peek_offline", PeekKind::Network { kind: NetKind::Offline, up: false }, "No internet", "Connection lost"),
+        ("peek_copied", PeekKind::Copied, "Copied", "1,440.5"),
+        ("peek_notice", PeekKind::Notice, "Couldn't open", "nosuchapp"),
     ];
     for (name, kind, t, s) in peeks {
         let mut sm = NotchStateMachine::new(&cfg);
@@ -219,6 +273,36 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.expand(ExpandedTab::Shelf, &cfg);
         settle(&mut sm);
         render("tab_shelf_drag", &sm, &cfg, &media, &stopped, true);
+    }
+
+    // Command bar: each query typed into the Home search box.
+    for name in ["cmd_calc", "cmd_convert", "cmd_timer", "cmd_open", "cmd_stopwatch"] {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.expand(ExpandedTab::Today, &cfg);
+        settle(&mut sm);
+        render(&format!("home_{name}"), &sm, &cfg, &media, &stopped, true);
+    }
+
+    // Focus tab: Pomodoro idle is covered above; one-shot timer and stopwatch states here.
+    for name in ["tab_timer_quickidle", "tab_timer_quickrun"] {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.expand(ExpandedTab::Timer, &cfg);
+        settle(&mut sm);
+        render(name, &sm, &cfg, &media, &stopped, true);
+    }
+    for name in ["tab_timer_swidle", "tab_timer_swrun", "tab_timer_swpaused"] {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.expand(ExpandedTab::Timer, &cfg);
+        settle(&mut sm);
+        render(name, &sm, &cfg, &media, &stopped, true);
+    }
+
+    // Collapsed islands for the stopwatch and the one-shot timer.
+    for (name, width) in [("edge_swrun_collapsed", 250.0), ("edge_quickrun_collapsed", 250.0)] {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.set_live_width(Some(width), &cfg);
+        settle(&mut sm);
+        render(name, &sm, &cfg, &idle, &stopped, true);
     }
 
     // Expand animation filmstrip (60 fps steps).

@@ -93,6 +93,8 @@ pub struct AppConfig {
     pub show_lyrics: bool,
     /// Peek when a download finishes and put the file on the shelf.
     pub download_alerts: bool,
+    /// Peek for USB, Bluetooth and network (Wi-Fi / Ethernet / VPN) changes.
+    pub device_alerts: bool,
 }
 
 impl Default for AppConfig {
@@ -131,6 +133,7 @@ impl Default for AppConfig {
             media_peek: true,
             show_lyrics: true,
             download_alerts: true,
+            device_alerts: true,
         }
     }
 }
@@ -193,6 +196,9 @@ impl AppConfig {
         if let Some(b) = map.get("download_alerts").and_then(JsonVal::as_bool) {
             cfg.download_alerts = b;
         }
+        if let Some(b) = map.get("device_alerts").and_then(JsonVal::as_bool) {
+            cfg.device_alerts = b;
+        }
         if let Some(b) = map.get("open_click").and_then(JsonVal::as_bool) {
             cfg.open_click = b;
         }
@@ -248,6 +254,7 @@ impl AppConfig {
         map.insert("media_peek".into(), JsonVal::Bool(self.media_peek));
         map.insert("show_lyrics".into(), JsonVal::Bool(self.show_lyrics));
         map.insert("download_alerts".into(), JsonVal::Bool(self.download_alerts));
+        map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
