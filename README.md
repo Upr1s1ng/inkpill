@@ -58,7 +58,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 
 ## Install
 
-1. Download `islet.exe` (or the zip) from **[Releases](https://github.com/Upr1s1ng/islet/releases)**.
+1. Download `islet.exe`, or the portable zip `islet-portable-x64.zip` (extract anywhere and run; settings stay in the `data` folder beside it, delete `portable.txt` to use AppData) from **[Releases](https://github.com/Upr1s1ng/islet/releases)**.
 2. Run it. Islet sits at the top of the screen; right-click the island or the tray icon for *Start with Windows* and *Quit*.
 
 **Updating.** After the first install Islet updates itself: *Settings → Updates* checks the latest GitHub Release (automatically every 12 h unless you turn *Auto-check* off) and **Install & restart** downloads `islet.exe`, verifies it against the release's `SHA256SUMS.txt`, swaps it in and relaunches. Nothing installs without your click. Store (MSIX) installs update through the Store.

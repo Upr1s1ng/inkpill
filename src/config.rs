@@ -163,6 +163,14 @@ impl Default for AppConfig {
 }
 
 pub fn app_data_dir() -> PathBuf {
+    // Portable mode: a `portable.txt` next to the exe keeps all data in `data\` beside it.
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        if exe_dir.join("portable.txt").exists() {
+            let dir = exe_dir.join("data");
+            let _ = fs::create_dir_all(&dir);
+            return dir;
+        }
+    }
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
