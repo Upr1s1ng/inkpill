@@ -204,6 +204,11 @@ pub(crate) fn winhttp_api(host: &str, path_and_query: &str, verb: &str, bearer: 
     winhttp_full(host, path_and_query, verb, None, Some(bearer))
 }
 
+/// Authenticated request with a body; a body starting with `{` is sent as JSON.
+pub(crate) fn winhttp_api_body(host: &str, path_and_query: &str, verb: &str, bearer: &str, body: &str) -> Result<(u32, String), String> {
+    winhttp_full(host, path_and_query, verb, Some(body), Some(bearer))
+}
+
 fn winhttp_full(
     host: &str,
     path_and_query: &str,
@@ -270,7 +275,8 @@ fn winhttp_raw(
         }
         let sent = match body_out {
             Some(b) => {
-                hdr_text.push_str("Content-Type: application/x-www-form-urlencoded\r\n");
+                let ct = if b.starts_with('{') { "application/json" } else { "application/x-www-form-urlencoded" };
+                hdr_text.push_str(&format!("Content-Type: {ct}\r\n"));
                 let hdr: Vec<u16> = hdr_text.encode_utf16().collect();
                 WinHttpSendRequest(h_req, Some(&hdr), Some(b.as_ptr() as *const _), b.len() as u32, b.len() as u32, 0).is_ok()
             }

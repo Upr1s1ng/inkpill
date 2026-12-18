@@ -81,6 +81,8 @@ impl WindowInner {
             shot: None,
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
+            show_lists: false,
+            sp_ctl: false,
             src_vol: None,
             settings_page: self.settings_page,
             prev_art: None,

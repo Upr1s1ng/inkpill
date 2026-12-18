@@ -197,6 +197,56 @@ pub fn draw_icon_lyrics(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_C
     d2d.draw_line(cx - w * 0.28, cy + r * 0.12, cx + w * 0.08, cy + r * 0.12, col, 1.5);
 }
 
+pub fn draw_icon_shuffle(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let w = r * 0.9;
+    let h = r * 0.55;
+    d2d.draw_line(cx - w, cy - h, cx - w * 0.2, cy - h, col, 1.5);
+    d2d.draw_line(cx - w * 0.2, cy - h, cx + w * 0.35, cy + h, col, 1.5);
+    d2d.draw_line(cx + w * 0.35, cy + h, cx + w * 0.7, cy + h, col, 1.5);
+    d2d.draw_line(cx - w, cy + h, cx - w * 0.2, cy + h, col, 1.5);
+    d2d.draw_line(cx - w * 0.2, cy + h, cx + w * 0.35, cy - h, col, 1.5);
+    d2d.draw_line(cx + w * 0.35, cy - h, cx + w * 0.7, cy - h, col, 1.5);
+    d2d.fill_triangle((cx + w * 0.62, cy - h - r * 0.28), (cx + w * 0.62, cy - h + r * 0.28), (cx + w * 1.05, cy - h), col);
+    d2d.fill_triangle((cx + w * 0.62, cy + h - r * 0.28), (cx + w * 0.62, cy + h + r * 0.28), (cx + w * 1.05, cy + h), col);
+}
+
+/// `one` puts a dot in the middle (repeat the current track).
+pub fn draw_icon_repeat(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F, one: bool) {
+    let w = r * 0.9;
+    let h = r * 0.55;
+    d2d.draw_round_rect(cx - w, cy - h, w * 2.0, h * 2.0, h * 0.8, col, 1.5);
+    // Gaps where the arrowheads sit.
+    d2d.fill_triangle((cx + w * 0.15, cy - h - r * 0.3), (cx + w * 0.15, cy - h + r * 0.3), (cx + w * 0.6, cy - h), col);
+    d2d.fill_triangle((cx - w * 0.15, cy + h - r * 0.3), (cx - w * 0.15, cy + h + r * 0.3), (cx - w * 0.6, cy + h), col);
+    if one {
+        d2d.fill_circle(cx, cy, r * 0.2, col);
+    }
+}
+
+pub fn draw_icon_heart(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F, filled: bool) {
+    let lr = r * 0.52;
+    let (lx, rx_, ty) = (cx - r * 0.5, cx + r * 0.5, cy - r * 0.28);
+    let tip = (cx, cy + r * 0.95);
+    if filled {
+        d2d.fill_circle(lx, ty, lr, col);
+        d2d.fill_circle(rx_, ty, lr, col);
+        d2d.fill_triangle((cx - r * 0.98, ty + r * 0.12), (cx + r * 0.98, ty + r * 0.12), tip, col);
+    } else {
+        d2d.draw_circle(lx, ty, lr, col, 1.5);
+        d2d.draw_circle(rx_, ty, lr, col, 1.5);
+        d2d.draw_line(cx - r * 0.97, ty + r * 0.2, tip.0, tip.1, col, 1.5);
+        d2d.draw_line(cx + r * 0.97, ty + r * 0.2, tip.0, tip.1, col, 1.5);
+    }
+}
+
+pub fn draw_icon_playlist(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    for i in 0..3 {
+        let y = cy - r * 0.6 + i as f32 * r * 0.6;
+        d2d.draw_line(cx - r * 0.95, y, cx + r * 0.25, y, col, 1.5);
+    }
+    d2d.fill_triangle((cx + r * 0.55, cy - r * 0.35), (cx + r * 0.55, cy + r * 0.65), (cx + r * 1.1, cy + r * 0.15), col);
+}
+
 pub fn draw_icon_check(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
     d2d.draw_polyline(
         &[

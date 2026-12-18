@@ -18,12 +18,12 @@ use std::time::{Duration, Instant};
 
 use crate::config::app_data_dir;
 use crate::json_mini::{self, JsonVal};
-use crate::modules::lyrics::{url_encode, winhttp_api, winhttp_post_form};
+use crate::modules::lyrics::{url_encode, winhttp_api, winhttp_api_body, winhttp_post_form};
 
 /// Must be registered verbatim in the Spotify developer app (loopback HTTP is allowed there).
 pub const REDIRECT_URI: &str = "http://127.0.0.1:43821/callback";
 pub const DASHBOARD_URL: &str = "https://developer.spotify.com/dashboard/create";
-const SCOPES: &str = "user-read-playback-state user-modify-playback-state";
+const SCOPES: &str = "user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read user-library-modify";
 const POLL_EVERY: Duration = Duration::from_millis(1800);
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -44,12 +44,46 @@ pub struct SpotifyState {
     pub volume: Option<f32>,
     /// Name of the active Spotify device.
     pub device: String,
+    pub shuffle: bool,
+    /// 0 = off, 1 = repeat the playlist/album, 2 = repeat the track.
+    pub repeat: u8,
+    /// Id of the playing track (for the like button).
+    pub track_id: String,
+    pub liked: Option<bool>,
+    /// The user's playlists (fetched on demand) and the ones they pinned.
+    pub playlists: Vec<Playlist>,
+    pub pins: Vec<Playlist>,
+    pub playlists_loaded: bool,
+    /// The saved link predates the playlist/library permissions: Connect again to grant them.
+    pub scope_missing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Playlist {
+    pub id: String,
+    pub name: String,
+}
+
+/// Pinned playlists first, then the rest, each with its pinned flag (what the drawer lists).
+pub fn playlist_rows(s: &SpotifyState) -> Vec<(Playlist, bool)> {
+    let mut v: Vec<(Playlist, bool)> = s.pins.iter().map(|p| (p.clone(), true)).collect();
+    for p in &s.playlists {
+        if !s.pins.iter().any(|x| x.id == p.id) {
+            v.push((p.clone(), false));
+        }
+    }
+    v
 }
 
 enum Cmd {
     Auth(String),
     Volume(f32),
     Disconnect,
+    Shuffle(bool),
+    Repeat(u8),
+    Like(String, bool),
+    Play(String),
+    Playlists,
 }
 
 #[derive(Clone)]
@@ -311,6 +345,53 @@ fn call(token: &str, verb: &str, path: &str) -> Api {
     }
 }
 
+fn pins_path() -> std::path::PathBuf {
+    app_data_dir().join("spotify_pins.txt")
+}
+
+fn load_pins() -> Vec<Playlist> {
+    fs::read_to_string(pins_path())
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (id, name) = l.split_once('\t')?;
+            (!id.is_empty()).then(|| Playlist { id: id.into(), name: name.into() })
+        })
+        .collect()
+}
+
+fn save_pins(p: &[Playlist]) {
+    let text: String = p.iter().map(|x| format!("{}\t{}\n", x.id, x.name.replace(['\t', '\n', '\r'], " "))).collect();
+    let _ = fs::write(pins_path(), text);
+}
+
+/// `/v1/me/playlists` -> playlists (null entries skipped).
+fn parse_playlists(body: &str) -> Vec<Playlist> {
+    let Ok(v) = json_mini::parse(body) else { return Vec::new() };
+    let Some(JsonVal::Arr(items)) = jget(&v, "items") else { return Vec::new() };
+    items
+        .iter()
+        .filter_map(|it| {
+            let id = jget(it, "id")?.as_str()?.to_string();
+            let name = jget(it, "name").and_then(JsonVal::as_str).unwrap_or("Playlist").to_string();
+            Some(Playlist { id, name })
+        })
+        .collect()
+}
+
+/// (shuffle, repeat 0/1/2, track id) from a `/v1/me/player` body.
+fn parse_extras(body: &str) -> (bool, u8, String) {
+    let Ok(v) = json_mini::parse(body) else { return (false, 0, String::new()) };
+    let shuffle = jget(&v, "shuffle_state").and_then(JsonVal::as_bool).unwrap_or(false);
+    let repeat = match jget(&v, "repeat_state").and_then(JsonVal::as_str) {
+        Some("context") => 1,
+        Some("track") => 2,
+        _ => 0,
+    };
+    let id = jget(&v, "item").and_then(|i| jget(i, "id")).and_then(JsonVal::as_str).unwrap_or("").to_string();
+    (shuffle, repeat, id)
+}
+
 /// (volume 0..1, device name) of the active device, `Ok(None)` when nothing is active.
 fn parse_player(body: &str) -> Option<(f32, String)> {
     let v = json_mini::parse(body).ok()?;
@@ -333,7 +414,7 @@ impl SpotifyController {
         let (tx, rx) = channel();
         let status = if load_token().is_some() { SpStatus::Connected } else { SpStatus::NeedsSetup };
         Self {
-            state: Arc::new(Mutex::new(SpotifyState { status, ..Default::default() })),
+            state: Arc::new(Mutex::new(SpotifyState { status, pins: load_pins(), ..Default::default() })),
             stop: Arc::new(AtomicBool::new(false)),
             poll: Arc::new(AtomicBool::new(false)),
             tx,
@@ -363,6 +444,56 @@ impl SpotifyController {
 
     pub fn disconnect(&self) {
         let _ = self.tx.send(Cmd::Disconnect);
+    }
+
+    pub fn set_shuffle(&self, on: bool) {
+        let _ = self.tx.send(Cmd::Shuffle(on));
+        if let Ok(mut g) = self.state.lock() {
+            g.shuffle = on;
+        }
+    }
+
+    /// Cycles off -> playlist -> track -> off.
+    pub fn cycle_repeat(&self) {
+        let next = {
+            let Ok(mut g) = self.state.lock() else { return };
+            g.repeat = (g.repeat + 1) % 3;
+            g.repeat
+        };
+        let _ = self.tx.send(Cmd::Repeat(next));
+    }
+
+    pub fn toggle_like(&self) {
+        let (id, to) = {
+            let Ok(mut g) = self.state.lock() else { return };
+            if g.track_id.is_empty() {
+                return;
+            }
+            let to = !g.liked.unwrap_or(false);
+            g.liked = Some(to);
+            (g.track_id.clone(), to)
+        };
+        let _ = self.tx.send(Cmd::Like(id, to));
+    }
+
+    pub fn refresh_playlists(&self) {
+        let _ = self.tx.send(Cmd::Playlists);
+    }
+
+    pub fn play_playlist(&self, id: &str) {
+        let _ = self.tx.send(Cmd::Play(id.to_string()));
+    }
+
+    /// Pins or unpins a playlist and remembers it on disk.
+    pub fn toggle_pin(&self, p: &Playlist) {
+        if let Ok(mut g) = self.state.lock() {
+            if let Some(i) = g.pins.iter().position(|x| x.id == p.id) {
+                g.pins.remove(i);
+            } else {
+                g.pins.push(p.clone());
+            }
+            save_pins(&g.pins);
+        }
     }
 
     /// The "Connect" button. `clipboard` is the current clipboard text: a pasted Client ID is
@@ -407,13 +538,65 @@ fn set_status(st: &Mutex<SpotifyState>, s: SpStatus) {
         g.status = s;
         if g.status != SpStatus::Connected {
             g.volume = None;
+            g.liked = None;
+            g.playlists.clear();
+            g.playlists_loaded = false;
         }
+    }
+}
+
+/// One-off player commands. A 401 expires the token so the loop refreshes it; 403 on the
+/// playlist/library calls means the saved link lacks those permissions.
+fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option<Token>) {
+    let r = match c {
+        Cmd::Shuffle(on) => call(access, "PUT", &format!("/v1/me/player/shuffle?state={on}")),
+        Cmd::Repeat(n) => {
+            let m = ["off", "context", "track"][(n as usize).min(2)];
+            call(access, "PUT", &format!("/v1/me/player/repeat?state={m}"))
+        }
+        Cmd::Like(id, on) => call(access, if on { "PUT" } else { "DELETE" }, &format!("/v1/me/tracks?ids={id}")),
+        Cmd::Play(id) => {
+            let body = format!("{{\"context_uri\":\"spotify:playlist:{id}\"}}");
+            match winhttp_api_body("api.spotify.com", "/v1/me/player/play", "PUT", access, &body) {
+                Ok((401, _)) => Api::Unauthorized,
+                Ok((s, b)) => Api::Ok(s, b),
+                Err(e) => Api::Failed(e),
+            }
+        }
+        Cmd::Playlists => {
+            let r = call(access, "GET", "/v1/me/playlists?limit=50");
+            if let Api::Ok(200, b) = &r {
+                if let Ok(mut g) = st.lock() {
+                    g.playlists = parse_playlists(b);
+                    g.playlists_loaded = true;
+                    g.scope_missing = false;
+                }
+            }
+            r
+        }
+        _ => return,
+    };
+    match r {
+        Api::Unauthorized => {
+            if let Some(tk) = token.as_mut() {
+                tk.expires_at = 0;
+            }
+        }
+        Api::Ok(403, _) => {
+            if let Ok(mut g) = st.lock() {
+                g.scope_missing = true;
+                g.playlists_loaded = true;
+            }
+        }
+        _ => {}
     }
 }
 
 fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop: Arc<AtomicBool>, poll: Arc<AtomicBool>) {
     let mut token = load_token();
     let mut pending: Option<f32> = None;
+    let mut actions: Vec<Cmd> = Vec::new();
+    let mut last_liked_for = String::new();
     let mut last_send = Instant::now() - Duration::from_secs(5);
     let mut next_poll = Instant::now();
     let mut hold_until = Instant::now();
@@ -422,6 +605,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
     while !stop.load(Ordering::Relaxed) {
         match rx.recv_timeout(Duration::from_millis(120)) {
             Ok(Cmd::Volume(v)) => pending = Some(v),
+            Ok(c @ (Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists)) => actions.push(c),
             Ok(Cmd::Disconnect) => {
                 let _ = fs::remove_file(token_path());
                 let _ = fs::remove_file(id_path());
@@ -444,8 +628,10 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
         }
         // Take the newest slider value from anything still queued.
         while let Ok(c) = rx.try_recv() {
-            if let Cmd::Volume(v) = c {
-                pending = Some(v);
+            match c {
+                Cmd::Volume(v) => pending = Some(v),
+                Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists => actions.push(c),
+                _ => {}
             }
         }
         let Some(t) = token.clone() else { continue };
@@ -469,6 +655,16 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
                     continue;
                 }
             }
+        }
+
+        if !actions.is_empty() {
+            for c in std::mem::take(&mut actions) {
+                run_action(&t.access, c, &st, &mut token);
+            }
+            hold_until = Instant::now() + Duration::from_millis(900);
+            next_poll = hold_until;
+            poll.store(true, Ordering::Relaxed);
+            continue;
         }
 
         if let Some(v) = pending {
@@ -508,6 +704,26 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
                                 g.device = name;
                             }
                             None => g.volume = None,
+                        }
+                        let (sh, rp, id) = parse_extras(&body);
+                        g.shuffle = sh;
+                        g.repeat = rp;
+                        if id != g.track_id {
+                            g.track_id = id;
+                            g.liked = None;
+                        }
+                    }
+                    // Is the current track in the user's library? Asked once per track.
+                    let want = st.lock().ok().filter(|g| g.liked.is_none() && !g.track_id.is_empty()).map(|g| g.track_id.clone());
+                    if let Some(id) = want.filter(|id| *id != last_liked_for) {
+                        last_liked_for = id.clone();
+                        if let Api::Ok(200, b) = call(&t.access, "GET", &format!("/v1/me/tracks/contains?ids={id}")) {
+                            let liked = matches!(json_mini::parse(&b), Ok(JsonVal::Arr(a)) if a.first().and_then(JsonVal::as_bool) == Some(true));
+                            if let Ok(mut g) = st.lock() {
+                                if g.track_id == id {
+                                    g.liked = Some(liked);
+                                }
+                            }
                         }
                     }
                 }
@@ -561,6 +777,25 @@ mod tests {
         let (v, n) = parse_player(b).unwrap();
         assert!((v - 0.35).abs() < 1e-6 && n == "PC");
         assert!(parse_player("{}").is_none());
+    }
+
+    #[test]
+    fn extras_and_playlists_parse() {
+        let b = r#"{"shuffle_state":true,"repeat_state":"track","item":{"id":"abc123"},"device":{}}"#;
+        assert_eq!(parse_extras(b), (true, 2, "abc123".to_string()));
+        assert_eq!(parse_extras("{}"), (false, 0, String::new()));
+        let p = r#"{"items":[{"id":"p1","name":"Mix"},null,{"id":"p2","name":"Gym"}]}"#;
+        let v = parse_playlists(p);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[1].name, "Gym");
+    }
+
+    #[test]
+    fn pinned_rows_first() {
+        let pl = |i: &str| Playlist { id: i.into(), name: i.into() };
+        let s = SpotifyState { playlists: vec![pl("a"), pl("b")], pins: vec![pl("b")], ..Default::default() };
+        let rows = playlist_rows(&s);
+        assert_eq!(rows.iter().map(|r| (r.0.id.as_str(), r.1)).collect::<Vec<_>>(), vec![("b", true), ("a", false)]);
     }
 
     #[test]

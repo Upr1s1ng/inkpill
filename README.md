@@ -127,6 +127,7 @@ Windows only exposes Spotify's *mixer* volume, which is not the slider inside th
 2. After creating the app, **copy the Client ID** and press **Connect** again. Islet reads it from the clipboard.
 3. A browser tab opens: click **Agree**. The row says **Linked**.
 4. Play something in Spotify: the Music tab slider now shows and drives Spotify's in-app volume. Other players keep using the Windows mixer slider.
+5. The same link adds **shuffle, repeat (off / playlist / track), like** and a **playlist drawer** (list icon next to the lyrics button): click a playlist to play it, click its pin to keep it at the top. If you linked before v0.1.16, press **Connect** again once to grant the playlist/library permissions.
 
 Troubleshooting: *Port 43821 is busy* means another program holds that port (close it and retry); *INVALID_CLIENT / redirect* means the redirect URI in the dashboard is not exactly the one above. **Unlink** removes the saved Client ID and tokens (`%LOCALAPPDATA%\Islet\spotify*.json`).
 

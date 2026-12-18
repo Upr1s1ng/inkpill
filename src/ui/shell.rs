@@ -67,6 +67,14 @@ pub enum UiAction {
     UpdateInstall,
     SpotifyConnect,
     SpotifyDisconnect,
+    SpShuffle,
+    SpRepeat,
+    SpLike,
+    /// Opens/closes the playlist drawer on the Music tab.
+    SpLists,
+    /// Index into `spotify::playlist_rows`.
+    SpPlay(usize),
+    SpPin(usize),
     /// Selects a page in the Settings window.
     SettingsPage(u8),
     SetPeekStay(u64),
@@ -241,6 +249,10 @@ pub struct ShellData<'a> {
     pub shot: Option<&'a ID2D1Bitmap>,
     pub lyrics: &'a LyricsResult,
     pub show_lyrics: bool,
+    /// The Music tab's playlist drawer is open (Spotify only).
+    pub show_lists: bool,
+    /// Spotify is the playing source and its Web API link is up: show shuffle/repeat/like/playlists.
+    pub sp_ctl: bool,
     /// Page shown in the Settings window.
     pub settings_page: u8,
     /// (volume, muted) of the app playing the media, if known.
@@ -1735,6 +1747,50 @@ fn name_color(seed: &str) -> D2D1_COLOR_F {
 
 // ---- Music ---------------------------------------------------------------
 
+/// Spotify playlists: pinned ones first; click a row to play it, the pin keeps it on top.
+fn draw_playlist_drawer(d2d: &D2dRenderer, data: &ShellData<'_>, lr: Rect, accent: D2D1_COLOR_F, hits: &mut UiHitMap) {
+    card(d2d, lr);
+    let sp = data.spotify;
+    let rows = crate::modules::spotify::playlist_rows(sp);
+    if rows.is_empty() {
+        let (msg, reconnect) = if sp.scope_missing {
+            ("Spotify needs new permissions to list your playlists", true)
+        } else if sp.playlists_loaded {
+            ("No playlists found", false)
+        } else {
+            ("Loading playlists…", false)
+        };
+        d2d.draw_text(msg, lr.x, lr.y + if reconnect { 22.0 } else { 0.0 }, lr.w, if reconnect { 24.0 } else { lr.h }, TEXT_MUTED, &d2d.font_small, 1);
+        if reconnect {
+            let r = Rect::new(lr.cx() - 50.0, lr.y + 56.0, 100.0, 26.0);
+            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 13.0, with_alpha(accent, if hits.hovered(r) { 0.34 } else { 0.2 }));
+            d2d.draw_text("Reconnect", r.x, r.y, r.w, r.h, accent, &d2d.font_bold, 1);
+            hits.push(r, UiAction::SpotifyConnect);
+        }
+        return;
+    }
+    const ROW: f32 = 31.0;
+    let vis = 3usize;
+    let max = rows.len().saturating_sub(vis);
+    let start = data.scroll.min(max);
+    hits.scroll_area = Some(lr);
+    hits.scroll_max = max;
+    for (n, (p, pinned)) in rows.iter().enumerate().skip(start).take(vis) {
+        let rr = Rect::new(lr.x + 8.0, lr.y + 8.0 + (n - start) as f32 * ROW, lr.w - 16.0, ROW - 2.0);
+        let hov = hits.hovered(rr);
+        if hov {
+            d2d.fill_round_rect(rr.x, rr.y, rr.w, rr.h, 10.0, rgba(255, 255, 255, 0.07));
+        }
+        d2d.fill_circle(rr.x + 14.0, rr.cy(), 3.0, if *pinned { accent } else { with_alpha(TEXT_MUTED, 0.6) });
+        let name = fit_text(d2d, &p.name, &d2d.font_small, rr.w - 70.0);
+        d2d.draw_text(&name, rr.x + 28.0, rr.y, rr.w - 70.0, rr.h, if hov { TEXT_PRIMARY } else { TEXT_SECONDARY }, &d2d.font_small, 0);
+        hits.push(rr, UiAction::SpPlay(n));
+        let pin = Rect::new(rr.x + rr.w - 30.0, rr.y + 2.0, 26.0, rr.h - 4.0);
+        draw_icon_pin(d2d, pin.cx(), pin.cy(), 6.0, if *pinned { accent } else if hits.hovered(pin) { TEXT_PRIMARY } else { TEXT_MUTED }, *pinned);
+        hits.push_priority(pin, UiAction::SpPin(n));
+    }
+}
+
 fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let m = data.media;
     if !m.has_session {
@@ -1759,7 +1815,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         m.source_name.clone()
     };
     let chip_w = d2d.measure_text(&src_label, &d2d.font_tiny) + 34.0;
-    let chip = Rect::new(rx, b.y, chip_w.min(rw), 20.0);
+    let chip = Rect::new(rx, b.y, chip_w.min(if data.sp_ctl { rw - 130.0 } else { rw }), 20.0);
     d2d.fill_round_rect(chip.x, chip.y, chip.w, chip.h, 10.0, with_alpha(accent, if hits.hovered(chip) { 0.28 } else { 0.16 }));
     d2d.fill_circle(chip.x + 11.0, chip.cy(), 3.0, accent);
     d2d.draw_text(&src_label, chip.x + 20.0, chip.y, chip.w - 24.0, chip.h, accent, &d2d.font_tiny, 0);
@@ -1768,6 +1824,21 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     }
 
     draw_spectrum(d2d, rx + rw - 34.0, b.y + 10.0, 6, 3.0, 2.6, 14.0, data.anim_t, m.is_playing, accent);
+    if data.sp_ctl {
+        let sp = data.spotify;
+        let ry = b.y + 10.0;
+        let x0 = rx + rw - 34.0 - 8.0 - 11.0;
+        icon_button(d2d, hits, x0 - 54.0, ry, 11.0, sp.shuffle, UiAction::SpShuffle, |d, x, y, c| {
+            draw_icon_shuffle(d, x, y, 6.0, if sp.shuffle { accent } else { c })
+        });
+        icon_button(d2d, hits, x0 - 27.0, ry, 11.0, sp.repeat > 0, UiAction::SpRepeat, |d, x, y, c| {
+            draw_icon_repeat(d, x, y, 6.0, if sp.repeat > 0 { accent } else { c }, sp.repeat == 2)
+        });
+        let liked = sp.liked == Some(true);
+        icon_button(d2d, hits, x0, ry, 11.0, liked, UiAction::SpLike, |d, x, y, c| {
+            draw_icon_heart(d, x, y, 5.6, if liked { ROSE } else { c }, liked)
+        });
+    }
     let title = if m.title.is_empty() { "Unknown title" } else { &m.title };
     draw_swap_text(d2d, data, title, data.prev_title, rx, b.y + 24.0, rw, 26.0, TEXT_PRIMARY, &d2d.font_title, 0);
     let join = |artist: &str, album: &str| match (artist.is_empty(), album.is_empty()) {
@@ -1824,9 +1895,16 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             draw_icon_speaker(d2d, ir.cx(), ir.cy(), 6.2, TEXT_MUTED, false);
         }
     }
+    if data.sp_ctl {
+        icon_button(d2d, hits, rx + rw - 15.0 - 34.0, cy, 15.0, data.show_lists, UiAction::SpLists, |d, x, y, c| draw_icon_playlist(d, x, y, 6.0, c));
+    }
     // Lyrics toggle: lyrics stay hidden until asked for.
     icon_button(d2d, hits, rx + rw - 15.0, cy, 15.0, data.show_lyrics, UiAction::MediaToggleLyrics, |d, x, y, c| draw_icon_lyrics(d, x, y, 6.0, c));
 
+    if data.sp_ctl && data.show_lists {
+        draw_playlist_drawer(d2d, data, Rect::new(b.x, art.y + art.h + 10.0, b.w, LYRICS_DRAWER_H), accent, hits);
+        return;
+    }
     if !data.show_lyrics {
         return;
     }

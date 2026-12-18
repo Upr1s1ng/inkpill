@@ -252,6 +252,7 @@ struct WindowInner {
     lyrics_rx: Receiver<LyricsResult>,
     last_track_key: String,
     show_lyrics: bool,
+    show_lists: bool,
     master_vol: f32,
     master_muted: bool,
     vol_suppress_until: Instant,
@@ -464,6 +465,7 @@ impl NotchWindow {
             lyrics_rx,
             last_track_key: String::new(),
             show_lyrics: cfg_show_lyrics,
+            show_lists: false,
             master_vol,
             master_muted,
             vol_suppress_until: now,
@@ -649,6 +651,11 @@ impl WindowInner {
     /// The current media comes from Spotify and the Web API link is up.
     fn spotify_source(&self) -> bool {
         self.spotify.is_connected() && self.media_snap.source_app_id.to_ascii_lowercase().contains("spotify")
+    }
+
+    /// Lyrics or the playlist drawer is open under the Music tab's player.
+    fn drawer_open(&self) -> bool {
+        self.show_lyrics || (self.show_lists && self.spotify_source())
     }
 
     /// ...and Spotify reports an active device, so its own slider can be driven.
@@ -996,6 +1003,8 @@ impl WindowInner {
             shot: shot.as_ref(),
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
+            show_lists: self.show_lists,
+            sp_ctl: self.spotify_source(),
             src_vol: self.src_vol,
             settings_page: self.settings_page,
             prev_art: if art_swap < 1.0 { self.prev_art.as_ref() } else { None },
@@ -1076,7 +1085,7 @@ impl WindowInner {
     }
 
     fn tick(&mut self) {
-        let want_h = expanded_height_for(&self.cfg, self.sm.active_tab, self.media_snap.has_session, self.show_lyrics);
+        let want_h = expanded_height_for(&self.cfg, self.sm.active_tab, self.media_snap.has_session, self.drawer_open());
         if (self.sm.expanded_h - want_h).abs() > 0.01 {
             let cfg = self.cfg.clone();
             self.sm.set_expanded_height(want_h, &cfg);
@@ -1339,7 +1348,7 @@ impl WindowInner {
             self.scroll2 = 0;
         }
         let cfg = self.cfg.clone();
-        self.sm.expanded_h = expanded_height_for(&cfg, tab, self.media_snap.has_session, self.show_lyrics);
+        self.sm.expanded_h = expanded_height_for(&cfg, tab, self.media_snap.has_session, self.drawer_open());
         self.sm.expand(tab, &cfg);
         if tab == ExpandedTab::HUD {
             self.app_sessions = self.audio.list_app_sessions();
@@ -1497,6 +1506,33 @@ impl WindowInner {
             UiAction::ToggleHomeDiscord => {
                 self.cfg.home_discord = !self.cfg.home_discord;
                 self.cfg.save();
+            }
+            UiAction::SpShuffle => {
+                let on = !self.spotify.snapshot().shuffle;
+                self.spotify.set_shuffle(on);
+            }
+            UiAction::SpRepeat => self.spotify.cycle_repeat(),
+            UiAction::SpLike => self.spotify.toggle_like(),
+            UiAction::SpLists => {
+                self.show_lists = !self.show_lists;
+                if self.show_lists {
+                    self.scroll = 0;
+                    self.spotify.refresh_playlists();
+                }
+                let tab = self.sm.active_tab;
+                self.sm.expanded_h = expanded_height_for(&self.cfg, tab, self.media_snap.has_session, self.drawer_open());
+            }
+            UiAction::SpPlay(i) => {
+                let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());
+                if let Some((p, _)) = rows.get(i) {
+                    self.spotify.play_playlist(&p.id);
+                }
+            }
+            UiAction::SpPin(i) => {
+                let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());
+                if let Some((p, _)) = rows.get(i) {
+                    self.spotify.toggle_pin(p);
+                }
             }
             UiAction::SpotifyDisconnect => {
                 self.spotify.disconnect();
