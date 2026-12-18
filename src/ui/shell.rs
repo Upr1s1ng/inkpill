@@ -95,6 +95,7 @@ pub enum UiAction {
     DiscordLeave,
     /// Shifts the lyric timing by this many milliseconds.
     LyricSync(i32),
+    LyricNext,
     /// Mutes / unmutes one person (index into the call's user list) for the user only.
     DiscordMuteUser(u32),
     DiscordUnlink,
@@ -1945,6 +1946,10 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             hits.push_priority(r, a);
         }
         d2d.draw_text(&format!("Sync {:+.1}s", lead), minus.x + 22.0, y, 68.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 1);
+        let nx = Rect::new(lr.x + 8.0, y, 74.0, 16.0);
+        d2d.fill_round_rect(nx.x, nx.y, nx.w, nx.h, 8.0, rgba(255, 255, 255, if hits.hovered(nx) { 0.16 } else { 0.07 }));
+        d2d.draw_text("Other version", nx.x, nx.y, nx.w, nx.h, TEXT_SECONDARY, &d2d.font_tiny, 1);
+        hits.push_priority(nx, UiAction::LyricNext);
     }
     if !data.lyrics.synced.is_empty() {
         let lines = &data.lyrics.synced;

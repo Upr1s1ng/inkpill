@@ -1556,6 +1556,11 @@ impl WindowInner {
                 crate::modules::lyrics::save_song_offset(&key);
                 self.update_live_width();
             }
+            UiAction::LyricNext => {
+                let s = &self.media_snap;
+                self.lyrics_res = LyricsResult { track_key: self.last_track_key.clone(), loading: true, ..Default::default() };
+                crate::modules::lyrics::next_version(s.title.clone(), s.artist.clone(), s.album.clone(), s.duration_secs, self.lyrics_tx.clone());
+            }
             UiAction::DiscordUnlink => self.discord.unlink(),
             UiAction::DiscordMuteUser(i) => {
                 if let Some(u) = self.discord.snapshot().users.get(i as usize) {

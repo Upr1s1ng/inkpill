@@ -328,6 +328,22 @@ fn winhttp_raw(
     }
 }
 
+static ALT: std::sync::Mutex<Option<std::collections::HashMap<String, usize>>> = std::sync::Mutex::new(None);
+
+fn alt_index(key: &str) -> usize {
+    ALT.lock().ok().and_then(|g| g.as_ref().and_then(|m| m.get(key).copied())).unwrap_or(0)
+}
+
+/// Switches to the next lyric version of the song (different upload / timing) and refetches.
+pub fn next_version(title: String, artist: String, album: String, duration_secs: f64, tx: Sender<LyricsResult>) {
+    let key = format!("{title}|{artist}|{album}");
+    if let Ok(mut g) = ALT.lock() {
+        *g.get_or_insert_with(Default::default).entry(key.clone()).or_insert(0) += 1;
+    }
+    let _ = fs::remove_file(cache_path(&key));
+    fetch_lyrics_async(title, artist, album, duration_secs, tx);
+}
+
 pub fn fetch_lyrics_async(
     title: String,
     artist: String,
@@ -440,10 +456,9 @@ fn best_lrclib(key: &str, body: &str, duration: f64, artist: &str) -> Option<(St
         let gap = if duration >= 1.0 { (duration - last).abs() } else { 0.0 };
         c.0 * 3.0 + gap * 0.5 - c.3.synced.len() as f64 * 0.05
     };
-    let pick = cands
-        .into_iter()
-        .min_by(|a, b| score(a).partial_cmp(&score(b)).unwrap_or(std::cmp::Ordering::Equal))
-        .unwrap();
+    cands.sort_by(|a, b| score(a).partial_cmp(&score(b)).unwrap_or(std::cmp::Ordering::Equal));
+    let n = cands.len();
+    let pick = cands.remove(alt_index(key) % n);
     Some((pick.2, pick.3))
 }
 
