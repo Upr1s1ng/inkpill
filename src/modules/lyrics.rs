@@ -160,7 +160,7 @@ pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
 fn cache_path(track_key: &str) -> PathBuf {
     let dir = app_data_dir().join("lyrics_cache");
     let _ = fs::create_dir_all(&dir);
-    let mut hash: u64 = 14695981039346656037 ^ 0x4; // v3: consensus-timed lyrics
+    let mut hash: u64 = 14695981039346656037 ^ 0x5; // v4: completeness-scored lyrics
     for b in track_key.as_bytes() {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(1099511628211);
@@ -400,9 +400,7 @@ fn best_lrclib(key: &str, body: &str, duration: f64, artist: &str) -> Option<(St
     let Ok(JsonVal::Arr(items)) = json_mini::parse(body) else {
         return None;
     };
-    // Many uploads of the same song differ in timing (cut intros, other masters).
-    // Collect every plausible synced candidate and pick the one whose timing
-    // agrees with the majority (median of the first-line timestamps).
+    // Many uploads of the same song differ in timing; collect every plausible one.
     let mut cands: Vec<(f64, f64, String, LyricsResult)> = Vec::new(); // (dur diff, first_ts, raw, res)
     let mut plain: Option<(f64, String, LyricsResult)> = None;
     for it in &items {
@@ -429,16 +427,16 @@ fn best_lrclib(key: &str, body: &str, duration: f64, artist: &str) -> Option<(St
     if cands.is_empty() {
         return plain.map(|(_, r, l)| (r, l));
     }
-    let mut ts: Vec<f64> = cands.iter().map(|c| c.1).collect();
-    ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let median = ts[ts.len() / 2];
+    // Copies of one upload prove nothing, so don't vote. Prefer the most complete
+    // timeline: it should run close to the track's end and have the most lines.
+    let score = |c: &(f64, f64, String, LyricsResult)| {
+        let last = c.3.synced.last().map_or(0.0, |l| l.time_secs);
+        let gap = if duration >= 1.0 { (duration - last).abs() } else { 0.0 };
+        c.0 * 3.0 + gap * 0.5 - c.3.synced.len() as f64 * 0.05
+    };
     let pick = cands
         .into_iter()
-        .min_by(|a, b| {
-            let sa = (a.1 - median).abs() * 2.0 + a.0;
-            let sb = (b.1 - median).abs() * 2.0 + b.0;
-            sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
-        })
+        .min_by(|a, b| score(a).partial_cmp(&score(b)).unwrap_or(std::cmp::Ordering::Equal))
         .unwrap();
     Some((pick.2, pick.3))
 }
