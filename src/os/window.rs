@@ -690,10 +690,10 @@ impl WindowInner {
                 self.ticker_idx = (None, None);
                 self.media_snap.title.clone()
             };
-            let max_text = self.cfg.expanded_width - 40.0 - 2.0 * 46.0 - 10.0;
+            let max_text = self.cfg.expanded_width + 36.0 - 2.0 * 46.0 - 10.0;
             let text = crate::ui::shell::fit_text(&self.d2d, &text, &self.d2d.font_lyric, max_text);
             let tw = self.d2d.measure_text(&text, &self.d2d.font_lyric);
-            Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, self.cfg.expanded_width - 40.0))
+            Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, self.cfg.expanded_width + 36.0))
         } else {
             None
         };

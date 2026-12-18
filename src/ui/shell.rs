@@ -952,7 +952,7 @@ fn draw_collapsed(
         // Same gutter on both sides so the text is centred on the island.
         const GUTTER: f32 = 46.0;
         let tw = w - 2.0 * GUTTER;
-        if !draw_lyric_ticker(d2d, data, x + GUTTER, y, tw, h, cfg.expanded_width - 40.0 - 2.0 * GUTTER - 10.0) {
+        if !draw_lyric_ticker(d2d, data, x + GUTTER, y, tw, h, cfg.expanded_width + 36.0 - 2.0 * GUTTER - 10.0) {
             draw_swap_text(d2d, data, &data.media.title, data.prev_title, x + GUTTER, y, tw, h, TEXT_PRIMARY, &d2d.font_lyric, 1);
         }
         draw_spectrum(d2d, x + w - 38.0, cy, 5, 2.8, 2.2, 14.0, data.anim_t, true, data.accent());
