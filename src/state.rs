@@ -236,6 +236,8 @@ pub struct NotchStateMachine {
     pub hover_active: bool,
     /// Width of the collapsed island while a live activity (music, timer) is shown.
     pub live_width: Option<f32>,
+    /// The collapsed island shows a two-line lyric and is taller.
+    pub live_tall: bool,
     /// Height the expanded panel wants right now (varies per tab: Music is compact).
     pub expanded_h: f32,
     /// While true the owner drives `width.value` itself (text-synced glide) and the spring sits out.
@@ -273,6 +275,7 @@ impl NotchStateMachine {
             look_x: 0.0,
             hover_active: false,
             live_width: None,
+            live_tall: false,
             expanded_h: cfg.expanded_height,
             width_glide: false,
             tab_fade: SpringValue::new(1.0),
@@ -306,6 +309,9 @@ impl NotchStateMachine {
                 if let (Some(lw), true) = (self.live_width, cfg.style != NotchStyle::Minimal) {
                     w = w.max(lw);
                 }
+                if self.live_tall && cfg.style != NotchStyle::Minimal {
+                    h += 16.0;
+                }
                 if self.state == NotchState::Collapsed && self.hover_active {
                     w += 10.0;
                     h += 3.0;
@@ -323,7 +329,7 @@ impl NotchStateMachine {
                 };
                 let hud = self.peek.as_ref().map(|p| p.kind.is_hud()).unwrap_or(false);
                 if hud {
-                    self.width.set_target(cfg.collapsed_width.max(self.live_width.unwrap_or(0.0)) + 96.0);
+                    self.width.set_target((cfg.collapsed_width.max(self.live_width.unwrap_or(0.0)) + 96.0).min(cfg.expanded_width));
                     self.height.set_target(cfg.collapsed_height + 8.0);
                     self.corner_radius.set_target(16.0);
                 } else {
@@ -351,6 +357,13 @@ impl NotchStateMachine {
     pub fn set_expanded_height(&mut self, h: f32, cfg: &AppConfig) {
         if (self.expanded_h - h).abs() > 0.01 {
             self.expanded_h = h;
+            self.apply_targets(cfg);
+        }
+    }
+
+    pub fn set_live_tall(&mut self, t: bool, cfg: &AppConfig) {
+        if self.live_tall != t {
+            self.live_tall = t;
             self.apply_targets(cfg);
         }
     }

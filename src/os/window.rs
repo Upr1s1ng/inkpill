@@ -669,6 +669,7 @@ impl WindowInner {
 
     fn update_live_width(&mut self) {
         let old_idx = self.ticker_idx;
+        let mut tall = false;
         let w = if live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running {
             Some(250.0)
         } else if self.media_snap.is_playing && self.media_snap.has_track() {
@@ -691,8 +692,9 @@ impl WindowInner {
                 self.media_snap.title.clone()
             };
             let max_text = self.cfg.expanded_width + 36.0 - 2.0 * 46.0 - 10.0;
-            let text = crate::ui::shell::fit_text(&self.d2d, &text, &self.d2d.font_lyric, max_text);
-            let tw = self.d2d.measure_text(&text, &self.d2d.font_lyric);
+            let (l1, l2) = crate::ui::shell::wrap_lyric(&self.d2d, &text, &self.d2d.font_lyric, max_text);
+            tall = l2.is_some();
+            let tw = self.d2d.measure_text(&l1, &self.d2d.font_lyric).max(l2.map_or(0.0, |s| self.d2d.measure_text(&s, &self.d2d.font_lyric)));
             Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, self.cfg.expanded_width + 36.0))
         } else {
             None
@@ -710,6 +712,7 @@ impl WindowInner {
         let from = self.sm.width.value;
         let cfg = self.cfg.clone();
         self.sm.set_live_width(w, &cfg);
+        self.sm.set_live_tall(tall, &cfg);
         if self.sm.state == NotchState::Collapsed && (to - from).abs() > 1.5 && (to - self.sm.live_width.unwrap_or(0.0)).abs() < 0.5 {
             let kind = if line_changed {
                 let (now, ahead) = self.ticker_idx;

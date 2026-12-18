@@ -1027,6 +1027,30 @@ pub fn fit_text(d2d: &D2dRenderer, text: &str, font: &windows::Win32::Graphics::
     text.to_string()
 }
 
+/// Splits a lyric that is too wide for one line into two balanced lines (at a space).
+/// `None` for the second line means the text fits on one.
+pub fn wrap_lyric(d2d: &D2dRenderer, text: &str, font: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat, max_w: f32) -> (String, Option<String>) {
+    if d2d.measure_text(text, font) <= max_w {
+        return (text.to_string(), None);
+    }
+    let spaces: Vec<usize> = text.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(i, _)| i).collect();
+    let mut best: Option<(f32, usize)> = None;
+    for &i in &spaces {
+        let (a, b) = (text[..i].trim_end(), text[i..].trim_start());
+        if a.is_empty() || b.is_empty() {
+            continue;
+        }
+        let worst = d2d.measure_text(a, font).max(d2d.measure_text(b, font));
+        if best.map_or(true, |(w, _)| worst < w) {
+            best = Some((worst, i));
+        }
+    }
+    match best {
+        Some((_, i)) => (text[..i].trim_end().to_string(), Some(fit_text(d2d, text[i..].trim_start(), font, max_w))),
+        None => (fit_text(d2d, text, font, max_w), None),
+    }
+}
+
 /// Pixels of `text` that have been "sung" `t` seconds into a line lasting `span` seconds.
 /// Words get time in proportion to their length, so the lit edge sweeps word by word.
 fn karaoke_px(d2d: &D2dRenderer, text: &str, font: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat, t: f64, span: f64) -> f32 {
@@ -1086,8 +1110,10 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     // Instrumental gaps show the track title instead of an empty bar.
     let text_of = |i: usize| -> String {
         let t = lines[i].text.trim();
-        fit_text(d2d, if t.is_empty() { data.media.title.as_str() } else { t }, &d2d.font_lyric, max_w)
+        (if t.is_empty() { data.media.title.as_str() } else { t }).to_string()
     };
+    // Lines wider than the island wrap onto a second row (the island grows taller).
+    let split = |s: &str| wrap_lyric(d2d, s, &d2d.font_lyric, max_w);
     const DUR: f64 = 0.38;
     let p = ((pos - lines[idx].time_secs) / DUR).clamp(0.0, 1.0) as f32;
     // easeOutCubic
@@ -1096,7 +1122,18 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     let ink = data.accent_text(0.32);
     // The island is resized to fit the line, so centre it; the box is never narrower than the
     // text, which keeps it from being ellipsised while the width is still catching up.
-    let draw_line = |text: &str, dy: f32, col: D2D1_COLOR_F, lit: Option<f32>| {
+    let draw_line = |full: &str, dy: f32, col: D2D1_COLOR_F, lit: Option<f32>| {
+        let (text, second) = split(full);
+        let text = text.as_str();
+        if let Some(s2) = second {
+            let hh = h * 0.5;
+            let tw1 = d2d.measure_text(text, &d2d.font_lyric).max(d2d.measure_text(&s2, &d2d.font_lyric));
+            let bw = (tw1 + 6.0).max(w);
+            let bx = x + (w - bw) * 0.5;
+            d2d.draw_text(text, bx, y + dy, bw, hh + 2.0, col, &d2d.font_lyric, 1);
+            d2d.draw_text(&s2, bx, y + dy + hh - 2.0, bw, hh + 2.0, col, &d2d.font_lyric, 1);
+            return;
+        }
         let tw0 = d2d.measure_text(text, &d2d.font_lyric);
         let bw = (tw0 + 6.0).max(w);
         let bx = x + (w - bw) * 0.5;
@@ -1120,7 +1157,8 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     let cur = &text_of(idx);
     let span = lines.get(idx + 1).map(|l| l.time_secs - lines[idx].time_secs).unwrap_or(5.0);
     // Only real lyric text is "sung"; the title shown in a gap stays solid.
-    let lit = (!lines[idx].text.trim().is_empty()).then(|| karaoke_px(d2d, cur, &d2d.font_lyric, pos - lines[idx].time_secs, span));
+    let cur_fit = split(cur).0;
+    let lit = (!lines[idx].text.trim().is_empty() && split(cur).1.is_none()).then(|| karaoke_px(d2d, &cur_fit, &d2d.font_lyric, pos - lines[idx].time_secs, span));
     draw_line(cur, travel * (1.0 - a), with_alpha(ink, a), lit);
     d2d.pop_clip();
     true
