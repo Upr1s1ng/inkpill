@@ -65,8 +65,8 @@ pub fn parse_due(raw: &str) -> (String, Option<u64>, String) {
             let unit = &last_l[digits.len()..];
             if let Ok(n) = digits.parse::<u64>() {
                 let secs = match unit {
-                    "m" | "min" | "mins" => Some(n * 60),
-                    "h" | "hr" | "hrs" => Some(n * 3600),
+                    "m" | "min" | "mins" => n.checked_mul(60),
+                    "h" | "hr" | "hrs" => n.checked_mul(3600),
                     _ => None,
                 };
                 if let Some(s) = secs.filter(|s| *s > 0 && *s <= 7 * 86_400) {
@@ -327,5 +327,8 @@ mod tests {
         let (_, due2, _) = parse_due("Ship it in 2h");
         assert!((due2.unwrap() - now).abs_diff(7200) <= 1);
         assert_eq!(parse_due("in 20m").1, None);
+        // Huge counts must not overflow (debug panic / release wrap-around).
+        assert_eq!(parse_due("Nap in 9999999999999999999m").1, None);
+        assert_eq!(parse_due("Nap in 9999999999999999h").1, None);
     }
 }

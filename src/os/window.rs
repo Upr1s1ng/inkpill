@@ -55,7 +55,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND,
     WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_NCHITTEST, WM_NULL, WM_PAINT, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
     WNDCLASSEXW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -1228,23 +1228,27 @@ impl WindowInner {
     }
 
     fn on_fast_timer(&mut self) {
-        let cfg = self.cfg.clone();
+        // Runs every 100 ms: avoid cloning the config unless a peek is shown.
         let (v, m) = self.audio.get_master_volume();
         let changed = (v - self.master_vol).abs() > 0.004 || m != self.master_muted;
         if changed {
             self.master_vol = v;
             self.master_muted = m;
-            if cfg.hud_enabled && Instant::now() >= self.vol_suppress_until && self.sm.state != NotchState::Expanded {
+            if self.cfg.hud_enabled && Instant::now() >= self.vol_suppress_until && self.sm.state != NotchState::Expanded {
+                let cfg = self.cfg.clone();
                 self.sm.show_peek(PeekKind::Volume { level: v, muted: m }, "Volume", "", &cfg);
             }
         }
         let caps = self.sys_events.poll_fast();
         if let Some(SysEvent::CapsLock(on)) = caps {
+            let cfg = self.cfg.clone();
             self.sm.show_peek(PeekKind::CapsLock(on), "Caps Lock", "", &cfg);
         }
         if changed || caps.is_some() {
             self.tick();
-            self.paint();
+            if self.visible {
+                self.paint();
+            }
         }
     }
 
@@ -1786,6 +1790,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_RBUTTONUP => {
             w.show_tray_menu();
+            LRESULT(0)
+        }
+        WM_MBUTTONUP => {
+            // Middle-click anywhere on the island = play/pause, like a headset button.
+            if w.media_snap.has_session {
+                w.handle_action(UiAction::MediaTogglePlay);
+                w.tick();
+                w.paint();
+            }
             LRESULT(0)
         }
         WM_MOUSEWHEEL if matches!(w.sm.state, NotchState::Collapsed | NotchState::Peek) => {

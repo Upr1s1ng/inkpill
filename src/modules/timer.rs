@@ -109,9 +109,9 @@ impl TimerState {
     pub fn until_done_clock(&self) -> String {
         unsafe {
             let lt = GetLocalTime();
-            let now_mins = (lt.wHour as u64) * 60 + (lt.wMinute as u64);
-            let add_mins = (self.remaining_secs.ceil() as u64).div_ceil(60);
-            let done_mins = (now_mins + add_mins) % (24 * 60);
+            let now_secs = (lt.wHour as u64) * 3600 + (lt.wMinute as u64) * 60 + lt.wSecond as u64;
+            let done_secs = now_secs + self.remaining_secs.ceil() as u64;
+            let done_mins = (done_secs / 60) % (24 * 60);
             format!("{:02}:{:02}", done_mins / 60, done_mins % 60)
         }
     }
