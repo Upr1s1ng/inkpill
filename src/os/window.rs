@@ -517,6 +517,16 @@ fn another_instance_has_window() -> bool {
 }
 
 impl WindowInner {
+    /// Is (px, py) (DIPs) on the visible island shape?
+    fn pointer_on_island(&self, px: f32, py: f32) -> bool {
+        let (cw, _) = self.canvas_dip();
+        let w = self.sm.width.value;
+        let x = (cw - w) * 0.5;
+        let y = self.sm.top_offset.value;
+        let h = self.sm.height.value;
+        px >= x && px <= x + w && py >= 0.0 && py <= y + h + 1.0
+    }
+
     fn scale(&self) -> f32 {
         self.dpi / 96.0
     }
@@ -2317,9 +2327,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     w.sm.restart_hover_dwell();
                 }
             }
-            if !w.sm.hover_active {
+            // Hover means the pointer is on the island itself, not on the transparent margin of
+            // the window around it (or on anything the island overlaps).
+            let inside = w.pointer_on_island(px, py);
+            if inside != w.sm.hover_active && w.drag.is_none() {
                 let cfg = w.cfg.clone();
-                w.sm.on_hover_change(true, &cfg);
+                w.sm.on_hover_change(inside, &cfg);
             }
             if let Some((kind, id)) = w.drag {
                 if let Some(r) = w.slider_ratio(kind, id, px) {
