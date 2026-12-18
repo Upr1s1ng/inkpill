@@ -213,6 +213,20 @@ fn save_token(t: &Token) {
 
 /// Exchanges an authorization code or refresh token for tokens.
 fn token_request(id: &str, secret: &str, grant: &str, key: &str, value: &str) -> Result<Token, String> {
+    if grant != "authorization_code" {
+        return token_request_with(id, secret, grant, key, value, REDIRECT);
+    }
+    // Discord compares the redirect string literally; accept either spelling in the portal.
+    match token_request_with(id, secret, grant, key, value, REDIRECT) {
+        Err(e) if e.to_lowercase().contains("redirect") => {
+            token_request_with(id, secret, grant, key, value, "http://localhost/")
+                .map_err(|_| "Redirect mismatch: add http://localhost under OAuth2 > Redirects and save".to_string())
+        }
+        r => r,
+    }
+}
+
+fn token_request_with(id: &str, secret: &str, grant: &str, key: &str, value: &str, redirect: &str) -> Result<Token, String> {
     let mut body = format!(
         "client_id={}&client_secret={}&grant_type={}&{}={}",
         url_encode(id),
@@ -222,7 +236,7 @@ fn token_request(id: &str, secret: &str, grant: &str, key: &str, value: &str) ->
         url_encode(value)
     );
     if grant == "authorization_code" {
-        body.push_str(&format!("&redirect_uri={}", url_encode(REDIRECT)));
+        body.push_str(&format!("&redirect_uri={}", url_encode(redirect)));
     }
     let resp = winhttp_post_form("discord.com", "/api/oauth2/token", &body)?;
     let v = json_mini::parse(&resp).map_err(|_| "bad token response".to_string())?;
