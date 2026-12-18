@@ -405,7 +405,13 @@ impl NotchStateMachine {
             PeekKind::Image => 5.0,
             PeekKind::Copied => 2.0,
             PeekKind::Notice => 3.5,
-            _ => (cfg.peek_duration_ms.max(800) as f32) / 1000.0,
+            _ => 2.5,
+        };
+        // The "Alerts stay" setting scales every banner (2.5 s = normal).
+        let duration_secs = if matches!(kind, PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_)) {
+            duration_secs
+        } else {
+            duration_secs * (cfg.peek_duration_ms as f32 / 2500.0).clamp(0.4, 2.0)
         };
         let now = Instant::now();
         if let (NotchState::Peek, Some(p)) = (self.state, self.peek.as_mut()) {

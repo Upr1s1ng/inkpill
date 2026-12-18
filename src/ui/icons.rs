@@ -187,23 +187,14 @@ pub fn draw_icon_sun(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLO
 }
 
 pub fn draw_icon_lyrics(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
-    d2d.draw_line(
-        cx - r * 0.65,
-        cy - r * 0.45,
-        cx + r * 0.65,
-        cy - r * 0.45,
-        col,
-        1.7,
-    );
-    d2d.draw_line(cx - r * 0.65, cy, cx + r * 0.35, cy, col, 1.7);
-    d2d.draw_line(
-        cx - r * 0.65,
-        cy + r * 0.45,
-        cx + r * 0.52,
-        cy + r * 0.45,
-        col,
-        1.7,
-    );
+    // Speech bubble with a tail and two sung lines inside.
+    let w = r * 2.1;
+    let h = r * 1.6;
+    d2d.draw_round_rect(cx - w * 0.5, cy - h * 0.5 - r * 0.1, w, h, r * 0.5, col, 1.5);
+    d2d.draw_line(cx - w * 0.28, cy + h * 0.5 - r * 0.1, cx - w * 0.42, cy + h * 0.5 + r * 0.42, col, 1.5);
+    d2d.draw_line(cx - w * 0.28, cy + h * 0.5 - r * 0.1, cx - w * 0.05, cy + h * 0.5 - r * 0.1, col, 1.5);
+    d2d.draw_line(cx - w * 0.28, cy - r * 0.38, cx + w * 0.28, cy - r * 0.38, col, 1.5);
+    d2d.draw_line(cx - w * 0.28, cy + r * 0.12, cx + w * 0.08, cy + r * 0.12, col, 1.5);
 }
 
 pub fn draw_icon_check(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {

@@ -106,7 +106,7 @@ fn cache_path(track_key: &str) -> PathBuf {
     dir.join(format!("{hash:016x}.json"))
 }
 
-fn url_encode(s: &str) -> String {
+pub(crate) fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.as_bytes() {
         match b {
@@ -121,6 +121,15 @@ fn url_encode(s: &str) -> String {
 }
 
 pub(crate) fn winhttp_get(host: &str, path_and_query: &str) -> Result<String, String> {
+    winhttp_do(host, path_and_query, "GET", None)
+}
+
+/// POST of an `application/x-www-form-urlencoded` body (used for OAuth token exchange).
+pub(crate) fn winhttp_post_form(host: &str, path: &str, body: &str) -> Result<String, String> {
+    winhttp_do(host, path, "POST", Some(body))
+}
+
+fn winhttp_do(host: &str, path_and_query: &str, verb: &str, body_out: Option<&str>) -> Result<String, String> {
     unsafe {
         let agent = HSTRING::from("NotchWindows/0.1");
         let h_session = WinHttpOpen(
@@ -139,7 +148,7 @@ pub(crate) fn winhttp_get(host: &str, path_and_query: &str) -> Result<String, St
             let _ = WinHttpCloseHandle(h_session);
             return Err("WinHttpConnect failed".into());
         }
-        let h_verb = HSTRING::from("GET");
+        let h_verb = HSTRING::from(verb);
         let h_path = HSTRING::from(path_and_query);
         let h_req = WinHttpOpenRequest(
             h_conn,
@@ -155,7 +164,14 @@ pub(crate) fn winhttp_get(host: &str, path_and_query: &str) -> Result<String, St
             let _ = WinHttpCloseHandle(h_session);
             return Err("WinHttpOpenRequest failed".into());
         }
-        let ok = WinHttpSendRequest(h_req, None, None, 0, 0, 0).is_ok()
+        let sent = match body_out {
+            Some(b) => {
+                let hdr: Vec<u16> = "Content-Type: application/x-www-form-urlencoded\r\n".encode_utf16().collect();
+                WinHttpSendRequest(h_req, Some(&hdr), Some(b.as_ptr() as *const _), b.len() as u32, b.len() as u32, 0).is_ok()
+            }
+            None => WinHttpSendRequest(h_req, None, None, 0, 0, 0).is_ok(),
+        };
+        let ok = sent
             && WinHttpReceiveResponse(h_req, std::ptr::null_mut()).is_ok();
         let mut body = Vec::new();
         if ok {

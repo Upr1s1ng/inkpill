@@ -94,7 +94,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         AppAudioSession { pid: 2, name: "Discord".into(), volume: 0.55, muted: false },
         AppAudioSession { pid: 3, name: "Chrome".into(), volume: 0.3, muted: true },
     ];
-    let discord = DiscordVoiceState { discord_running: true, in_call: true, muted: false, deafened: false };
+    let discord = DiscordVoiceState { discord_running: true, in_call: true, muted: false, deafened: false, rpc: crate::modules::discord::RpcStatus::Ready };
     let shortcuts = vec![AppShortcut { id: 1, name: "Terminal".into(), target: "wt.exe".into() }, AppShortcut { id: 2, name: "Notepad".into(), target: "notepad.exe".into() }];
     let shelf = vec![ShelfItem { path: "C:\\a.pdf".into(), name: "Quarterly report.pdf".into(), size_label: "2.4 MB".into() }, ShelfItem { path: "C:\\b.png".into(), name: "screenshot-2026-12-16.png".into(), size_label: "812 KB".into() }];
     let clips = vec![ClipEntry { text: "https://github.com/Upr1s1ng/notch".into(), preview: "https://github.com/Upr1s1ng/notch".into() }, ClipEntry { text: "cargo build --release".into(), preview: "cargo build --release".into() }];
@@ -294,6 +294,17 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.expand(ExpandedTab::Shelf, &cfg);
         settle(&mut sm);
         render("tab_shelf_drag", &sm, &cfg, &media, &stopped, true);
+    }
+
+    // Home with the right column mostly switched off.
+    for (name, mask) in [("home_launch_only", 0b11110u8), ("home_week_launch", 0b11100u8)] {
+        let mut c2 = cfg.clone();
+        c2.home_hidden = mask;
+        let mut sm = NotchStateMachine::new(&c2);
+        sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true);
+        sm.expand(ExpandedTab::Today, &c2);
+        settle(&mut sm);
+        render(name, &sm, &c2, &media, &stopped, true);
     }
 
     // Command bar: each query typed into the Home search box.

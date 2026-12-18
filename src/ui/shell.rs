@@ -59,6 +59,8 @@ pub enum UiAction {
     ToggleMascot,
     ToggleTabVisible(usize),
     ToggleHomeItem(usize),
+    DiscordSetup,
+    SetPeekStay(u64),
     TogglePrivacy,
     ToggleHideFullscreen,
     ToggleAutostart,
@@ -1497,16 +1499,35 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
             let ir = Rect::new(rb.x + 10.0, rb.cy() - 15.0, rb.w - 20.0, 30.0);
             text_input(d2d, hits, ir, data.app_input, "App path, URL or folder — Enter to pin", true, 2, 14.0);
         } else {
-            let chip_y = rb.cy() - 16.0;
-            let mut cx = rb.x + 10.0;
+            // Chips wrap into rows; the block is centred in the card, the "+" follows the last chip.
             let max_x = rb.x + rb.w - 10.0;
+            let widths: Vec<f32> = data.shortcuts.iter().map(|sc| d2d.measure_text(&sc.name, &d2d.font_small).min(110.0) + 42.0).collect();
+            let mut pos: Vec<(f32, usize)> = Vec::new(); // (x offset, row)
+            let (mut cx, mut row) = (0.0_f32, 0usize);
+            let avail = max_x - (rb.x + 10.0);
+            for w in widths.iter().copied().chain(std::iter::once(34.0)) {
+                if cx > 0.0 && cx + w > avail {
+                    cx = 0.0;
+                    row += 1;
+                }
+                pos.push((cx, row));
+                cx += w + 8.0;
+            }
+            let rows = row + 1;
+            let block_h = rows as f32 * 40.0 - 8.0;
+            let tall = rb.h > 90.0;
+            if tall {
+                d2d.draw_text("Quick launch", rb.x + 14.0, rb.y + 10.0, 160.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+                d2d.draw_text("Click + to pin an app, folder or link", rb.x + 14.0, rb.y + rb.h - 26.0, rb.w - 28.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+            }
+            let y0 = if tall { rb.y + 36.0 } else { rb.y + ((rb.h - block_h) * 0.5).max(8.0) };
             for (i, sc) in data.shortcuts.iter().enumerate() {
-                let label_w = d2d.measure_text(&sc.name, &d2d.font_small).min(110.0);
-                let cw = label_w + 42.0;
-                if cx + cw > max_x - 38.0 {
+                let (ox, orow) = pos[i];
+                if (y0 + orow as f32 * 40.0 + 32.0) > rb.y + rb.h - if tall { 30.0 } else { 0.0 } {
                     break;
                 }
-                let r = Rect::new(cx, chip_y, cw, 32.0);
+                let r = Rect::new(rb.x + 10.0 + ox, y0 + orow as f32 * 40.0, widths[i], 32.0);
+                let label_w = widths[i] - 42.0;
                 let hov = hits.hovered(r);
                 glass(d2d, r, 16.0, if hov { 2.0 } else { 1.2 });
                 let mono = name_color(&sc.name);
@@ -1521,12 +1542,9 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
                     draw_icon_x(d2d, xr.cx(), xr.cy(), 2.6, TEXT_PRIMARY);
                     hits.push(xr, UiAction::RemoveShortcut(sc.id));
                 }
-                cx += cw + 8.0;
             }
-            if data.shortcuts.is_empty() {
-                d2d.draw_text("Pin apps, folders and links here", rb.x + 14.0, rb.y, rb.w - 60.0, rb.h, TEXT_MUTED, &d2d.font_small, 0);
-            }
-            icon_button(d2d, hits, max_x - 16.0, rb.cy(), 16.0, false, UiAction::FocusInput(2), |d, x, y, c| draw_icon_plus(d, x, y, 5.5, c));
+            let (px, prow) = *pos.last().unwrap_or(&(0.0, 0));
+            icon_button(d2d, hits, rb.x + 10.0 + px + 17.0, y0 + prow as f32 * 40.0 + 16.0, 16.0, false, UiAction::FocusInput(2), |d, x, y, c| draw_icon_plus(d, x, y, 5.5, c));
         }
     }
 
@@ -2198,10 +2216,27 @@ fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mu
         d2d.fill_circle(dr.x + 22.0, dr.cy(), 6.0, if data.discord.in_call { EMERALD } else { DISCORD_BLURPLE });
         let status = if data.discord.in_call { "Discord · In voice" } else { "Discord · Not in a call" };
         d2d.draw_text(status, dr.x + 36.0, dr.y, 220.0, dr.h, TEXT_PRIMARY, &d2d.font_semibold, 0);
-        let mute = Rect::new(dr.x + dr.w - 196.0, dr.y + 7.0, 92.0, 30.0);
-        let deaf = Rect::new(dr.x + dr.w - 98.0, dr.y + 7.0, 90.0, 30.0);
-        button(d2d, hits, mute, if data.discord.muted { "Unmute" } else { "Mute" }, if data.discord.muted { Btn::Tinted(ROSE) } else { Btn::Secondary }, UiAction::DiscordMute);
-        button(d2d, hits, deaf, if data.discord.deafened { "Undeafen" } else { "Deafen" }, if data.discord.deafened { Btn::Tinted(ROSE) } else { Btn::Secondary }, UiAction::DiscordDeafen);
+        use crate::modules::discord::RpcStatus;
+        let right_btn = Rect::new(dr.x + dr.w - 196.0, dr.y + 7.0, 188.0, 30.0);
+        match &data.discord.rpc {
+            RpcStatus::Ready => {
+                let mute = Rect::new(dr.x + dr.w - 196.0, dr.y + 7.0, 92.0, 30.0);
+                let deaf = Rect::new(dr.x + dr.w - 98.0, dr.y + 7.0, 90.0, 30.0);
+                button(d2d, hits, mute, if data.discord.muted { "Unmute" } else { "Mute" }, if data.discord.muted { Btn::Tinted(ROSE) } else { Btn::Secondary }, UiAction::DiscordMute);
+                button(d2d, hits, deaf, if data.discord.deafened { "Undeafen" } else { "Deafen" }, if data.discord.deafened { Btn::Tinted(ROSE) } else { Btn::Secondary }, UiAction::DiscordDeafen);
+            }
+            RpcStatus::NeedsSetup => button(d2d, hits, right_btn, "Set up controls", Btn::Tinted(DISCORD_BLURPLE), UiAction::DiscordSetup),
+            RpcStatus::Authorizing => {
+                d2d.draw_text("Click Authorize in Discord…", right_btn.x - 40.0, dr.y, right_btn.w + 40.0, dr.h, AMBER, &d2d.font_small, 2);
+            }
+            RpcStatus::Offline => {
+                d2d.draw_text("Connecting to Discord…", right_btn.x - 40.0, dr.y, right_btn.w + 40.0, dr.h, TEXT_MUTED, &d2d.font_small, 2);
+            }
+            RpcStatus::Error(e) => {
+                let short: String = e.chars().take(34).collect();
+                d2d.draw_text(&short, right_btn.x - 60.0, dr.y, right_btn.w + 60.0, dr.h, ROSE, &d2d.font_tiny, 2);
+            }
+        }
     }
 }
 
@@ -2230,6 +2265,12 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
         switch(d2d, hits, Rect::new(lx, left.y + 6.0 + i as f32 * row_h, lw, row_h), lbl, *on, *act);
     }
 
+    // How long alerts (downloads, screenshots, reminders…) stay on screen.
+    let ay = left.y + 6.0 + 6.0 * row_h + 10.0;
+    d2d.draw_text("Alerts stay", lx, ay, 90.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
+    let stays = [1250u64, 1875, 2500, 3750, 5000];
+    let cur_stay = stays.iter().position(|v| *v >= cfg.peek_duration_ms).unwrap_or(2);
+    segmented(d2d, hits, Rect::new(lx + 96.0, ay, lw - 96.0, 26.0), &["Quick", "Short", "Normal", "Long", "Max"], cur_stay, |i| UiAction::SetPeekStay(stays[i]));
     let rx = right.x + 14.0;
     let rw = right.w - 28.0;
     let rows2: [(&str, bool, UiAction); 4] = [
@@ -2283,8 +2324,9 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);
     segmented(d2d, hits, Rect::new(rx + 76.0, sy, rw - 76.0, 26.0), &["Notch", "Pill", "Minimal"], si, |i| UiAction::SetStyle(styles[i]));
     let ry = sy + 36.0;
-    d2d.draw_text("Ring", rx, ry, 60.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
+    d2d.draw_text("Idle ring", rx, ry, 76.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
     segmented(d2d, hits, Rect::new(rx + 76.0, ry, rw - 76.0, 26.0), &["Water", "Tasks", "Off"], cfg.status_ring.min(2) as usize, |i| UiAction::SetStatusRing(i as u8));
+    d2d.draw_text("Progress dial next to the clock on the idle island", rx, ry + 28.0, rw, 14.0, TEXT_MUTED, &d2d.font_tiny, 0);
 
     d2d.draw_text(
         &format!("Notch {}  ·  Ctrl+Alt+N open  ·  Ctrl+Alt+Space search  ·  Ctrl+Alt+D hide", env!("CARGO_PKG_VERSION")),

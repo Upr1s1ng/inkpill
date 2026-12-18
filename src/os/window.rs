@@ -168,6 +168,9 @@ struct WindowInner {
     glide: Option<Glide>,
     /// A self-posted animation frame is queued (vsync-paced loop; the timer is only a fallback).
     frame_pending: bool,
+    /// A vsync-chained ambient frame is queued (used while a 60 fps ambient animation runs).
+    ambient_chain: bool,
+    ambient_posted: Instant,
     frame_posted_at: Instant,
     tracking_mouse: bool,
     tray_added: bool,
@@ -369,6 +372,8 @@ impl NotchWindow {
             src_vol_hold: Instant::now(),
             glide: None,
             frame_pending: false,
+            ambient_chain: false,
+            ambient_posted: Instant::now(),
             frame_posted_at: now,
             tracking_mouse: false,
             tray_added: false,
@@ -954,6 +959,28 @@ impl WindowInner {
         self.set_visible(true);
     }
 
+    /// One non-spring animation frame (lyric slides, track swaps, spectrum). At 60 fps the
+    /// frames chain off the vsync-paced EndDraw like spring frames do, because a 16 ms
+    /// WM_TIMER only fires every ~15.6/31 ms and made these animations judder.
+    fn ambient_frame(&mut self) {
+        self.ambient_chain = false;
+        if !(self.visible && !self.anim_active && self.ambient_active) {
+            return;
+        }
+        self.refresh_ticker_width();
+        self.paint();
+        // Switches between 30 and 60 fps around lyric line changes.
+        self.update_ambient();
+        let input_waiting = unsafe { (GetQueueStatus(QS_INPUT) >> 16) != 0 };
+        if self.ambient_active && self.ambient_ms <= 16 && !input_waiting {
+            self.ambient_chain = true;
+            self.ambient_posted = Instant::now();
+            unsafe {
+                let _ = PostMessageW(Some(self.hwnd), WM_ANIM_TICK, WPARAM(3), LPARAM(0));
+            }
+        }
+    }
+
     fn tick(&mut self) {
         let want_h = expanded_height_for(&self.cfg, self.sm.active_tab, self.media_snap.has_session, self.show_lyrics);
         if (self.sm.expanded_h - want_h).abs() > 0.01 {
@@ -1317,6 +1344,7 @@ impl WindowInner {
             UiAction::StopwatchToggle => self.stopwatch.toggle(),
             UiAction::StopwatchLap => self.stopwatch.lap(),
             UiAction::StopwatchReset => self.stopwatch.reset(),
+            UiAction::DiscordSetup => self.discord.open_setup(),
             UiAction::DiscordMute => self.discord.toggle_mute(),
             UiAction::DiscordDeafen => self.discord.toggle_deafen(),
             UiAction::MediaTogglePlay => {
@@ -1334,6 +1362,10 @@ impl WindowInner {
                 if let Some(m) = self.audio.toggle_source_mute(&app) {
                     self.src_vol = self.src_vol.map(|(v, _)| (v, m));
                 }
+            }
+            UiAction::SetPeekStay(ms) => {
+                self.cfg.peek_duration_ms = ms;
+                self.cfg.save();
             }
             UiAction::ToggleHomeItem(i) => {
                 if i < crate::config::HOME_ITEMS.len() {
@@ -1981,6 +2013,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_ANIM_TICK => {
             if wparam.0 == 1 {
                 w.paint();
+            } else if wparam.0 == 3 {
+                w.ambient_frame();
             } else if wparam.0 == 2 {
                 w.frame_pending = false;
                 if w.anim_active {
@@ -2314,13 +2348,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
                 TIMER_SLOW_ID => w.on_slow_timer(),
                 TIMER_FAST_ID => w.on_fast_timer(),
-                TIMER_AMBIENT_ID
-                    if w.visible && !w.anim_active => {
-                        w.refresh_ticker_width();
-                        w.paint();
-                        // Switches between 30 and 60 fps around lyric line changes.
-                        w.update_ambient();
-                    }
+                TIMER_AMBIENT_ID if w.visible && !w.anim_active && (!w.ambient_chain || w.ambient_posted.elapsed() > Duration::from_millis(100)) => w.ambient_frame(),
                 _ => {}
             }
             LRESULT(0)
