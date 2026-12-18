@@ -134,6 +134,9 @@ By default Notch hides itself while a fullscreen app (a game, a video, a present
 
 ## Customise everything
 
+- **Reorder the header tabs** by dragging one sideways; the order is remembered.
+- **Mute / deafen badge**: while you are muted or deafened in a Discord call, a small red mic or headset icon appears just left of the island (**Settings > Mute / deafen badge by island** to turn it off).
+
 Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widget (clock, week strip, task / water / focus gauges, quick launch, player), and the Home layout re-flows to fill the space. **Alerts stay** sets how long banners linger. **Style** switches between Notch, floating Pill and Minimal. **Idle ring** picks the small progress dial beside the idle clock (water, tasks or off). Everything is saved to `%LOCALAPPDATA%\Notch\config.json`.
 
 ## Controls & Shortcuts

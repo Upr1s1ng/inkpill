@@ -58,6 +58,22 @@ impl ExpandedTab {
         Self::Discord,
     ];
 
+    /// All header tabs in the user's order.
+    pub fn ordered(order: &[u8]) -> Vec<Self> {
+        order.iter().filter_map(|&i| Self::ALL.get(i as usize).copied()).collect()
+    }
+
+    /// Visible header tabs in the user's order.
+    pub fn visible_ordered(hidden: u8, order: &[u8]) -> Vec<Self> {
+        Self::ordered(order)
+            .into_iter()
+            .filter(|t| {
+                let i = Self::ALL.iter().position(|a| a == t).unwrap_or(0);
+                i == 0 || hidden & (1 << i) == 0
+            })
+            .collect()
+    }
+
     /// Tabs currently shown in the header (hidden ones come from `hidden_tabs`).
     pub fn visible(hidden: u8) -> Vec<Self> {
         Self::ALL
@@ -228,6 +244,8 @@ pub struct NotchStateMachine {
     pub tab_fade: SpringValue,
     /// Fractional tab index the header's sliding highlight is at (springs between tabs).
     pub tab_pos: SpringValue,
+    /// Header order (see `AppConfig::tab_order`); `tab_pos` indexes into it.
+    pub tab_order: Vec<ExpandedTab>,
     hover_since: Option<Instant>,
     leave_since: Option<Instant>,
     collapse_deadline: Option<Instant>,
@@ -259,6 +277,7 @@ impl NotchStateMachine {
             width_glide: false,
             tab_fade: SpringValue::new(1.0),
             tab_pos: SpringValue::new(0.0),
+            tab_order: ExpandedTab::ALL.to_vec(),
             hover_since: None,
             leave_since: None,
             collapse_deadline: None,
@@ -366,7 +385,7 @@ impl NotchStateMachine {
             self.tab_fade.velocity = 0.0;
             self.tab_fade.set_target(1.0);
         }
-        if let Some(i) = ExpandedTab::ALL.iter().position(|t| *t == tab) {
+        if let Some(i) = self.tab_order.iter().position(|t| *t == tab) {
             self.tab_pos.set_target(i as f32);
         }
         self.state = NotchState::Expanded;
@@ -403,10 +422,10 @@ impl NotchStateMachine {
         let duration_secs = match kind {
             PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) => 1.6,
             PeekKind::Media => 3.0,
-            PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) => 5.0,
-            PeekKind::Download => 4.5,
-            PeekKind::Image => 5.0,
-            PeekKind::Copied => 2.0,
+            PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) => 4.0,
+            PeekKind::Download => 3.5,
+            PeekKind::Image => 3.0,
+            PeekKind::Copied => 1.8,
             PeekKind::Notice => 3.5,
             _ => 2.5,
         };
@@ -438,6 +457,17 @@ impl NotchStateMachine {
         });
         self.last_interaction = now;
         self.apply_targets(cfg);
+    }
+
+    /// Applies a new header order and keeps the highlight on the active tab.
+    pub fn set_tab_order(&mut self, order: &[u8]) {
+        let o = ExpandedTab::ordered(order);
+        if o.len() == ExpandedTab::ALL.len() {
+            self.tab_order = o;
+            if let Some(i) = self.tab_order.iter().position(|t| *t == self.active_tab) {
+                self.tab_pos.set_target(i as f32);
+            }
+        }
     }
 
     /// Keeps a peek open while the pointer rests on it.

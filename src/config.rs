@@ -95,6 +95,8 @@ pub struct AppConfig {
     pub lyric_offset_ms: i32,
     /// Bit i set = the i-th tab of `ExpandedTab::ALL` is hidden from the header (Home never is).
     pub hidden_tabs: u8,
+    /// Header order as indices into `ExpandedTab::ALL` (a permutation; drag tabs to change).
+    pub tab_order: Vec<u8>,
     /// Bit set = that Home element is hidden (see `HOME_ITEMS`).
     pub home_hidden: u8,
     /// Peek when a download finishes and put the file on the shelf.
@@ -103,9 +105,14 @@ pub struct AppConfig {
     pub device_alerts: bool,
     /// Show the Discord mute / deafen card on the Home tab.
     pub home_discord: bool,
+    /// Small mic / headset badge beside the island while muted or deafened in a call.
+    pub mute_indicator: bool,
     /// Look for new releases in the background (installing is always a click).
     pub auto_update: bool,
 }
+
+/// Number of header tabs (`ExpandedTab::ALL`).
+pub const TAB_COUNT: usize = 8;
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -144,10 +151,12 @@ impl Default for AppConfig {
             show_lyrics: false,
             lyric_offset_ms: 900,
             hidden_tabs: 0,
+            tab_order: (0..TAB_COUNT as u8).collect(),
             home_hidden: 0,
             download_alerts: true,
             device_alerts: true,
             home_discord: false,
+            mute_indicator: true,
             auto_update: true,
         }
     }
@@ -216,6 +225,13 @@ impl AppConfig {
         if let Some(n) = map.get("home_hidden").and_then(JsonVal::as_f64) {
             cfg.home_hidden = n as u8;
         }
+        if let Some(s) = map.get("tab_order").and_then(JsonVal::as_str) {
+            let v: Vec<u8> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+            let mut seen = [false; TAB_COUNT];
+            if v.len() == TAB_COUNT && v.iter().all(|&i| (i as usize) < TAB_COUNT && !std::mem::replace(&mut seen[i as usize], true)) {
+                cfg.tab_order = v;
+            }
+        }
         if let Some(n) = map.get("hidden_tabs").and_then(JsonVal::as_f64) {
             cfg.hidden_tabs = (n as u8) & !1;
         }
@@ -224,6 +240,9 @@ impl AppConfig {
         }
         if let Some(b) = map.get("device_alerts").and_then(JsonVal::as_bool) {
             cfg.device_alerts = b;
+        }
+        if let Some(b) = map.get("mute_indicator").and_then(JsonVal::as_bool) {
+            cfg.mute_indicator = b;
         }
         if let Some(b) = map.get("home_discord").and_then(JsonVal::as_bool) {
             cfg.home_discord = b;
@@ -289,8 +308,10 @@ impl AppConfig {
         map.insert("lyric_offset_ms".into(), JsonVal::Num(self.lyric_offset_ms as f64));
         map.insert("home_hidden".into(), JsonVal::Num(self.home_hidden as f64));
         map.insert("hidden_tabs".into(), JsonVal::Num(self.hidden_tabs as f64));
+        map.insert("tab_order".into(), JsonVal::Str(self.tab_order.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("home_discord".into(), JsonVal::Bool(self.home_discord));
+        map.insert("mute_indicator".into(), JsonVal::Bool(self.mute_indicator));
         map.insert("auto_update".into(), JsonVal::Bool(self.auto_update));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));

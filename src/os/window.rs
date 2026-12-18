@@ -185,6 +185,8 @@ struct WindowInner {
     drag: Option<(u8, u32)>,
     /// Button pressed on a shelf row (DIP position, index): moving far enough drags the file out.
     shelf_press: Option<(f32, f32, usize)>,
+    /// Header tab being pressed: (tab, start x, dragging yet). Dragging reorders the tabs.
+    tab_press: Option<(ExpandedTab, f32, bool)>,
     seek_preview: Option<f32>,
     pending_surrogate: Option<u16>,
     scroll: usize,
@@ -283,7 +285,8 @@ impl NotchWindow {
 
         let cfg = AppConfig::load();
         let cfg_show_lyrics = cfg.show_lyrics;
-        let sm = NotchStateMachine::new(&cfg);
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.set_tab_order(&cfg.tab_order);
         let hinst = unsafe { GetModuleHandleW(None)? };
         let tray_icon = make_notch_icon();
         let class_name = w!("NotchD2DWindowClass");
@@ -396,6 +399,7 @@ impl NotchWindow {
             slow_ticks: 0,
             drag: None,
             shelf_press: None,
+            tab_press: None,
             seek_preview: None,
             pending_surrogate: None,
             scroll: 0,
@@ -701,7 +705,9 @@ impl WindowInner {
         let w = self.sm.width.value.max(self.sm.width.target);
         let h = self.sm.height.value.max(self.sm.height.target);
         let ear = 12.0;
-        let x0 = (((cw - w) * 0.5 - ear) * s).floor() as i32;
+        // Room for the mute / deafen badge on the left.
+        let left_ear = if crate::ui::shell::voice_badge_visible(&self.cfg, &self.discord.snapshot()) { 44.0 } else { ear };
+        let x0 = (((cw - w) * 0.5 - left_ear) * s).floor() as i32;
         let x1 = (((cw + w) * 0.5 + ear) * s).ceil() as i32;
         let y1 = ((self.sm.top_offset.value + h + 2.0) * s).ceil() as i32;
         let mut r = (x0.max(0), 0, x1.min(self.canvas_px.0), y1.min(self.canvas_px.1));
@@ -1239,6 +1245,34 @@ impl WindowInner {
         }
     }
 
+    /// Moves `tab` along the header while it is dragged to pointer x (DIPs): it swaps places
+    /// once the pointer passes the centre of the next visible neighbour.
+    fn drag_tab(&mut self, tab: ExpandedTab, px: f32) {
+        let tabs = ExpandedTab::visible_ordered(self.cfg.hidden_tabs, &self.cfg.tab_order);
+        let Some(i) = tabs.iter().position(|t| *t == tab) else { return };
+        let centre = |t: ExpandedTab| {
+            self.hits.buttons.iter().find(|(_, a)| *a == UiAction::SelectTab(t)).map(|(r, _)| r.x + r.w * 0.5)
+        };
+        let swap_with = if i + 1 < tabs.len() && centre(tabs[i + 1]).is_some_and(|c| px > c) {
+            Some(tabs[i + 1])
+        } else if i > 0 && centre(tabs[i - 1]).is_some_and(|c| px < c) {
+            Some(tabs[i - 1])
+        } else {
+            None
+        };
+        if let Some(other) = swap_with {
+            let canon = |t: ExpandedTab| ExpandedTab::ALL.iter().position(|a| *a == t).unwrap_or(0) as u8;
+            let (a, b) = (canon(tab), canon(other));
+            let (pa, pb) = (self.cfg.tab_order.iter().position(|&v| v == a), self.cfg.tab_order.iter().position(|&v| v == b));
+            if let (Some(pa), Some(pb)) = (pa, pb) {
+                self.cfg.tab_order.swap(pa, pb);
+                let order = self.cfg.tab_order.clone();
+                self.sm.set_tab_order(&order);
+                self.paint();
+            }
+        }
+    }
+
     fn select_tab(&mut self, tab: ExpandedTab) {
         // Tabs switched off in Settings stay unreachable (Home rings, reminders, wheel).
         if let Some(i) = ExpandedTab::ALL.iter().position(|t| *t == tab) {
@@ -1407,6 +1441,10 @@ impl WindowInner {
             }
             UiAction::UpdateCheck => self.updater.check(),
             UiAction::UpdateInstall => self.updater.install(),
+            UiAction::ToggleMuteIndicator => {
+                self.cfg.mute_indicator = !self.cfg.mute_indicator;
+                self.cfg.save();
+            }
             UiAction::ToggleHomeDiscord => {
                 self.cfg.home_discord = !self.cfg.home_discord;
                 self.cfg.save();
@@ -1977,6 +2015,14 @@ fn primary_monitor_rect() -> RECT {
 
 /// Builds the tray/window icon at runtime: a white pill with two "eyes".
 fn make_notch_icon() -> HICON {
+    // The app icon linked into the exe (assets/icon.res); the drawn pill below is the fallback.
+    unsafe {
+        if let Ok(h) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) {
+            if let Ok(icon) = windows::Win32::UI::WindowsAndMessaging::LoadIconW(Some(h.into()), windows::core::PCWSTR(1 as *const u16)) {
+                return icon;
+            }
+        }
+    }
     const S: i32 = 32;
     let mut px = vec![0u32; (S * S) as usize];
     let (cx, cy, hw, hh) = (16.0f32, 16.0f32, 14.0f32, 7.5f32);
@@ -2268,6 +2314,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     w.apply_slider(kind, id, r, false);
                 }
             }
+            if let Some((t, sx, dragging)) = w.tab_press {
+                const MK_LBUTTON_T: usize = 0x0001;
+                if wparam.0 & MK_LBUTTON_T == 0 {
+                    w.tab_press = None;
+                    let _ = ReleaseCapture();
+                } else if dragging || (px - sx).abs() > 8.0 {
+                    w.tab_press = Some((t, sx, true));
+                    w.drag_tab(t, px);
+                }
+            }
             if let Some((sx, sy, i)) = w.shelf_press {
                 const MK_LBUTTON: usize = 0x0001;
                 if wparam.0 & MK_LBUTTON == 0 {
@@ -2312,12 +2368,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 w.paint();
             } else if let Some(UiAction::OpenShelfItem(i)) = w.hits.hit_test(px, py) {
                 w.shelf_press = Some((px, py, i));
+            } else if let (Some(UiAction::SelectTab(t)), true) = (w.hits.hit_test(px, py), w.hits.header.map(|r| r.contains(px, py)).unwrap_or(false)) {
+                if t != ExpandedTab::Settings {
+                    w.tab_press = Some((t, px, false));
+                    SetCapture(hwnd);
+                }
             }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let (px, py) = w.mouse_dip(lparam);
             w.shelf_press = None;
+            if let Some((_, _, dragged)) = w.tab_press.take() {
+                let _ = ReleaseCapture();
+                if dragged {
+                    w.cfg.save();
+                    w.paint();
+                    return LRESULT(0);
+                }
+            }
             if let Some((kind, id)) = w.drag.take() {
                 let _ = ReleaseCapture();
                 if let Some(r) = w.slider_ratio(kind, id, px) {
@@ -2374,7 +2443,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let (px, py) = (pt.x as f32 / s, pt.y as f32 / s);
             let step = if delta > 0 { 1i32 } else { -1 };
             if w.hits.header.map(|r| r.contains(px, py)).unwrap_or(false) {
-                let tabs = ExpandedTab::visible(w.cfg.hidden_tabs);
+                let tabs = ExpandedTab::visible_ordered(w.cfg.hidden_tabs, &w.cfg.tab_order);
                 let cur = tabs.iter().position(|t| *t == w.sm.active_tab).unwrap_or(0) as i32;
                 let next = (cur - step).rem_euclid(tabs.len() as i32) as usize;
                 w.handle_action(UiAction::SelectTab(tabs[next]));

@@ -61,6 +61,7 @@ pub enum UiAction {
     ToggleHomeItem(usize),
     DiscordSetup,
     ToggleHomeDiscord,
+    ToggleMuteIndicator,
     ToggleAutoUpdate,
     UpdateCheck,
     UpdateInstall,
@@ -674,11 +675,11 @@ fn panel_tint(sm: &NotchStateMachine, data: &ShellData<'_>) -> D2D1_COLOR_F {
     if sm.active_tab == ExpandedTab::Settings {
         return tab_tint(ExpandedTab::Settings, data);
     }
-    let n = ExpandedTab::ALL.len();
+    let n = sm.tab_order.len();
     let p = sm.tab_pos.value.clamp(0.0, (n - 1) as f32);
     let a = p.floor() as usize;
     let b = (a + 1).min(n - 1);
-    mix(tab_tint(ExpandedTab::ALL[a], data), tab_tint(ExpandedTab::ALL[b], data), p - a as f32)
+    mix(tab_tint(sm.tab_order[a], data), tab_tint(sm.tab_order[b], data), p - a as f32)
 }
 
 pub fn draw_shell(
@@ -831,6 +832,23 @@ pub fn draw_shell(
         }
     }
     d2d.pop_clip();
+
+    // Muted / deafened badge just left of the island (not while the panel is open).
+    if voice_badge_visible(cfg, data.discord) && sm.state != NotchState::Expanded && sm.state != NotchState::Hidden {
+        let (bx, by) = (x - 21.0, y + cfg.collapsed_height * 0.5);
+        d2d.fill_circle(bx, by, 13.0, rgba(14, 16, 26, 0.96));
+        d2d.draw_circle(bx, by, 13.0, with_alpha(ROSE, 0.55), 1.2);
+        if data.discord.deafened {
+            draw_icon_headphones(d2d, bx, by, 6.6, ROSE, true);
+        } else {
+            draw_icon_mic(d2d, bx, by, 6.6, ROSE, true);
+        }
+    }
+}
+
+/// Whether the muted / deafened badge is showing (the window also widens its clickable area).
+pub fn voice_badge_visible(cfg: &AppConfig, dc: &DiscordVoiceState) -> bool {
+    cfg.mute_indicator && dc.rpc == crate::modules::discord::RpcStatus::Ready && dc.channel.is_some() && (dc.muted || dc.deafened)
 }
 
 // ============================================================================
@@ -1235,10 +1253,10 @@ fn draw_expanded(
     hits.header = Some(Rect::new(ix, track_y, iw, track_h));
     glass(d2d, Rect::new(ix, track_y, track_w, track_h), track_h * 0.5, 1.0);
 
-    let tabs = ExpandedTab::visible(cfg.hidden_tabs);
+    let tabs = ExpandedTab::visible_ordered(cfg.hidden_tabs, &cfg.tab_order);
     let n = tabs.len();
     // tab_pos lives in full-list index space; squeeze it into the visible list's.
-    let vis_idx: Vec<f32> = tabs.iter().map(|t| ExpandedTab::ALL.iter().position(|a| a == t).unwrap_or(0) as f32).collect();
+    let vis_idx: Vec<f32> = tabs.iter().map(|t| sm.tab_order.iter().position(|a| a == t).unwrap_or(0) as f32).collect();
     let pos = {
         let p = sm.tab_pos.value;
         let mut out = (n - 1) as f32;
@@ -2649,6 +2667,7 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
         switch(d2d, hits, Rect::new(rx, right.y + 6.0 + i as f32 * row_h, rw, row_h), lbl, *on, *act);
     }
     switch(d2d, hits, Rect::new(rx, right.y + 6.0 + 4.0 * row_h, rw, row_h), "Discord controls on Home", cfg.home_discord, UiAction::ToggleHomeDiscord);
+    switch(d2d, hits, Rect::new(rx, right.y + 6.0 + 5.0 * row_h, rw, row_h), "Mute / deafen badge by island", cfg.mute_indicator, UiAction::ToggleMuteIndicator);
     // Spotify's own volume slider (Web API link, set up once).
     draw_spotify_row(d2d, hits, data, Rect::new(lx, ay + 36.0, lw, 28.0));
     draw_discord_link_row(d2d, hits, data, Rect::new(lx, ay + 36.0 + 50.0, lw, 28.0));
@@ -2689,7 +2708,7 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
         hits.push(cr, UiAction::ToggleHomeItem(k));
     }
     draw_update_strip(d2d, cfg, data, Rect::new(b.x, hy + 42.0, b.w, 34.0), hits);
-    let sy = right.y + 6.0 + 5.0 * row_h + 6.0;
+    let sy = right.y + 6.0 + 6.0 * row_h + 6.0;
     d2d.draw_text("Style", rx, sy, 60.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
     let styles = [NotchStyle::TopEdge, NotchStyle::FloatingPill, NotchStyle::Minimal];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);
