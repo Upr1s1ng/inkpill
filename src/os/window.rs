@@ -70,6 +70,7 @@ use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
 use crate::modules::command::{self, CmdKind, Command};
 use crate::modules::devices::{self, DeviceEvent, DeviceMonitor};
 use crate::modules::discord::DiscordController;
+use crate::modules::spotify::SpotifyController;
 use crate::modules::downloads::DownloadWatcher;
 use crate::modules::lyrics::{active_line_index, fetch_lyrics_async, line_transition_near, LyricsResult};
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
@@ -195,6 +196,8 @@ struct WindowInner {
     bright_seen: bool,
     bright_suppress_until: Instant,
     discord: DiscordController,
+    spotify: SpotifyController,
+    spotify_synced: bool,
     downloads: DownloadWatcher,
     last_download: Option<String>,
     /// Thumbnail of the last clipboard image (fingerprint, pixels) and its device bitmap.
@@ -344,6 +347,8 @@ impl NotchWindow {
         let (master_vol, master_muted) = audio.get_master_volume();
         let discord = DiscordController::new(&cfg);
         discord.start();
+        let spotify = SpotifyController::new();
+        spotify.start();
         let (lyrics_tx, lyrics_rx) = mpsc::channel();
         let mut timer = TimerState::default();
         timer.configure(cfg.pomodoro_focus_mins, cfg.pomodoro_short_break_mins);
@@ -397,6 +402,8 @@ impl NotchWindow {
             bright_seen: false,
             bright_suppress_until: now,
             discord,
+            spotify,
+            spotify_synced: false,
             downloads: DownloadWatcher::spawn(hwnd, WM_DOWNLOAD_DONE),
             last_download: None,
             shot_thumb: None,
@@ -496,7 +503,7 @@ impl WindowInner {
     fn canvas_dip(&self) -> (f32, f32) {
         (
             self.cfg.expanded_width + CANVAS_PAD_W,
-            self.cfg.expanded_height + 90.0 + self.cfg.top_margin_px + CANVAS_PAD_H,
+            self.cfg.expanded_height + 130.0 + self.cfg.top_margin_px + CANVAS_PAD_H,
         )
     }
 
@@ -594,6 +601,16 @@ impl WindowInner {
         }
     }
 
+    /// The current media comes from Spotify and the Web API link is up.
+    fn spotify_source(&self) -> bool {
+        self.spotify.is_connected() && self.media_snap.source_app_id.to_ascii_lowercase().contains("spotify")
+    }
+
+    /// ...and Spotify reports an active device, so its own slider can be driven.
+    fn spotify_active(&self) -> bool {
+        self.spotify_source() && self.spotify.snapshot().volume.is_some()
+    }
+
     fn update_live_width(&mut self) {
         let old_idx = self.ticker_idx;
         let w = if live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running {
@@ -612,6 +629,8 @@ impl WindowInner {
                 self.ticker_idx = None;
                 self.media_snap.title.clone()
             };
+            let max_text = self.cfg.expanded_width - 40.0 - 2.0 * 46.0 - 10.0;
+            let text = crate::ui::shell::fit_text(&self.d2d, &text, &self.d2d.font_lyric, max_text);
             let tw = self.d2d.measure_text(&text, &self.d2d.font_lyric);
             Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, self.cfg.expanded_width - 40.0))
         } else {
@@ -885,6 +904,7 @@ impl WindowInner {
         }
         let (cw, _) = self.canvas_dip();
         let dc_state = self.discord.snapshot();
+        let sp_state = self.spotify.snapshot();
         // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
         let tasks_tab = self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
         let filtered = if tasks_tab { self.tasks.filtered(self.task_filter) } else { Vec::new() };
@@ -920,6 +940,7 @@ impl WindowInner {
             brightness: self.bright_state,
             app_sessions: &self.app_sessions,
             discord: &dc_state,
+            spotify: &sp_state,
             search_text: &self.search_text,
             task_input: &self.task_input,
             app_input: &self.app_input,
@@ -1180,7 +1201,11 @@ impl WindowInner {
             }
             SLIDER_SRC => {
                 let app = self.media_snap.source_app_id.clone();
-                self.audio.set_source_volume(&app, ratio);
+                if self.spotify_active() {
+                    self.spotify.set_volume(ratio);
+                } else {
+                    self.audio.set_source_volume(&app, ratio);
+                }
                 self.src_vol = Some((ratio, false));
                 self.src_vol_hold = Instant::now() + Duration::from_millis(500);
             }
@@ -1355,6 +1380,22 @@ impl WindowInner {
                 self.dropdown = if self.dropdown == Some(i) { None } else { Some(i) };
             }
             UiAction::DiscordSetup => self.discord.open_setup(),
+            UiAction::ToggleHomeDiscord => {
+                self.cfg.home_discord = !self.cfg.home_discord;
+                self.cfg.save();
+            }
+            UiAction::SpotifyDisconnect => {
+                self.spotify.disconnect();
+                self.src_vol = None;
+                self.spotify_synced = false;
+            }
+            UiAction::SpotifyConnect => {
+                let clip = read_clipboard_text(self.hwnd).unwrap_or_default();
+                if !self.spotify.connect(&clip) {
+                    // First time: the dashboard opened; hand over the redirect URI to paste there.
+                    self.clipboard.copy_to_clipboard(self.hwnd, crate::modules::spotify::REDIRECT_URI);
+                }
+            }
             UiAction::DiscordMute => self.discord.toggle_mute(),
             UiAction::DiscordDeafen => self.discord.toggle_deafen(),
             UiAction::MediaTogglePlay => {
@@ -1601,7 +1642,23 @@ impl WindowInner {
             && self.media_snap.has_session
             && Instant::now() >= self.src_vol_hold
         {
-            let now = self.audio.source_volume(&self.media_snap.source_app_id);
+            let mixer = self.audio.source_volume(&self.media_snap.source_app_id);
+            let now = if self.spotify_source() {
+                self.spotify.request_poll();
+                match self.spotify.snapshot().volume {
+                    Some(v) => {
+                        if !self.spotify_synced {
+                            // Spotify's own slider is the master now: leave its mixer entry at full.
+                            self.spotify_synced = true;
+                            self.audio.set_source_volume(&self.media_snap.source_app_id, 1.0);
+                        }
+                        Some((v, mixer.map(|m| m.1).unwrap_or(false)))
+                    }
+                    None => mixer,
+                }
+            } else {
+                mixer
+            };
             if now.map(|v| ((v.0 * 100.0) as i32, v.1)) != self.src_vol.map(|v| ((v.0 * 100.0) as i32, v.1)) {
                 self.src_vol = now;
                 src_changed = true;
@@ -1829,6 +1886,7 @@ impl WindowInner {
     fn cleanup(&mut self) {
         self.set_anim_timer(false);
         self.discord.stop();
+        self.spotify.stop();
         self.remove_tray_icon();
         unsafe {
             let _ = RemoveClipboardFormatListener(self.hwnd);

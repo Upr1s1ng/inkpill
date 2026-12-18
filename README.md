@@ -79,6 +79,19 @@ Troubleshooting: the Client ID is the long number (15+ digits) on the OAuth2 pag
 
 The secret and token stay on your PC (`%LOCALAPPDATA%\Notch`). Nothing is sent anywhere but Discord.
 
+To keep the Discord bar on the Home tab, switch on **Settings → Discord controls on Home**.
+
+### Spotify's own volume slider
+
+Windows only exposes Spotify's *mixer* volume, which is not the slider inside the Spotify app. To read and move the in-app slider, Notch uses the Spotify Web API. One-time setup (needs Spotify Premium, which Spotify requires for remote volume control):
+
+1. In Notch open **Settings → Spotify volume** and press **Connect**. The [Spotify dashboard](https://developer.spotify.com/dashboard/create) opens and the redirect URI is copied to your clipboard.
+2. Create an app (any name), paste the redirect URI `http://127.0.0.1:43821/callback`, tick **Web API**, save.
+3. Open the app's **Settings**, copy the **Client ID** and press **Connect** in Notch again. It picks the ID up from the clipboard.
+4. Approve in the browser tab that opens. Done: the Music tab slider now shows and drives Spotify's in-app volume.
+
+Uses Authorization Code + PKCE, so there is no secret. The Client ID and refresh token stay in `%LOCALAPPDATA%\Notch`. **Unlink** removes both. Other players keep using the Windows mixer slider.
+
 ### Spotify's own volume
 The Music tab's slider changes the **Windows mixer volume** of the playing app. Spotify also has an internal slider the OS can't see, so for exact 0–100 behaviour set Spotify's own slider to maximum once (focus Spotify, `Ctrl+Shift+Up`).
 

@@ -14,6 +14,7 @@ pub mod screenshot;
 pub mod search;
 pub mod shelf;
 pub mod shortcuts;
+pub mod spotify;
 pub mod stopwatch;
 pub mod system_events;
 pub mod tasks;

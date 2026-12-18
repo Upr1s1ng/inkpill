@@ -60,6 +60,9 @@ pub enum UiAction {
     ToggleTabVisible(usize),
     ToggleHomeItem(usize),
     DiscordSetup,
+    ToggleHomeDiscord,
+    SpotifyConnect,
+    SpotifyDisconnect,
     ToggleDropdown(u8),
     SetPeekStay(u64),
     TogglePrivacy,
@@ -230,6 +233,7 @@ pub struct ShellData<'a> {
     pub brightness: BrightnessState,
     pub app_sessions: &'a [AppAudioSession],
     pub discord: &'a DiscordVoiceState,
+    pub spotify: &'a crate::modules::spotify::SpotifyState,
     pub search_text: &'a str,
     pub task_input: &'a str,
     pub app_input: &'a str,
@@ -296,7 +300,8 @@ pub fn expanded_height_for(cfg: &AppConfig, tab: ExpandedTab, has_session: bool,
     match tab {
         ExpandedTab::Media if has_session => MUSIC_H + if lyrics_on { LYRICS_DRAWER_H + 10.0 } else { 0.0 },
         ExpandedTab::Media => 220.0,
-        ExpandedTab::Settings => cfg.expanded_height + 88.0,
+        ExpandedTab::Settings => cfg.expanded_height + 128.0,
+        ExpandedTab::Today if cfg.home_discord => cfg.expanded_height + 52.0,
         _ => cfg.expanded_height,
     }
 }
@@ -915,6 +920,29 @@ pub fn lyric_ticker_active(data_lyrics: &LyricsResult, show: bool, playing: bool
     show && playing && !data_lyrics.synced.is_empty()
 }
 
+/// `text` shortened at a word boundary (with "…") so it fits `max_w`; never cuts a word in half
+/// unless a single word is wider than the space.
+pub fn fit_text(d2d: &D2dRenderer, text: &str, font: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat, max_w: f32) -> String {
+    if d2d.measure_text(text, font) <= max_w {
+        return text.to_string();
+    }
+    let ends: Vec<usize> = text.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(i, _)| i).collect();
+    for &e in ends.iter().rev() {
+        let cand = format!("{}…", text[..e].trim_end_matches(|c: char| c.is_whitespace() || ",;:-–—".contains(c)));
+        if d2d.measure_text(&cand, font) <= max_w {
+            return cand;
+        }
+    }
+    let mut cut: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    while let Some(i) = cut.pop() {
+        let cand = format!("{}…", &text[..i]);
+        if i == 0 || d2d.measure_text(&cand, font) <= max_w {
+            return cand;
+        }
+    }
+    text.to_string()
+}
+
 /// Pixels of `text` that have been "sung" `t` seconds into a line lasting `span` seconds.
 /// Words get time in proportion to their length, so the lit edge sweeps word by word.
 fn karaoke_px(d2d: &D2dRenderer, text: &str, font: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat, t: f64, span: f64) -> f32 {
@@ -970,9 +998,9 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
         return false;
     };
     // Instrumental gaps show the track title instead of an empty bar.
-    let text_of = |i: usize| -> &str {
+    let text_of = |i: usize| -> String {
         let t = lines[i].text.trim();
-        if t.is_empty() { data.media.title.as_str() } else { t }
+        fit_text(d2d, if t.is_empty() { data.media.title.as_str() } else { t }, &d2d.font_lyric, w - 10.0)
     };
     const DUR: f64 = 0.38;
     let p = ((pos - lines[idx].time_secs) / DUR).clamp(0.0, 1.0) as f32;
@@ -1000,10 +1028,10 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     };
     d2d.push_clip(x, y, w, h);
     if e < 1.0 && idx > 0 {
-        draw_line(text_of(idx - 1), -travel * e, with_alpha(ink, 1.0 - e), None);
+        draw_line(&text_of(idx - 1), -travel * e, with_alpha(ink, 1.0 - e), None);
     }
     let a = if idx > 0 { e } else { 1.0 };
-    let cur = text_of(idx);
+    let cur = &text_of(idx);
     let span = lines.get(idx + 1).map(|l| l.time_secs - lines[idx].time_secs).unwrap_or(5.0);
     // Only real lyric text is "sung"; the title shown in a gap stays solid.
     let lit = (!lines[idx].text.trim().is_empty()).then(|| karaoke_px(d2d, cur, &d2d.font_lyric, pos - lines[idx].time_secs, span));
@@ -1358,14 +1386,26 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
     let sec_on = [show(1), rings_on.iter().any(|v| *v), show(5)];
     let n_on = sec_on.iter().filter(|v| **v).count();
     // The two halves adapt: whichever is switched off hands its space to the other.
-    let (left_w, right_w) = match (show(6), n_on > 0) {
+    let dc_on = cfg.home_discord;
+    let (left_w, right_w) = match (show(6), n_on > 0 || dc_on) {
         (true, true) => ((b.w - gap) * 0.46, b.w - (b.w - gap) * 0.46 - gap),
         (true, false) => (b.w, 0.0),
         (false, true) => (0.0, b.w),
         (false, false) => (0.0, 0.0),
     };
     let left = Rect::new(b.x, top, left_w, hgt);
-    let right = Rect::new(if left_w > 0.0 { left.x + left.w + gap } else { b.x }, top, right_w, hgt);
+    let mut right = Rect::new(if left_w > 0.0 { left.x + left.w + gap } else { b.x }, top, right_w, hgt);
+    // Optional Discord card: pinned to the bottom of the right column (or alone at the top).
+    let dc_rect = if dc_on && right.w > 0.0 {
+        if n_on > 0 {
+            right.h -= 52.0;
+            Some(Rect::new(right.x, top + hgt - 44.0, right.w, 44.0))
+        } else {
+            Some(Rect::new(right.x, top, right.w, 44.0))
+        }
+    } else {
+        None
+    };
 
     // ---- Left: now playing (cover bleeds in from the right edge), or the day ----
     if left.w > 0.0 {
@@ -1460,7 +1500,10 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
         Some(r)
     };
     let (rt, rg, rb) = (slot(0), slot(1), slot(2));
-    if n_on == 0 && left.w <= 0.0 {
+    if let Some(dr) = dc_rect {
+        draw_discord_card(d2d, hits, data, dr);
+    }
+    if n_on == 0 && left.w <= 0.0 && !dc_on {
         card(d2d, Rect::new(b.x, top, b.w, hgt));
         d2d.draw_text("Nothing here — switch items on in Settings", b.x, top, b.w, hgt, TEXT_MUTED, &d2d.font_small, 1);
     }
@@ -1748,7 +1791,10 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             let fade = (1.6 - dist).clamp(0.0, 1.0).min(1.0);
             let hov = hits.hovered(rr) && dist > 0.5;
             let lit_col = data.accent_text(0.55);
-            let text = if lines[i].text.is_empty() { "♪" } else { &lines[i].text };
+            let raw = if lines[i].text.is_empty() { "♪" } else { lines[i].text.as_str() };
+            let row_font = if i == active && focus > 0.5 && !lines[i].text.is_empty() { &d2d.font_lyric } else if focus > 0.5 { &d2d.font_bold } else { &d2d.font_small };
+            let fitted = fit_text(d2d, raw, row_font, rr.w - 4.0);
+            let text = fitted.as_str();
             if i == active && focus > 0.5 && !lines[i].text.is_empty() {
                 // Karaoke on the sung line.
                 let span = lines.get(i + 1).map(|l| l.time_secs - lines[i].time_secs).unwrap_or(5.0);
@@ -2230,35 +2276,84 @@ fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mu
     }
 
     if has_dc {
-        let dr = Rect::new(b.x, mr.y + mr.h + 8.0, b.w, 44.0);
-        card_tinted(d2d, dr, DISCORD_BLURPLE, 0.18);
-        let dot = if data.discord.in_call { EMERALD } else { DISCORD_BLURPLE };
-        d2d.fill_glow(dr.x + 24.0, dr.cy(), 14.0, 14.0, with_alpha(dot, 0.35));
-        d2d.fill_circle(dr.x + 24.0, dr.cy(), 5.0, dot);
-        let status = if data.discord.in_call { "In voice" } else { "Not in a call" };
-        d2d.draw_text("Discord", dr.x + 44.0, dr.y + 5.0, 220.0, 18.0, TEXT_PRIMARY, &d2d.font_semibold, 0);
-        d2d.draw_text(status, dr.x + 44.0, dr.y + 21.0, 220.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
-        use crate::modules::discord::RpcStatus;
-        let right_btn = Rect::new(dr.x + dr.w - 196.0, dr.y + 7.0, 188.0, 30.0);
-        match &data.discord.rpc {
-            RpcStatus::Ready => {
-                let mute = Rect::new(dr.x + dr.w - 196.0, dr.y + 7.0, 92.0, 30.0);
-                let deaf = Rect::new(dr.x + dr.w - 98.0, dr.y + 7.0, 90.0, 30.0);
-                button(d2d, hits, mute, if data.discord.muted { "Unmute" } else { "Mute" }, if data.discord.muted { Btn::Tinted(ROSE) } else { Btn::Secondary }, UiAction::DiscordMute);
-                button(d2d, hits, deaf, if data.discord.deafened { "Undeafen" } else { "Deafen" }, if data.discord.deafened { Btn::Tinted(ROSE) } else { Btn::Secondary }, UiAction::DiscordDeafen);
-            }
-            RpcStatus::NeedsSetup => button(d2d, hits, right_btn, "Set up controls", Btn::Tinted(DISCORD_BLURPLE), UiAction::DiscordSetup),
-            RpcStatus::Authorizing => {
-                d2d.draw_text("Click Authorize in Discord…", right_btn.x - 40.0, dr.y, right_btn.w + 40.0, dr.h, AMBER, &d2d.font_small, 2);
-            }
-            RpcStatus::Offline => {
-                d2d.draw_text("Connecting to Discord…", right_btn.x - 40.0, dr.y, right_btn.w + 40.0, dr.h, TEXT_MUTED, &d2d.font_small, 2);
-            }
-            RpcStatus::Error(e) => {
-                let short: String = e.chars().take(34).collect();
-                d2d.draw_text(&short, right_btn.x - 60.0, dr.y, right_btn.w + 60.0, dr.h, ROSE, &d2d.font_tiny, 2);
-            }
+        draw_discord_card(d2d, hits, data, Rect::new(b.x, mr.y + mr.h + 8.0, b.w, 44.0));
+    }
+}
+
+/// Mute / deafen card shared by the Volume and Home tabs.
+fn draw_discord_card(d2d: &D2dRenderer, hits: &mut UiHitMap, data: &ShellData<'_>, dr: Rect) {
+    card_tinted(d2d, dr, DISCORD_BLURPLE, 0.18);
+    let dot = if data.discord.in_call { EMERALD } else { DISCORD_BLURPLE };
+    d2d.fill_glow(dr.x + 24.0, dr.cy(), 14.0, 14.0, with_alpha(dot, 0.35));
+    d2d.fill_circle(dr.x + 24.0, dr.cy(), 5.0, dot);
+    let status = if data.discord.in_call { "In voice" } else if data.discord.discord_running { "Not in a call" } else { "Not running" };
+    d2d.draw_text("Discord", dr.x + 44.0, dr.y + 5.0, 220.0, 18.0, TEXT_PRIMARY, &d2d.font_semibold, 0);
+    d2d.draw_text(status, dr.x + 44.0, dr.y + 21.0, 220.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    use crate::modules::discord::RpcStatus;
+    let right_btn = Rect::new(dr.x + dr.w - 196.0, dr.y + 7.0, 188.0, 30.0);
+    if !data.discord.discord_running {
+        d2d.draw_text("Open Discord to use controls", right_btn.x - 40.0, dr.y, right_btn.w + 40.0, dr.h, TEXT_MUTED, &d2d.font_small, 2);
+        return;
+    }
+    match &data.discord.rpc {
+        RpcStatus::Ready => {
+            let mute = Rect::new(dr.x + dr.w - 196.0, dr.y + 7.0, 92.0, 30.0);
+            let deaf = Rect::new(dr.x + dr.w - 98.0, dr.y + 7.0, 90.0, 30.0);
+            button(d2d, hits, mute, if data.discord.muted { "Unmute" } else { "Mute" }, if data.discord.muted { Btn::Tinted(ROSE) } else { Btn::Secondary }, UiAction::DiscordMute);
+            button(d2d, hits, deaf, if data.discord.deafened { "Undeafen" } else { "Deafen" }, if data.discord.deafened { Btn::Tinted(ROSE) } else { Btn::Secondary }, UiAction::DiscordDeafen);
         }
+        RpcStatus::NeedsSetup => button(d2d, hits, right_btn, "Set up controls", Btn::Tinted(DISCORD_BLURPLE), UiAction::DiscordSetup),
+        RpcStatus::Authorizing => {
+            d2d.draw_text("Click Authorize in Discord…", right_btn.x - 40.0, dr.y, right_btn.w + 40.0, dr.h, AMBER, &d2d.font_small, 2);
+        }
+        RpcStatus::Offline => {
+            d2d.draw_text("Connecting to Discord…", right_btn.x - 40.0, dr.y, right_btn.w + 40.0, dr.h, TEXT_MUTED, &d2d.font_small, 2);
+        }
+        RpcStatus::Error(e) => {
+            let short: String = e.chars().take(34).collect();
+            d2d.draw_text(&short, right_btn.x - 60.0, dr.y, right_btn.w + 60.0, dr.h, ROSE, &d2d.font_tiny, 2);
+        }
+    }
+}
+
+/// Settings row that links Notch to Spotify so the Music slider drives Spotify's in-app volume.
+fn draw_spotify_row(d2d: &D2dRenderer, hits: &mut UiHitMap, data: &ShellData<'_>, r: Rect) {
+    use crate::modules::spotify::SpStatus;
+    d2d.draw_text("Spotify volume", r.x, r.y, 96.0, r.h, TEXT_PRIMARY, &d2d.font_small, 0);
+    let area = Rect::new(r.x + 96.0, r.y, r.w - 96.0, r.h);
+    let btn_w = 84.0;
+    let msg = Rect::new(area.x, area.y, area.w - btn_w - 8.0, area.h);
+    let btn = Rect::new(area.x + area.w - btn_w, area.y, btn_w, area.h);
+    match &data.spotify.status {
+        SpStatus::Connected => {
+            d2d.fill_circle(msg.x + 8.0, msg.cy(), 4.0, EMERALD);
+            d2d.draw_text("Linked", msg.x + 20.0, msg.y, msg.w - 20.0, msg.h, TEXT_SECONDARY, &d2d.font_small, 0);
+            button(d2d, hits, btn, "Unlink", Btn::Secondary, UiAction::SpotifyDisconnect);
+        }
+        SpStatus::Waiting => {
+            d2d.draw_text("Approve in your browser…", msg.x, msg.y, area.w, msg.h, AMBER, &d2d.font_small, 0);
+        }
+        SpStatus::NeedsSetup => {
+            d2d.draw_text("Sync with Spotify's slider", msg.x, msg.y, msg.w, msg.h, TEXT_MUTED, &d2d.font_small, 0);
+            button(d2d, hits, btn, "Connect", Btn::Tinted(EMERALD), UiAction::SpotifyConnect);
+        }
+        SpStatus::Error(e) => {
+            let short: String = e.chars().take(30).collect();
+            d2d.draw_text(&short, msg.x, msg.y, msg.w, msg.h, ROSE, &d2d.font_tiny, 0);
+            button(d2d, hits, btn, "Retry", Btn::Tinted(EMERALD), UiAction::SpotifyConnect);
+        }
+    }
+    if matches!(data.spotify.status, SpStatus::NeedsSetup | SpStatus::Error(_)) {
+        d2d.draw_text(
+            "Free one-time setup: create an app on Spotify's dashboard, copy its Client ID, press Connect.",
+            r.x,
+            r.y + r.h,
+            r.w,
+            14.0,
+            TEXT_MUTED,
+            &d2d.font_tiny,
+            0,
+        );
     }
 }
 
@@ -2311,6 +2406,9 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
     for (i, (lbl, on, act)) in rows2.iter().enumerate() {
         switch(d2d, hits, Rect::new(rx, right.y + 6.0 + i as f32 * row_h, rw, row_h), lbl, *on, *act);
     }
+    switch(d2d, hits, Rect::new(rx, right.y + 6.0 + 4.0 * row_h, rw, row_h), "Discord controls on Home", cfg.home_discord, UiAction::ToggleHomeDiscord);
+    // Spotify's own volume slider (Web API link, set up once).
+    draw_spotify_row(d2d, hits, data, Rect::new(lx, ay + 36.0, lw, 28.0));
     // Which tabs appear in the header.
     let ty = left.y + left.h + 8.0;
     let strip = Rect::new(b.x, ty, b.w, 34.0);

@@ -99,6 +99,8 @@ pub struct AppConfig {
     pub download_alerts: bool,
     /// Peek for USB, Bluetooth and network (Wi-Fi / Ethernet / VPN) changes.
     pub device_alerts: bool,
+    /// Show the Discord mute / deafen card on the Home tab.
+    pub home_discord: bool,
 }
 
 impl Default for AppConfig {
@@ -140,6 +142,7 @@ impl Default for AppConfig {
             home_hidden: 0,
             download_alerts: true,
             device_alerts: true,
+            home_discord: false,
         }
     }
 }
@@ -212,6 +215,9 @@ impl AppConfig {
         if let Some(b) = map.get("device_alerts").and_then(JsonVal::as_bool) {
             cfg.device_alerts = b;
         }
+        if let Some(b) = map.get("home_discord").and_then(JsonVal::as_bool) {
+            cfg.home_discord = b;
+        }
         if let Some(b) = map.get("open_click").and_then(JsonVal::as_bool) {
             cfg.open_click = b;
         }
@@ -270,6 +276,7 @@ impl AppConfig {
         map.insert("home_hidden".into(), JsonVal::Num(self.home_hidden as f64));
         map.insert("hidden_tabs".into(), JsonVal::Num(self.hidden_tabs as f64));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
+        map.insert("home_discord".into(), JsonVal::Bool(self.home_discord));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
