@@ -1,6 +1,6 @@
 param(
-    [string]$ExePath = "target\x86_64-pc-windows-msvc\release\notch.exe",
-    [string]$OutMsix = "dist\Notch_x64.msix"
+    [string]$ExePath = "target\x86_64-pc-windows-msvc\release\islet.exe",
+    [string]$OutMsix = "dist\Islet_x64.msix"
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,7 +13,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path "$stage\Assets" | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path $OutMsix) | Out-Null
 
-Copy-Item $ExePath "$stage\notch.exe" -Force
+Copy-Item $ExePath "$stage\islet.exe" -Force
 Copy-Item "msix\AppxManifest.xml" "$stage\AppxManifest.xml" -Force
 
 # Minimal 1x1 PNG placeholder assets if custom icons are not yet supplied

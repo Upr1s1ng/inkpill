@@ -1,6 +1,8 @@
-# Notch — a Dynamic Island for Windows 10 & 11
+<p align="center"><img src="assets/icon.png" width="112" alt="Islet icon"/></p>
 
-[![Release](https://github.com/Upr1s1ng/notch/actions/workflows/release.yml/badge.svg)](https://github.com/Upr1s1ng/notch/actions/workflows/release.yml)
+# Islet — a Dynamic Island for Windows 10 & 11
+
+[![Release](https://github.com/Upr1s1ng/islet/actions/workflows/release.yml/badge.svg)](https://github.com/Upr1s1ng/islet/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange)
@@ -8,11 +10,13 @@
 
 A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of your screen: now playing with live karaoke lyrics, volume and brightness HUDs, timers, tasks, water reminders, a file shelf, a command bar and more. Written in **pure Rust** with Direct2D and DirectWrite. No Electron, no WebView, no background polling while idle, roughly **16 MB of RAM**.
 
-![Notch home tab](docs/screenshots/home.png)
+![Islet home tab](docs/screenshots/home.png)
 
 > **Made with AI.** This project was designed, written and is maintained by **Claude (Anthropic's AI coding agent) working with its human owner**, [@Upr1s1ng](https://github.com/Upr1s1ng). Most of the code, the documentation and the commit history are AI-generated and human-directed. Everything is open source: read it, test it, and file issues like with any other project. See [AI disclosure](#ai-disclosure).
 
 ---
+
+> Islet was called *Notch* until v0.1.3 (renamed in v0.1.4). Existing installs update in place and keep their settings.
 
 ## Contents
 
@@ -54,12 +58,12 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 
 ## Install
 
-1. Download `notch.exe` (or the zip) from **[Releases](https://github.com/Upr1s1ng/notch/releases)**.
-2. Run it. Notch sits at the top of the screen; right-click the island or the tray icon for *Start with Windows* and *Quit*.
+1. Download `islet.exe` (or the zip) from **[Releases](https://github.com/Upr1s1ng/islet/releases)**.
+2. Run it. Islet sits at the top of the screen; right-click the island or the tray icon for *Start with Windows* and *Quit*.
 
-**Updating.** After the first install Notch updates itself: *Settings → Updates* checks the latest GitHub Release (automatically every 12 h unless you turn *Auto-check* off) and **Install & restart** downloads `notch.exe`, verifies it against the release's `SHA256SUMS.txt`, swaps it in and relaunches. Nothing installs without your click. Store (MSIX) installs update through the Store.
+**Updating.** After the first install Islet updates itself: *Settings → Updates* checks the latest GitHub Release (automatically every 12 h unless you turn *Auto-check* off) and **Install & restart** downloads `islet.exe`, verifies it against the release's `SHA256SUMS.txt`, swaps it in and relaunches. Nothing installs without your click. Store (MSIX) installs update through the Store.
 
-**Windows SmartScreen / Smart App Control.** Builds are not signed with a paid certificate unless the release says so. If Windows shows *"Windows protected your PC"* click **More info → Run anyway**. If *Smart App Control* is **On**, Windows blocks every unsigned program: either build it yourself (below) or turn that feature off. You can verify a download came from this repository's CI with `gh attestation verify notch.exe --owner Upr1s1ng`. Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+**Windows SmartScreen / Smart App Control.** Builds are not signed with a paid certificate unless the release says so. If Windows shows *"Windows protected your PC"* click **More info → Run anyway**. If *Smart App Control* is **On**, Windows blocks every unsigned program: either build it yourself (below) or turn that feature off. You can verify a download came from this repository's CI with `gh attestation verify islet.exe --owner Upr1s1ng`. Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Optional setup
 
@@ -74,21 +78,21 @@ Once linked, the **Discord** tab shows the voice channel you are in, who is in i
 **1. Create the Discord application**
 
 1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and sign in.
-2. Click **New Application**, name it `Notch`, accept the terms, **Create**.
+2. Click **New Application**, name it `Islet`, accept the terms, **Create**.
 3. In the left menu open **OAuth2**.
 4. Under **Redirects** click **Add Redirect**, type exactly `http://localhost` and press **Save Changes**.
 5. On the same page copy the **Client ID** (a long number, 17+ digits).
 6. Click **Reset Secret**, confirm, and copy the **Client Secret** (shown only once).
 
-**2. Give the IDs to Notch**
+**2. Give the IDs to Islet**
 
-1. In Notch open **Settings** (gear icon), find the **Discord** row and press **Connect**. Notch creates `%LOCALAPPDATA%\Notch\discord.json` and opens it in Notepad (plus the developer portal).
+1. In Islet open **Settings** (gear icon), find the **Discord** row and press **Connect**. Islet creates `%LOCALAPPDATA%\Islet\discord.json` and opens it in Notepad (plus the developer portal).
 2. Paste the two values between the quotes and save:
    ```json
    { "client_id": "123456789012345678", "client_secret": "your-secret-here" }
    ```
 3. Keep the Discord **desktop app** running. Within a couple of seconds Discord shows an **Authorize** popup: click it (once).
-4. Open Notch's **Discord** tab. Done. The Settings row now says **Linked**; **Unlink** removes the saved token and IDs.
+4. Open Islet's **Discord** tab. Done. The Settings row now says **Linked**; **Unlink** removes the saved token and IDs.
 
 Only you (the app's owner) can authorize it, which is exactly what you want. Discord only grants these voice scopes to the app owner or to people added under *App Testers* in the portal, which is why a shared app cannot work for everyone.
 
@@ -102,42 +106,42 @@ Troubleshooting:
 | Tab shows *Not in a call* while you are in one | Join/rejoin the channel once after linking; it refreshes every second or so. |
 | Per-person sliders do nothing | They affect only what you hear, and need the link above to be authorized with the voice scopes (press **Unlink** then redo step 2.3). |
 
-The secret and token stay in `%LOCALAPPDATA%\Notch`. The Home tab can show a small mute/deafen card too (**Settings > Discord controls on Home**).
+The secret and token stay in `%LOCALAPPDATA%\Islet`. The Home tab can show a small mute/deafen card too (**Settings > Discord controls on Home**).
 
 ### Link Spotify (the real in-app volume slider)
 
-Windows only exposes Spotify's *mixer* volume, which is not the slider inside the Spotify app. To read and move the in-app slider Notch uses the Spotify Web API. This needs **Spotify Premium** (Spotify only allows remote volume control for Premium accounts, and new developer apps require it too).
+Windows only exposes Spotify's *mixer* volume, which is not the slider inside the Spotify app. To read and move the in-app slider Islet uses the Spotify Web API. This needs **Spotify Premium** (Spotify only allows remote volume control for Premium accounts, and new developer apps require it too).
 
 **1. Create the Spotify app**
 
 1. Open the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and log in with the account you listen with.
 2. Click **Create app**.
-3. **App name** and **App description**: anything (e.g. `Notch`).
-4. **Redirect URIs**: add exactly `http://127.0.0.1:43821/callback` and click **Add** (Notch copies this for you in step 2 below).
+3. **App name** and **App description**: anything (e.g. `Islet`).
+4. **Redirect URIs**: add exactly `http://127.0.0.1:43821/callback` and click **Add** (Islet copies this for you in step 2 below).
 5. Under *Which API/SDKs are you planning to use?* tick **Web API**, accept the terms, **Save**.
-6. Open the app, then **Settings**, and copy the **Client ID**. (No secret is needed: Notch uses the PKCE flow.)
+6. Open the app, then **Settings**, and copy the **Client ID**. (No secret is needed: Islet uses the PKCE flow.)
 
-**2. Link it in Notch**
+**2. Link it in Islet**
 
 1. Open **Settings > Spotify volume** and press **Connect**. The first press opens the dashboard and copies the redirect URI to your clipboard.
-2. After creating the app, **copy the Client ID** and press **Connect** again. Notch reads it from the clipboard.
+2. After creating the app, **copy the Client ID** and press **Connect** again. Islet reads it from the clipboard.
 3. A browser tab opens: click **Agree**. The row says **Linked**.
 4. Play something in Spotify: the Music tab slider now shows and drives Spotify's in-app volume. Other players keep using the Windows mixer slider.
 
-Troubleshooting: *Port 43821 is busy* means another program holds that port (close it and retry); *INVALID_CLIENT / redirect* means the redirect URI in the dashboard is not exactly the one above. **Unlink** removes the saved Client ID and tokens (`%LOCALAPPDATA%\Notch\spotify*.json`).
+Troubleshooting: *Port 43821 is busy* means another program holds that port (close it and retry); *INVALID_CLIENT / redirect* means the redirect URI in the dashboard is not exactly the one above. **Unlink** removes the saved Client ID and tokens (`%LOCALAPPDATA%\Islet\spotify*.json`).
 
 Without linking, the Music slider changes the Windows mixer volume of Spotify; set Spotify's own slider to maximum once (focus Spotify, `Ctrl+Shift+Up`) for exact 0-100 behaviour.
 
 ### Games
 
-By default Notch hides itself while a fullscreen app (a game, a video, a presentation) is in front and comes straight back when you switch away, so it can never get in the way of alt-tabbing. Turn that off with **Settings > Hide in fullscreen apps** if you want the island over borderless-window games. Notch never takes keyboard focus either way.
+By default Islet hides itself while a fullscreen app (a game, a video, a presentation) is in front and comes straight back when you switch away, so it can never get in the way of alt-tabbing. Turn that off with **Settings > Hide in fullscreen apps** if you want the island over borderless-window games. Islet never takes keyboard focus either way.
 
 ## Customise everything
 
 - **Reorder the header tabs** by dragging one sideways; the order is remembered.
 - **Mute / deafen badge**: while you are muted or deafened in a Discord call, a small red mic or headset icon appears just left of the island (**Settings > Mute / deafen badge by island** to turn it off).
 
-Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widget (clock, week strip, task / water / focus gauges, quick launch, player), and the Home layout re-flows to fill the space. **Alerts stay** sets how long banners linger. **Style** switches between Notch, floating Pill and Minimal. **Idle ring** picks the small progress dial beside the idle clock (water, tasks or off). Everything is saved to `%LOCALAPPDATA%\Notch\config.json`.
+Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widget (clock, week strip, task / water / focus gauges, quick launch, player), and the Home layout re-flows to fill the space. **Alerts stay** sets how long banners linger. **Style** switches between Notch (attached to the top edge), floating Pill and Minimal. **Idle ring** picks the small progress dial beside the idle clock (water, tasks or off). Everything is saved to `%LOCALAPPDATA%\Islet\config.json`.
 
 ## Controls & Shortcuts
 
@@ -157,21 +161,21 @@ Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widge
 Requires Rust (stable, MSVC toolchain) on Windows 10/11.
 
 ```powershell
-git clone https://github.com/Upr1s1ng/notch
-cd notch
+git clone https://github.com/Upr1s1ng/islet
+cd islet
 cargo build --release
-.\target\release\notch.exe
+.\target\release\islet.exe
 ```
 
 - `cargo test` runs the unit tests (parsers, command bar, lyrics, state machine).
-- `notch.exe --snapshot <folder>` renders every UI state to PNG **without showing a window**, which is how the screenshots above are made and the easiest way to work on the UI.
+- `islet.exe --snapshot <folder>` renders every UI state to PNG **without showing a window**, which is how the screenshots above are made and the easiest way to work on the UI.
 - Live probes for hardware (Discord, brightness events, lyrics sources) are `#[ignore]`d tests: `cargo test <name> -- --ignored --nocapture`.
 
 Source layout: `src/os` (window, Direct2D, drag and drop), `src/ui` (shell drawing, icons), `src/modules` (media, lyrics, audio, brightness, Discord, devices, tasks, timers…), `src/state.rs` (state machine and springs), `src/config.rs`.
 
 ## Privacy & network use
 
-Notch has no telemetry and no account. It makes these requests, only when the feature is used:
+Islet has no telemetry and no account. It makes these requests, only when the feature is used:
 
 | Feature | Host | What is sent |
 | --- | --- | --- |
@@ -189,7 +193,7 @@ Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## AI disclosure
 
-This repository is **created and maintained with AI assistance**. Notch was built in collaboration with Anthropic's **Claude** (via Claude Code): Claude wrote most of the Rust, the tests, the CI and these docs under the direction of the project owner, who chose the features, reviews the results and runs the app daily. Commits made by the agent carry a `Co-Authored-By: Claude` trailer. AI-written code can contain mistakes, so treat it like any open-source code: review before trusting, especially anything touching your system (audio, brightness, network, clipboard).
+This repository is **created and maintained with AI assistance**. Islet was built in collaboration with Anthropic's **Claude** (via Claude Code): Claude wrote most of the Rust, the tests, the CI and these docs under the direction of the project owner, who chose the features, reviews the results and runs the app daily. Commits made by the agent carry a `Co-Authored-By: Claude` trailer. AI-written code can contain mistakes, so treat it like any open-source code: review before trusting, especially anything touching your system (audio, brightness, network, clipboard).
 
 ## License
 

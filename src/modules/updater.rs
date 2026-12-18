@@ -19,7 +19,7 @@ use crate::config::app_data_dir;
 use crate::json_mini::{self, JsonVal};
 use crate::modules::lyrics::winhttp_get;
 
-const REPO: &str = "Upr1s1ng/notch";
+const REPO: &str = "Upr1s1ng/islet";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const NO_WINDOW: u32 = 0x0800_0000;
 const AUTO_EVERY: Duration = Duration::from_secs(12 * 3600);
@@ -172,14 +172,16 @@ fn fetch_latest() -> Result<Option<(String, String, String)>, String> {
             let name = m.get("name").and_then(JsonVal::as_str).unwrap_or("");
             let url = m.get("browser_download_url").and_then(JsonVal::as_str).unwrap_or("");
             match name {
-                "notch.exe" => exe = url.to_string(),
+                "islet.exe" => exe = url.to_string(),
+                // Releases up to v0.1.3 only had this name; keep it as the fallback.
+                "notch.exe" if exe.is_empty() => exe = url.to_string(),
                 "SHA256SUMS.txt" => sums = url.to_string(),
                 _ => {}
             }
         }
     }
     if exe.is_empty() || sums.is_empty() {
-        return Err("Release has no notch.exe".into());
+        return Err("Release has no islet.exe".into());
     }
     Ok(Some((tag.trim_start_matches(['v', 'V']).to_string(), exe, sums)))
 }
@@ -199,7 +201,7 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
 
 fn curl(url: &str, out: &Path) -> Result<(), String> {
     let status = Command::new("curl.exe")
-        .args(["-fsSL", "--max-time", "180", "-A", "NotchUpdater", "-o"])
+        .args(["-fsSL", "--max-time", "180", "-A", "IsletUpdater", "-o"])
         .arg(out)
         .arg(url)
         .creation_flags(NO_WINDOW)
@@ -214,12 +216,12 @@ fn sha256_of(path: &Path) -> Result<String, String> {
     text.lines().nth(1).map(|l| l.replace(' ', "").to_lowercase()).filter(|h| h.len() == 64).ok_or_else(|| "Couldn't hash download".into())
 }
 
-/// Expected hash for `notch.exe` from a `sha256sum`-style file (`<hash>  <name>`).
+/// Expected hash for the release exe (`islet.exe`, or `notch.exe` in older releases) from a `sha256sum`-style file (`<hash>  <name>`).
 fn expected_hash(sums: &str) -> Option<String> {
     sums.lines().find_map(|l| {
         let mut it = l.split_whitespace();
         let (h, n) = (it.next()?, it.next()?);
-        (n.trim_start_matches('*') == "notch.exe").then(|| h.trim_start_matches('\u{feff}').to_lowercase())
+        (matches!(n.trim_start_matches('*'), "islet.exe" | "notch.exe")).then(|| h.trim_start_matches('\u{feff}').to_lowercase())
     })
 }
 
@@ -241,12 +243,12 @@ fn remove_leftovers() {
 }
 
 fn download_and_swap(exe_url: &str, sums_url: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|_| "Can't locate Notch".to_string())?;
+    let exe = std::env::current_exe().map_err(|_| "Can't locate Islet".to_string())?;
     if exe.to_string_lossy().contains("WindowsApps") {
         return Err("Store installs update via the Store".into());
     }
     let dir = update_dir();
-    let (new, sums) = (dir.join("notch-new.exe"), dir.join("SHA256SUMS.txt"));
+    let (new, sums) = (dir.join("islet-new.exe"), dir.join("SHA256SUMS.txt"));
     curl(sums_url, &sums)?;
     curl(exe_url, &new)?;
     let want = expected_hash(&std::fs::read_to_string(&sums).map_err(|_| "No checksum file".to_string())?).ok_or("Checksum missing")?;
@@ -270,7 +272,7 @@ fn download_and_swap(exe_url: &str, sums_url: &str) -> Result<(), String> {
         .raw_arg(format!("ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"", exe.display()))
         .creation_flags(NO_WINDOW)
         .spawn()
-        .map_err(|_| "Updated, but couldn't restart. Launch Notch again.".to_string())?;
+        .map_err(|_| "Updated, but couldn't restart. Launch Islet again.".to_string())?;
     Ok(())
 }
 

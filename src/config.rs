@@ -166,7 +166,12 @@ pub fn app_data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("Notch");
+    let dir = base.join("Islet");
+    // Before the rename (v0.1.3) the folder was called Notch: carry the settings over.
+    let old = base.join("Notch");
+    if !dir.exists() && old.exists() {
+        let _ = fs::rename(&old, &dir);
+    }
     let _ = fs::create_dir_all(&dir);
     dir
 }

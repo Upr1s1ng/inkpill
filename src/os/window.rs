@@ -307,7 +307,7 @@ impl NotchWindow {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 class_name,
-                w!("Notch"),
+                w!("Islet"),
                 WS_POPUP,
                 0,
                 0,
@@ -1906,7 +1906,7 @@ impl WindowInner {
                 hIcon: self.tray_icon,
                 ..Default::default()
             };
-            let tip: Vec<u16> = "Notch".encode_utf16().collect();
+            let tip: Vec<u16> = "Islet".encode_utf16().collect();
             nid.szTip[..tip.len()].copy_from_slice(&tip);
             self.tray_added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
         }
@@ -1935,11 +1935,11 @@ impl WindowInner {
             let _ = AppendMenuW(menu, MF_STRING, IDM_TOGGLE, w!("Open / close\tCtrl+Alt+N"));
             let _ = AppendMenuW(menu, MF_STRING, IDM_SETTINGS, w!("Settings"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING | check(self.sm.manual_hidden), IDM_HIDE, w!("Hide notch\tCtrl+Alt+D"));
+            let _ = AppendMenuW(menu, MF_STRING | check(self.sm.manual_hidden), IDM_HIDE, w!("Hide Islet\tCtrl+Alt+D"));
             let _ = AppendMenuW(menu, MF_STRING | check(self.autostart), IDM_AUTOSTART, w!("Start with Windows"));
             let _ = AppendMenuW(menu, MF_STRING | check(self.cfg.exclude_from_capture), IDM_PRIVACY, w!("Hide from screen capture"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, w!("Quit Notch"));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, w!("Quit Islet"));
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
             let _ = SetForegroundWindow(self.hwnd);
@@ -2094,7 +2094,7 @@ fn is_autostart_enabled() -> bool {
         if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), Some(0), KEY_READ, &mut key).is_err() {
             return false;
         }
-        let ok = RegQueryValueExW(key, w!("Notch"), None, None, None, None).is_ok();
+        let ok = RegQueryValueExW(key, w!("Islet"), None, None, None, None).is_ok() || RegQueryValueExW(key, w!("Notch"), None, None, None, None).is_ok();
         let _ = RegCloseKey(key);
         ok
     }
@@ -2109,11 +2109,13 @@ fn toggle_autostart() {
         }
         if enabled {
             let _ = RegDeleteValueW(key, w!("Notch"));
+            let _ = RegDeleteValueW(key, w!("Islet"));
         } else if let Ok(exe) = std::env::current_exe() {
             let val = format!("\"{}\"", exe.display());
             let wide: Vec<u16> = val.encode_utf16().chain(std::iter::once(0)).collect();
             let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
-            let _ = RegSetValueExW(key, w!("Notch"), Some(0), REG_SZ, Some(bytes));
+            let _ = RegSetValueExW(key, w!("Islet"), Some(0), REG_SZ, Some(bytes));
+            let _ = RegDeleteValueW(key, w!("Notch"));
         }
         let _ = RegCloseKey(key);
     }
@@ -2226,7 +2228,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 if w.update_announced != v {
                     w.update_announced = v.clone();
                     let cfg = w.cfg.clone();
-                    w.sm.show_peek(PeekKind::Download, "Update available", format!("Notch v{v} · open Settings to install"), &cfg);
+                    w.sm.show_peek(PeekKind::Download, "Update available", format!("Islet v{v} · open Settings to install"), &cfg);
                 }
             }
             if w.visible {

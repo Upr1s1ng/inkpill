@@ -20,6 +20,6 @@ fn main() {
         return;
     }
     if let Err(err) = os::window::NotchWindow::run() {
-        eprintln!("Notch failed to initialize: {err:?}");
+        eprintln!("Islet failed to initialize: {err:?}");
     }
 }

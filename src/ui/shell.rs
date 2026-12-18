@@ -2190,7 +2190,7 @@ fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             let pulse = 0.5 + 0.5 * (data.anim_t * 4.0).sin();
             (with_alpha(SKY, 0.10 + 0.05 * pulse), with_alpha(SKY, 0.75), SKY, "Release to add")
         } else {
-            (rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.14), TEXT_MUTED, "Drop files on the notch")
+            (rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.14), TEXT_MUTED, "Drop files on the island")
         };
         d2d.fill_round_rect(dz.x, dz.y, dz.w, dz.h, 14.0, fill);
         d2d.draw_round_rect(dz.x, dz.y, dz.w, dz.h, 14.0, edge, 1.4);
@@ -2449,7 +2449,7 @@ fn draw_update_strip(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, r
     let btn = Rect::new(r.x + r.w - 150.0 - 8.0, r.y + 4.0, 150.0, r.h - 8.0);
     let auto = Rect::new(btn.x - 120.0, r.y + 4.0, 112.0, r.h - 8.0);
     let (msg, col) = match &data.update.status {
-        UpStatus::Idle => (format!("Notch v{CURRENT}"), TEXT_MUTED),
+        UpStatus::Idle => (format!("Islet v{CURRENT}"), TEXT_MUTED),
         UpStatus::Checking => ("Checking…".to_string(), TEXT_SECONDARY),
         UpStatus::UpToDate => (format!("v{CURRENT} · you're up to date"), EMERALD),
         UpStatus::Available(v) => (format!("v{v} is available (you have v{CURRENT})"), AMBER),
@@ -2738,7 +2738,7 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
     }
 
     d2d.draw_text(
-        &format!("Notch {}  ·  Ctrl+Alt+N open  ·  Ctrl+Alt+Space search  ·  Ctrl+Alt+D hide", env!("CARGO_PKG_VERSION")),
+        &format!("Islet {}  ·  Ctrl+Alt+N open  ·  Ctrl+Alt+Space search  ·  Ctrl+Alt+D hide", env!("CARGO_PKG_VERSION")),
         b.x,
         b.y + b.h - 20.0,
         b.w,

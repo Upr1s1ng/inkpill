@@ -258,9 +258,9 @@ fn authorize(client_id: &str, stop: &AtomicBool) -> Result<Token, String> {
             .map(str::to_string);
         let reply = |s: &mut std::net::TcpStream, ok: bool| {
             let body = if ok {
-                "<html><body style=\"font-family:Segoe UI,sans-serif;background:#111;color:#fff;text-align:center;padding-top:20vh\"><h2>Notch is linked to Spotify</h2><p>You can close this tab.</p></body></html>"
+                "<html><body style=\"font-family:Segoe UI,sans-serif;background:#111;color:#fff;text-align:center;padding-top:20vh\"><h2>Islet is linked to Spotify</h2><p>You can close this tab.</p></body></html>"
             } else {
-                "<html><body style=\"font-family:Segoe UI,sans-serif;background:#111;color:#fff;text-align:center;padding-top:20vh\"><h2>Spotify link was not approved</h2><p>Go back to Notch and try again.</p></body></html>"
+                "<html><body style=\"font-family:Segoe UI,sans-serif;background:#111;color:#fff;text-align:center;padding-top:20vh\"><h2>Spotify link was not approved</h2><p>Go back to Islet and try again.</p></body></html>"
             };
             let _ = write!(
                 s,

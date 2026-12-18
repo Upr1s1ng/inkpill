@@ -159,7 +159,7 @@ fn winhttp_full(
     bearer: Option<&str>,
 ) -> Result<(u32, String), String> {
     unsafe {
-        let agent = HSTRING::from("NotchWindows/0.1");
+        let agent = HSTRING::from("IsletWindows/0.1");
         let h_session = WinHttpOpen(
             &agent,
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
