@@ -188,6 +188,14 @@ Islet has no telemetry and no account. It makes these requests, only when the fe
 
 Clipboard history skips password managers, files on the shelf are links (never copied), and the island can be hidden from screen capture.
 
+## Code signing policy
+
+Release binaries are signed with a certificate provided by the [SignPath Foundation](https://signpath.org/), using [SignPath.io](https://signpath.io/) (once the project is approved; until then releases are unsigned).
+
+- **Builds:** signed `islet.exe` is produced only by the GitHub Actions workflow in this repository from the tagged source.
+- **Roles:** the maintainer ([Upr1s1ng](https://github.com/Upr1s1ng)) is committer, reviewer and approver.
+- **Privacy:** see [Privacy & network use](#privacy--network-use). Islet sends nothing anywhere except the optional features you enable.
+
 ## Contributing
 
 Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Contributions written with AI help are fine; please say so in the PR and make sure you understand and have tested what you submit.

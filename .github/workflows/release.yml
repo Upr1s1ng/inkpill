@@ -54,6 +54,34 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/sign_exe | Out-Null
           Copy-Item "target/x86_64-pc-windows-msvc/release/islet.exe" "dist/sign_exe/islet.exe" -Force
 
+      - name: Upload unsigned islet.exe for SignPath
+        id: upload-unsigned
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: islet-unsigned
+          path: dist/sign_exe/islet.exe
+
+      - name: Sign islet.exe with SignPath Foundation (free OSS signing)
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signpath-out
+
+      - name: Use the SignPath-signed islet.exe
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem dist/signpath-out -Recurse -Filter islet.exe | Select-Object -First 1
+          if (-not $signed) { throw "SignPath output has no islet.exe" }
+          Copy-Item $signed.FullName "dist/sign_exe/islet.exe" -Force
+
       - name: Azure Login (OIDC for Artifact Signing)
         if: vars.AZURE_SIGNING_ENDPOINT != ''
         uses: azure/login@v2
@@ -128,8 +156,7 @@ jobs:
           Copy-Item "dist/islet.exe" "dist/bundle/islet.exe" -Force
           # Portable marker: Islet keeps its settings in .\data next to the exe (no install, no AppData).
           Set-Content -Path "dist/bundle/portable.txt" -Value "Delete this file to store settings in %LOCALAPPDATA%\Islet instead of the data folder next to islet.exe."
-          Set-Content -Path "dist/bundle/Start Islet.cmd" -Encoding ascii -Value "@echo off`r`npowershell -NoProfile -Command ""Get-ChildItem -LiteralPath '%~dp0' -Recurse | Unblock-File"" 2>nul`r`nstart """" ""%~dp0islet.exe"""
-          Set-Content -Path "dist/bundle/README.txt" -Value "Islet (portable) - no installer.`r`n1. Extract the whole zip anywhere.`r`n2. Double-click 'Start Islet.cmd' (first time; it clears the downloaded-from-internet flag), or run islet.exe directly.`r`nSettings are stored in the data folder next to islet.exe.`r`nIf Windows still blocks it: Smart App Control only runs signed apps. Turn it off in Windows Security > App & browser control, or More info > Run anyway if SmartScreen shows."
+          Set-Content -Path "dist/bundle/README.txt" -Value "Islet (portable) - no installer.`r`n1. Extract the whole zip anywhere.`r`n2. Run islet.exe.`r`nSettings are stored in the data folder next to islet.exe.`r`nSmartScreen: More info > Run anyway (only if the release is not signed)."
           Compress-Archive -Path "dist/bundle/*" -DestinationPath "dist/islet-portable-x64.zip" -Force
           Remove-Item -Recurse -Force dist/bundle, dist/sign_exe
 
