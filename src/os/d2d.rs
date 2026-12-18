@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use windows::core::{Interface, HSTRING};
 use windows::Win32::Foundation::{GENERIC_WRITE, HWND};
@@ -10,7 +11,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1LinearGradientBrush,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1GradientStopCollection, ID2D1HwndRenderTarget, ID2D1LinearGradientBrush,
     ID2D1PathGeometry, ID2D1RadialGradientBrush, ID2D1RenderTarget, ID2D1SolidColorBrush,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
     D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
@@ -89,6 +90,9 @@ pub struct D2dRenderer {
     /// cached bitmaps know they must be rebuilt.
     pub generation: Cell<u32>,
     solid: RefCell<Option<ID2D1SolidColorBrush>>,
+    /// Two-stop gradient collections keyed by colour bits; creating one per draw call was
+    /// the most expensive part of a frame.
+    stops: RefCell<HashMap<[u32; 8], ID2D1GradientStopCollection>>,
     round_cap: Option<ID2D1StrokeStyle>,
     pub font_regular: IDWriteTextFormat,
     pub font_bold: IDWriteTextFormat,
@@ -224,6 +228,7 @@ impl D2dRenderer {
             dpi: Cell::new(dpi),
             generation: Cell::new(0),
             solid: RefCell::new(None),
+            stops: RefCell::new(HashMap::new()),
             round_cap,
             font_regular,
             font_bold,
@@ -301,6 +306,7 @@ impl D2dRenderer {
                 self.target = rt;
                 self.hwnd_target = Some(hwt);
                 *self.solid.borrow_mut() = None;
+                self.stops.borrow_mut().clear();
                 self.generation.set(self.generation.get().wrapping_add(1));
                 true
             }
@@ -368,6 +374,22 @@ impl D2dRenderer {
         Ok(b)
     }
 
+    /// Cached two-stop gradient collection for the pair of colours.
+    fn stop_collection(&self, c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) -> windows::core::Result<ID2D1GradientStopCollection> {
+        let key = [c0.r.to_bits(), c0.g.to_bits(), c0.b.to_bits(), c0.a.to_bits(), c1.r.to_bits(), c1.g.to_bits(), c1.b.to_bits(), c1.a.to_bits()];
+        let mut map = self.stops.borrow_mut();
+        if let Some(c) = map.get(&key) {
+            return Ok(c.clone());
+        }
+        if map.len() >= 384 {
+            map.clear();
+        }
+        let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: c0 }, D2D1_GRADIENT_STOP { position: 1.0, color: c1 }];
+        let coll = unsafe { self.target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)? };
+        map.insert(key, coll.clone());
+        Ok(coll)
+    }
+
     pub fn linear_gradient(
         &self,
         y0: f32,
@@ -386,21 +408,7 @@ impl D2dRenderer {
         c1: D2D1_COLOR_F,
     ) -> windows::core::Result<ID2D1LinearGradientBrush> {
         unsafe {
-            let stops = [
-                D2D1_GRADIENT_STOP {
-                    position: 0.0,
-                    color: c0,
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 1.0,
-                    color: c1,
-                },
-            ];
-            let coll = self.target.CreateGradientStopCollection(
-                &stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            )?;
+            let coll = self.stop_collection(c0, c1)?;
             let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
                 startPoint: pt(p0.0, p0.1),
                 endPoint: pt(p1.0, p1.1),
@@ -419,21 +427,7 @@ impl D2dRenderer {
         outer: D2D1_COLOR_F,
     ) -> windows::core::Result<ID2D1RadialGradientBrush> {
         unsafe {
-            let stops = [
-                D2D1_GRADIENT_STOP {
-                    position: 0.0,
-                    color: inner,
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 1.0,
-                    color: outer,
-                },
-            ];
-            let coll = self.target.CreateGradientStopCollection(
-                &stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            )?;
+            let coll = self.stop_collection(inner, outer)?;
             let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
                 center: pt(cx, cy),
                 gradientOriginOffset: pt(0.0, 0.0),

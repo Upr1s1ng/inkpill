@@ -336,6 +336,11 @@ fn lighten(c: D2D1_COLOR_F, amt: f32) -> D2D1_COLOR_F {
     mix(c, rgba(255, 255, 255, c.a), amt)
 }
 
+/// Darker version of a colour (towards black).
+fn darken(c: D2D1_COLOR_F, amt: f32) -> D2D1_COLOR_F {
+    mix(c, rgba(0, 0, 0, c.a), amt)
+}
+
 /// Frosted-glass surface: lit from above, with a hairline edge that fades out downward.
 fn glass(d2d: &D2dRenderer, r: Rect, rad: f32, strength: f32) {
     d2d.fill_round_rect_v(r.x, r.y, r.w, r.h, rad, rgba(255, 255, 255, 0.075 * strength), rgba(255, 255, 255, 0.028 * strength));
@@ -349,9 +354,9 @@ fn card(d2d: &D2dRenderer, r: Rect) {
 /// A card washed with a colour from its top-left corner.
 fn card_tinted(d2d: &D2dRenderer, r: Rect, tint: D2D1_COLOR_F, amount: f32) {
     card(d2d, r);
-    d2d.push_clip(r.x, r.y, r.w, r.h);
-    d2d.fill_glow(r.x + r.w * 0.12, r.y + r.h * 0.1, r.w * 0.75, r.h * 0.9, with_alpha(tint, amount));
-    d2d.pop_clip();
+    // Rounded wash (a clipped glow leaked square corners past the card's radius).
+    let rad = 20.0_f32.min(r.h * 0.5);
+    d2d.fill_round_rect_diag(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, rad, with_alpha(tint, amount * 0.9), with_alpha(tint, 0.0));
 }
 
 #[derive(Clone, Copy)]
@@ -478,14 +483,17 @@ fn slider_thick(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, val: f32, fill:
     glass(d2d, r, rad, 0.9);
     let fw = (r.w * v).max(r.h);
     let hov = hits.hovered(r);
-    d2d.push_clip(r.x, r.y, fw, r.h);
-    d2d.fill_round_rect_diag(r.x, r.y, r.w, r.h, rad, with_alpha(fill, if hov { 1.0 } else { 0.92 }), with_alpha(lighten(fill, 0.3), if hov { 1.0 } else { 0.92 }));
-    d2d.fill_round_rect_v(r.x, r.y, r.w, r.h * 0.5, rad, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.0));
-    d2d.pop_clip();
-    // Soft light leaking past the fill's end.
-    d2d.push_clip(r.x + rad, r.y, (r.w - 2.0 * rad).max(1.0), r.h);
-    d2d.fill_glow(r.x + fw, r.cy(), 20.0, r.h * 0.7, with_alpha(fill, 0.30));
-    d2d.pop_clip();
+    // Inset pill so the fill never touches the glass rim; fully rounded at both ends.
+    let inset = 2.0;
+    let fr = Rect::new(r.x + inset, r.y + inset, (fw - inset * 2.0).max(r.h - inset * 2.0), r.h - inset * 2.0);
+    let a = if hov { 1.0 } else { 0.94 };
+    d2d.fill_round_rect_diag(fr.x, fr.y, fr.w, fr.h, fr.h * 0.5, with_alpha(darken(fill, 0.12), a), with_alpha(lighten(fill, 0.22), a));
+    // Top sheen, kept inside the pill.
+    d2d.fill_round_rect_v(fr.x + 2.0, fr.y + 1.0, fr.w - 4.0, fr.h * 0.45, fr.h * 0.22, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.0));
+    // Thin grip line at the leading edge.
+    if fr.w > r.h {
+        d2d.fill_round_rect(fr.x + fr.w - 9.0, r.cy() - 8.0, 2.5, 16.0, 1.25, rgba(0, 0, 0, 0.16));
+    }
     hits.push_slider(r, kind, id);
 }
 
@@ -2223,10 +2231,13 @@ fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mu
 
     if has_dc {
         let dr = Rect::new(b.x, mr.y + mr.h + 8.0, b.w, 44.0);
-        card_tinted(d2d, dr, DISCORD_BLURPLE, 0.30);
-        d2d.fill_circle(dr.x + 22.0, dr.cy(), 6.0, if data.discord.in_call { EMERALD } else { DISCORD_BLURPLE });
-        let status = if data.discord.in_call { "Discord · In voice" } else { "Discord · Not in a call" };
-        d2d.draw_text(status, dr.x + 36.0, dr.y, 220.0, dr.h, TEXT_PRIMARY, &d2d.font_semibold, 0);
+        card_tinted(d2d, dr, DISCORD_BLURPLE, 0.18);
+        let dot = if data.discord.in_call { EMERALD } else { DISCORD_BLURPLE };
+        d2d.fill_glow(dr.x + 24.0, dr.cy(), 14.0, 14.0, with_alpha(dot, 0.35));
+        d2d.fill_circle(dr.x + 24.0, dr.cy(), 5.0, dot);
+        let status = if data.discord.in_call { "In voice" } else { "Not in a call" };
+        d2d.draw_text("Discord", dr.x + 44.0, dr.y + 5.0, 220.0, 18.0, TEXT_PRIMARY, &d2d.font_semibold, 0);
+        d2d.draw_text(status, dr.x + 44.0, dr.y + 21.0, 220.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
         use crate::modules::discord::RpcStatus;
         let right_btn = Rect::new(dr.x + dr.w - 196.0, dr.y + 7.0, 188.0, 30.0);
         match &data.discord.rpc {
