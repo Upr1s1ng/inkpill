@@ -39,8 +39,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, SHQueryUserNotificationState, Shell_NotifyIconW,
-    HDROP, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, QUNS_BUSY,
-    QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    HDROP, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    QUNS_PRESENTATION_MODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
@@ -1092,8 +1092,10 @@ impl WindowInner {
 
     fn foreground_is_fullscreen(&self) -> bool {
         unsafe {
+            // Only presentation mode is trusted on its own: the BUSY / D3D states linger after a
+            // game is minimised or alt-tabbed, which kept the island hidden on the desktop.
             if let Ok(state) = SHQueryUserNotificationState() {
-                if state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE {
+                if state == QUNS_PRESENTATION_MODE {
                     return true;
                 }
             }
@@ -1597,7 +1599,7 @@ impl WindowInner {
                 self.update_live_width();
             }
         }
-        if self.visible {
+        if self.visible && self.slow_ticks.is_multiple_of(5) && !self.foreground_is_fullscreen() {
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
@@ -2084,10 +2086,6 @@ unsafe extern "system" fn win_event_proc(
         if let Some(rc) = slot.borrow().as_ref() {
             if let Ok(mut w) = rc.try_borrow_mut() {
                 w.check_fullscreen();
-                if w.visible {
-                    // A game taking the foreground can push us below it: climb back on top.
-                    let _ = SetWindowPos(w.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                }
             }
         }
     });

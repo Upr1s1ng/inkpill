@@ -128,9 +128,9 @@ Troubleshooting: *Port 43821 is busy* means another program holds that port (clo
 
 Without linking, the Music slider changes the Windows mixer volume of Spotify; set Spotify's own slider to maximum once (focus Spotify, `Ctrl+Shift+Up`) for exact 0-100 behaviour.
 
-### Using Notch in games
+### Games
 
-By default Notch stays on top of borderless / windowed-fullscreen games so you can use it mid-game, and it never takes keyboard focus. If you would rather it disappear while a fullscreen app runs, switch on **Settings > Hide in fullscreen apps**. (Games in true *exclusive* fullscreen can draw over any overlay; switch them to *borderless* / *windowed fullscreen* to keep Notch visible.)
+By default Notch hides itself while a fullscreen app (a game, a video, a presentation) is in front and comes straight back when you switch away, so it can never get in the way of alt-tabbing. Turn that off with **Settings > Hide in fullscreen apps** if you want the island over borderless-window games. Notch never takes keyboard focus either way.
 
 ## Customise everything
 

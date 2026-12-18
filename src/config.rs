@@ -114,7 +114,7 @@ impl Default for AppConfig {
             visibility_mode: VisibilityMode::Fixed,
             mascot_enabled: true,
             exclude_from_capture: false,
-            hide_in_fullscreen: false,
+            hide_in_fullscreen: true,
             dual_hwnd_glass: true,
             collapsed_width: 214.0,
             collapsed_height: 32.0,
@@ -184,7 +184,7 @@ impl AppConfig {
         if let Some(b) = map.get("exclude_from_capture").and_then(JsonVal::as_bool) {
             cfg.exclude_from_capture = b;
         }
-        if let Some(b) = map.get("hide_when_fullscreen").and_then(JsonVal::as_bool) {
+        if let Some(b) = map.get("hide_in_games").and_then(JsonVal::as_bool) {
             cfg.hide_in_fullscreen = b;
         }
         if let Some(b) = map.get("dual_hwnd_glass").and_then(JsonVal::as_bool) {
@@ -271,7 +271,7 @@ impl AppConfig {
             JsonVal::Bool(self.exclude_from_capture),
         );
         map.insert(
-            "hide_when_fullscreen".into(),
+            "hide_in_games".into(),
             JsonVal::Bool(self.hide_in_fullscreen),
         );
         map.insert(
