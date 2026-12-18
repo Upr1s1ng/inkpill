@@ -53,7 +53,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     let dpi = 144.0f32;
     let scale = dpi / 96.0;
     let cw = cfg.expanded_width + 48.0;
-    let ch = cfg.expanded_height + cfg.top_margin_px + 24.0;
+    let ch = cfg.expanded_height + 90.0 + cfg.top_margin_px + 24.0;
     let (d2d, bmp, wic) = D2dRenderer::new_offscreen((cw * scale) as u32, (ch * scale) as u32, dpi)?;
 
     let art = fake_art();

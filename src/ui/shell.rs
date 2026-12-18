@@ -58,6 +58,7 @@ pub enum UiAction {
     SetStyle(NotchStyle),
     ToggleMascot,
     ToggleTabVisible(usize),
+    ToggleHomeItem(usize),
     TogglePrivacy,
     ToggleHideFullscreen,
     ToggleAutostart,
@@ -290,7 +291,7 @@ pub fn expanded_height_for(cfg: &AppConfig, tab: ExpandedTab, has_session: bool,
     match tab {
         ExpandedTab::Media if has_session => MUSIC_H + if lyrics_on { LYRICS_DRAWER_H + 10.0 } else { 0.0 },
         ExpandedTab::Media => 220.0,
-        ExpandedTab::Settings => cfg.expanded_height + 46.0,
+        ExpandedTab::Settings => cfg.expanded_height + 88.0,
         _ => cfg.expanded_height,
     }
 }
@@ -1272,7 +1273,7 @@ fn draw_expanded(
     let body = Rect::new(ix, track_y + track_h + 12.0, iw, 0.0);
     let body = Rect { h: (y + h - 14.0 - body.y).max(100.0), ..body };
     match sm.active_tab {
-        ExpandedTab::Today => draw_home_tab(d2d, data, body, hits),
+        ExpandedTab::Today => draw_home_tab(d2d, cfg, data, body, hits),
         ExpandedTab::Media => draw_music_tab(d2d, data, body, hits),
         ExpandedTab::Tasks => draw_tasks_tab(d2d, data, body, hits),
         ExpandedTab::Timer => draw_timer_tab(d2d, data, body, hits),
@@ -1311,10 +1312,12 @@ fn stat_ring(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, frac: f32, col: D2
     hits.push(r, action);
 }
 
-fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+    let show = |i: usize| cfg.home_hidden & (1 << i) == 0;
+    let tab_on = |t: ExpandedTab| ExpandedTab::visible(cfg.hidden_tabs).contains(&t);
     // ---- Top row: search + greeting/clock ----
-    let clock_w = 150.0;
-    let sr = Rect::new(b.x, b.y, b.w - clock_w - 12.0, 36.0);
+    let clock_w = if show(0) { 236.0 } else { 0.0 };
+    let sr = Rect::new(b.x, b.y, b.w - clock_w - if show(0) { 14.0 } else { 0.0 }, 36.0);
     let focused = data.focused_input == Some(0);
     let placeholder = if focused { "Search · 12*8, 5 km to mi, 20 usd to eur, t 20m, open notepad" } else { "Search the web" };
     text_input(d2d, hits, sr, data.search_text, placeholder, focused, 0, 38.0);
@@ -1322,9 +1325,14 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
     if !focused && data.search_text.is_empty() {
         d2d.draw_text("Ctrl+Alt+Space", sr.x + sr.w - 112.0, sr.y, 98.0, sr.h, TEXT_MUTED, &d2d.font_tiny, 2);
     }
-    let cr = Rect::new(b.x + b.w - clock_w, b.y - 1.0, clock_w, 38.0);
-    d2d.draw_text(&clock_hhmm(), cr.x, cr.y, cr.w, 22.0, TEXT_PRIMARY, &d2d.font_title, 2);
-    d2d.draw_text(&format!("{} · {}", greeting(), long_date()), cr.x - 70.0, cr.y + 21.0, cr.w + 70.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 2);
+    if show(0) {
+        // Clock on the right, greeting + date stacked beside it with a divider between.
+        let cr = Rect::new(b.x + b.w - clock_w, b.y, clock_w, 36.0);
+        d2d.draw_text(&clock_hhmm(), cr.x + cr.w - 76.0, cr.y, 76.0, cr.h, TEXT_PRIMARY, &d2d.font_title, 2);
+        d2d.fill_round_rect(cr.x + cr.w - 90.0, cr.y + 7.0, 1.0, 22.0, 0.5, rgba(255, 255, 255, 0.14));
+        d2d.draw_text(greeting(), cr.x, cr.y + 1.0, cr.w - 102.0, 18.0, TEXT_PRIMARY, &d2d.font_semibold, 2);
+        d2d.draw_text(&long_date(), cr.x, cr.y + 19.0, cr.w - 102.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 2);
+    }
 
     let top = b.y + 46.0;
     let hgt = b.h - 46.0;
@@ -1397,87 +1405,129 @@ fn draw_home_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut Ui
         d2d.draw_text("Play something and it lands here", left.x + 18.0, left.y + left.h - 34.0, left.w - 36.0, 18.0, TEXT_MUTED, &d2d.font_tiny, 0);
     }
 
-    // ---- Right top: week strip + what's next ----
-    let rt = Rect::new(right.x, right.y, right.w, 86.0);
-    card(d2d, rt);
-    let t = local_now();
-    let wd = ((t.wDayOfWeek as usize) + 6) % 7; // Monday = 0
-    let days = ["M", "T", "W", "T", "F", "S", "S"];
-    let cell = (rt.w - 24.0) / 7.0;
-    for (i, d) in days.iter().enumerate() {
-        let cx = rt.x + 12.0 + i as f32 * cell;
-        if i == wd {
-            d2d.fill_glow(cx + cell * 0.5, rt.y + 21.0, 22.0, 18.0, with_alpha(VIOLET, 0.35));
-            d2d.fill_round_rect_v(cx + 4.0, rt.y + 10.0, cell - 8.0, 22.0, 11.0, rgba(255, 255, 255, 1.0), rgba(222, 226, 246, 1.0));
-        }
-        d2d.draw_text(d, cx, rt.y + 10.0, cell, 22.0, if i == wd { ICON_ON_WHITE } else { TEXT_MUTED }, &d2d.font_semibold, 1);
-    }
-    let row_y = rt.y + 44.0;
-    if let Some(task) = data.next_task {
-        d2d.fill_round_rect_v(rt.x + 12.0, row_y, 62.0, 24.0, 12.0, with_alpha(SKY, 0.30), with_alpha(SKY, 0.14));
-        d2d.draw_text(&task.due_text(), rt.x + 12.0, row_y, 62.0, 24.0, lighten(SKY, 0.3), &d2d.font_semibold, 1);
-        d2d.draw_text(&task.title, rt.x + 84.0, row_y, rt.w - 96.0, 24.0, TEXT_PRIMARY, &d2d.font_small, 0);
-    } else {
-        d2d.draw_text("Nothing scheduled — enjoy the day", rt.x + 14.0, row_y, rt.w - 28.0, 24.0, TEXT_SECONDARY, &d2d.font_small, 0);
-    }
-
-    // ---- Right middle: three live gauges ----
-    let rg = Rect::new(right.x, rt.y + rt.h + 8.0, right.w, 58.0);
-    card(d2d, rg);
-    let water_frac = data.water.taken_ml as f32 / data.water.goal_ml.max(1) as f32;
-    let total = (data.open_tasks + data.done_tasks).max(1);
-    let (focus_val, focus_lbl, focus_frac) = match live_timer(data.timer, data.quick) {
-        Some(t) => (t.formatted_remaining(), if t.quick { "timer" } else { "focusing" }, 1.0 - t.progress()),
-        None if data.stopwatch.running => (format_clock(data.stopwatch.elapsed()), "stopwatch", (data.stopwatch.elapsed().as_secs_f32() % 60.0) / 60.0),
-        None => (format!("{}m", data.timer.focus_secs / 60), "focus", 0.0),
-    };
-    let cw = (rg.w - 16.0) / 3.0;
-    let cells: [(f32, D2D1_COLOR_F, String, &str, UiAction); 3] = [
-        (data.done_tasks as f32 / total as f32, EMERALD, format!("{}", data.open_tasks), "tasks left", UiAction::SelectTab(ExpandedTab::Tasks)),
-        (water_frac, WATER_CYAN, format!("{}%", (water_frac * 100.0).round() as u32), "hydrated", UiAction::SelectTab(ExpandedTab::Water)),
-        (focus_frac, SKY, focus_val, focus_lbl, UiAction::SelectTab(ExpandedTab::Timer)),
+    // ---- Right column: week strip, gauges, quick launch (each can be switched off) ----
+    let rings_on = [
+        show(2) && tab_on(ExpandedTab::Tasks),
+        show(3) && tab_on(ExpandedTab::Water),
+        show(4) && tab_on(ExpandedTab::Timer),
     ];
-    for (i, (f, c, v, l, a)) in cells.iter().enumerate() {
-        stat_ring(d2d, hits, Rect::new(rg.x + 10.0 + i as f32 * cw, rg.y + 12.0, cw - 8.0, 34.0), *f, *c, v, l, *a);
+    let sec_on = [show(1), rings_on.iter().any(|v| *v), show(5)];
+    let base_h = [86.0_f32, 58.0, 0.0];
+    let n_on = sec_on.iter().filter(|v| **v).count();
+    let mut heights = [0.0_f32; 3];
+    let mut used = 0.0;
+    for k in 0..3 {
+        if sec_on[k] {
+            heights[k] = if k == 2 { 0.0 } else { base_h[k] };
+            used += heights[k];
+        }
+    }
+    let spare = right.h - used - 8.0 * (n_on.max(1) as f32 - 1.0);
+    // Quick launch takes what is left; without it the last card grows instead.
+    if sec_on[2] {
+        heights[2] = spare.max(48.0);
+    } else if let Some(k) = (0..2).rev().find(|k| sec_on[*k]) {
+        heights[k] += spare;
+    }
+    let mut cy0 = right.y;
+    let mut slot = |k: usize| -> Option<Rect> {
+        if !sec_on[k] {
+            return None;
+        }
+        let r = Rect::new(right.x, cy0, right.w, heights[k]);
+        cy0 += heights[k] + 8.0;
+        Some(r)
+    };
+    let (rt, rg, rb) = (slot(0), slot(1), slot(2));
+    if n_on == 0 {
+        card(d2d, right);
+        d2d.draw_text("Nothing here — switch items on in Settings", right.x, right.y, right.w, right.h, TEXT_MUTED, &d2d.font_small, 1);
     }
 
-    // ---- Right bottom: quick launch ----
-    let rb = Rect::new(right.x, rg.y + rg.h + 8.0, right.w, right.y + right.h - (rg.y + rg.h + 8.0));
-    card(d2d, rb);
-    if data.focused_input == Some(2) {
-        let ir = Rect::new(rb.x + 10.0, rb.cy() - 15.0, rb.w - 20.0, 30.0);
-        text_input(d2d, hits, ir, data.app_input, "App path, URL or folder — Enter to pin", true, 2, 14.0);
-    } else {
-        let chip_y = rb.cy() - 16.0;
-        let mut cx = rb.x + 10.0;
-        let max_x = rb.x + rb.w - 10.0;
-        for (i, sc) in data.shortcuts.iter().enumerate() {
-            let label_w = d2d.measure_text(&sc.name, &d2d.font_small).min(110.0);
-            let cw = label_w + 42.0;
-            if cx + cw > max_x - 38.0 {
-                break;
+    if let Some(rt) = rt {
+        card(d2d, rt);
+        let t = local_now();
+        let wd = ((t.wDayOfWeek as usize) + 6) % 7; // Monday = 0
+        let days = ["M", "T", "W", "T", "F", "S", "S"];
+        let cell = (rt.w - 24.0) / 7.0;
+        let oy = ((rt.h - 86.0) * 0.5).max(0.0);
+        for (i, d) in days.iter().enumerate() {
+            let cx = rt.x + 12.0 + i as f32 * cell;
+            if i == wd {
+                d2d.fill_glow(cx + cell * 0.5, rt.y + oy + 21.0, 22.0, 18.0, with_alpha(VIOLET, 0.35));
+                d2d.fill_round_rect_v(cx + 4.0, rt.y + oy + 10.0, cell - 8.0, 22.0, 11.0, rgba(255, 255, 255, 1.0), rgba(222, 226, 246, 1.0));
             }
-            let r = Rect::new(cx, chip_y, cw, 32.0);
-            let hov = hits.hovered(r);
-            glass(d2d, r, 16.0, if hov { 2.0 } else { 1.2 });
-            let mono = name_color(&sc.name);
-            d2d.fill_circle(r.x + 16.0, r.cy(), 10.0, mono);
-            let initial: String = sc.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            d2d.draw_text(&initial, r.x + 6.0, r.y, 20.0, r.h, ICON_ON_WHITE, &d2d.font_semibold, 1);
-            d2d.draw_text(&sc.name, r.x + 31.0, r.y, label_w + 6.0, r.h, TEXT_PRIMARY, &d2d.font_small, 0);
-            hits.push(r, UiAction::LaunchShortcut(i));
-            if hov {
-                let xr = Rect::new(r.x + r.w - 12.0, r.y - 4.0, 14.0, 14.0);
-                d2d.fill_circle(xr.cx(), xr.cy(), 7.0, rgba(60, 60, 66, 1.0));
-                draw_icon_x(d2d, xr.cx(), xr.cy(), 2.6, TEXT_PRIMARY);
-                hits.push(xr, UiAction::RemoveShortcut(sc.id));
+            d2d.draw_text(d, cx, rt.y + oy + 10.0, cell, 22.0, if i == wd { ICON_ON_WHITE } else { TEXT_MUTED }, &d2d.font_semibold, 1);
+        }
+        let row_y = rt.y + oy + 44.0;
+        if let Some(task) = data.next_task {
+            d2d.fill_round_rect_v(rt.x + 12.0, row_y, 62.0, 24.0, 12.0, with_alpha(SKY, 0.30), with_alpha(SKY, 0.14));
+            d2d.draw_text(&task.due_text(), rt.x + 12.0, row_y, 62.0, 24.0, lighten(SKY, 0.3), &d2d.font_semibold, 1);
+            d2d.draw_text(&task.title, rt.x + 84.0, row_y, rt.w - 96.0, 24.0, TEXT_PRIMARY, &d2d.font_small, 0);
+        } else {
+            d2d.draw_text("Nothing scheduled — enjoy the day", rt.x + 14.0, row_y, rt.w - 28.0, 24.0, TEXT_SECONDARY, &d2d.font_small, 0);
+        }
+    }
+
+    if let Some(rg) = rg {
+        card(d2d, rg);
+        let water_frac = data.water.taken_ml as f32 / data.water.goal_ml.max(1) as f32;
+        let total = (data.open_tasks + data.done_tasks).max(1);
+        let (focus_val, focus_lbl, focus_frac) = match live_timer(data.timer, data.quick) {
+            Some(t) => (t.formatted_remaining(), if t.quick { "timer" } else { "focusing" }, 1.0 - t.progress()),
+            None if data.stopwatch.running => (format_clock(data.stopwatch.elapsed()), "stopwatch", (data.stopwatch.elapsed().as_secs_f32() % 60.0) / 60.0),
+            None => (format!("{}m", data.timer.focus_secs / 60), "focus", 0.0),
+        };
+        let cells: [(f32, D2D1_COLOR_F, String, &str, UiAction); 3] = [
+            (data.done_tasks as f32 / total as f32, EMERALD, format!("{}", data.open_tasks), "tasks left", UiAction::SelectTab(ExpandedTab::Tasks)),
+            (water_frac, WATER_CYAN, format!("{}%", (water_frac * 100.0).round() as u32), "hydrated", UiAction::SelectTab(ExpandedTab::Water)),
+            (focus_frac, SKY, focus_val, focus_lbl, UiAction::SelectTab(ExpandedTab::Timer)),
+        ];
+        let shown: Vec<_> = cells.iter().enumerate().filter(|(i, _)| rings_on[*i]).map(|(_, c)| c).collect();
+        let cw = (rg.w - 16.0) / shown.len().max(1) as f32;
+        for (i, (f, c, v, l, a)) in shown.iter().enumerate() {
+            stat_ring(d2d, hits, Rect::new(rg.x + 10.0 + i as f32 * cw, rg.cy() - 17.0, cw - 8.0, 34.0), *f, *c, v, l, a.clone());
+        }
+    }
+
+    // ---- Quick launch ----
+    if let Some(rb) = rb {
+        card(d2d, rb);
+        if data.focused_input == Some(2) {
+            let ir = Rect::new(rb.x + 10.0, rb.cy() - 15.0, rb.w - 20.0, 30.0);
+            text_input(d2d, hits, ir, data.app_input, "App path, URL or folder — Enter to pin", true, 2, 14.0);
+        } else {
+            let chip_y = rb.cy() - 16.0;
+            let mut cx = rb.x + 10.0;
+            let max_x = rb.x + rb.w - 10.0;
+            for (i, sc) in data.shortcuts.iter().enumerate() {
+                let label_w = d2d.measure_text(&sc.name, &d2d.font_small).min(110.0);
+                let cw = label_w + 42.0;
+                if cx + cw > max_x - 38.0 {
+                    break;
+                }
+                let r = Rect::new(cx, chip_y, cw, 32.0);
+                let hov = hits.hovered(r);
+                glass(d2d, r, 16.0, if hov { 2.0 } else { 1.2 });
+                let mono = name_color(&sc.name);
+                d2d.fill_circle(r.x + 16.0, r.cy(), 10.0, mono);
+                let initial: String = sc.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                d2d.draw_text(&initial, r.x + 6.0, r.y, 20.0, r.h, ICON_ON_WHITE, &d2d.font_semibold, 1);
+                d2d.draw_text(&sc.name, r.x + 31.0, r.y, label_w + 6.0, r.h, TEXT_PRIMARY, &d2d.font_small, 0);
+                hits.push(r, UiAction::LaunchShortcut(i));
+                if hov {
+                    let xr = Rect::new(r.x + r.w - 12.0, r.y - 4.0, 14.0, 14.0);
+                    d2d.fill_circle(xr.cx(), xr.cy(), 7.0, rgba(60, 60, 66, 1.0));
+                    draw_icon_x(d2d, xr.cx(), xr.cy(), 2.6, TEXT_PRIMARY);
+                    hits.push(xr, UiAction::RemoveShortcut(sc.id));
+                }
+                cx += cw + 8.0;
             }
-            cx += cw + 8.0;
+            if data.shortcuts.is_empty() {
+                d2d.draw_text("Pin apps, folders and links here", rb.x + 14.0, rb.y, rb.w - 60.0, rb.h, TEXT_MUTED, &d2d.font_small, 0);
+            }
+            icon_button(d2d, hits, max_x - 16.0, rb.cy(), 16.0, false, UiAction::FocusInput(2), |d, x, y, c| draw_icon_plus(d, x, y, 5.5, c));
         }
-        if data.shortcuts.is_empty() {
-            d2d.draw_text("Pin apps, folders and links here", rb.x + 14.0, rb.y, rb.w - 60.0, rb.h, TEXT_MUTED, &d2d.font_small, 0);
-        }
-        icon_button(d2d, hits, max_x - 16.0, rb.cy(), 16.0, false, UiAction::FocusInput(2), |d, x, y, c| draw_icon_plus(d, x, y, 5.5, c));
     }
 
     // Command result floats over the cards, drawn last so it also wins hit-testing.
@@ -2160,8 +2210,8 @@ fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mu
 fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let gap = 12.0;
     let col_w = (b.w - gap) * 0.5;
-    let left = Rect::new(b.x, b.y, col_w, b.h - 26.0 - 42.0);
-    let right = Rect::new(b.x + col_w + gap, b.y, col_w, b.h - 26.0 - 42.0);
+    let left = Rect::new(b.x, b.y, col_w, b.h - 26.0 - 84.0);
+    let right = Rect::new(b.x + col_w + gap, b.y, col_w, b.h - 26.0 - 84.0);
     card(d2d, left);
     card(d2d, right);
 
@@ -2209,6 +2259,23 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
         }
         d2d.draw_text(t.label(), cr.x, cr.y, cr.w, cr.h, if on { TEXT_PRIMARY } else { TEXT_MUTED }, &d2d.font_small, 1);
         hits.push(cr, UiAction::ToggleTabVisible(k));
+    }
+    let hy = ty + 42.0;
+    let hstrip = Rect::new(b.x, hy, b.w, 34.0);
+    card(d2d, hstrip);
+    d2d.draw_text("Home shows", hstrip.x + 14.0, hstrip.y, 90.0, hstrip.h, TEXT_SECONDARY, &d2d.font_small, 0);
+    let hw = (hstrip.w - 100.0 - 14.0) / crate::config::HOME_ITEMS.len() as f32;
+    for (k, name) in crate::config::HOME_ITEMS.iter().enumerate() {
+        let cr = Rect::new(hstrip.x + 96.0 + k as f32 * hw, hstrip.y + 5.0, hw - 6.0, hstrip.h - 10.0);
+        let on = cfg.home_hidden & (1 << k) == 0;
+        let hov = hits.hovered(cr);
+        if on {
+            d2d.fill_round_rect_v(cr.x, cr.y, cr.w, cr.h, cr.h * 0.5, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
+        } else {
+            d2d.fill_round_rect(cr.x, cr.y, cr.w, cr.h, cr.h * 0.5, rgba(255, 255, 255, if hov { 0.10 } else { 0.04 }));
+        }
+        d2d.draw_text(name, cr.x, cr.y, cr.w, cr.h, if on { TEXT_PRIMARY } else { TEXT_MUTED }, &d2d.font_small, 1);
+        hits.push(cr, UiAction::ToggleHomeItem(k));
     }
     let sy = right.y + 6.0 + 5.0 * row_h + 6.0;
     d2d.draw_text("Style", rx, sy, 60.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);

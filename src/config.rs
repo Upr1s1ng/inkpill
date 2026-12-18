@@ -93,6 +93,8 @@ pub struct AppConfig {
     pub show_lyrics: bool,
     /// Bit i set = the i-th tab of `ExpandedTab::ALL` is hidden from the header (Home never is).
     pub hidden_tabs: u8,
+    /// Bit set = that Home element is hidden (see `HOME_ITEMS`).
+    pub home_hidden: u8,
     /// Peek when a download finishes and put the file on the shelf.
     pub download_alerts: bool,
     /// Peek for USB, Bluetooth and network (Wi-Fi / Ethernet / VPN) changes.
@@ -135,6 +137,7 @@ impl Default for AppConfig {
             media_peek: true,
             show_lyrics: false,
             hidden_tabs: 0,
+            home_hidden: 0,
             download_alerts: true,
             device_alerts: true,
         }
@@ -196,6 +199,9 @@ impl AppConfig {
         }
         if let Some(b) = map.get("show_lyrics").and_then(JsonVal::as_bool) {
             cfg.show_lyrics = b;
+        }
+        if let Some(n) = map.get("home_hidden").and_then(JsonVal::as_f64) {
+            cfg.home_hidden = n as u8;
         }
         if let Some(n) = map.get("hidden_tabs").and_then(JsonVal::as_f64) {
             cfg.hidden_tabs = (n as u8) & !1;
@@ -261,6 +267,7 @@ impl AppConfig {
         map.insert("media_peek".into(), JsonVal::Bool(self.media_peek));
         map.insert("download_alerts".into(), JsonVal::Bool(self.download_alerts));
         map.insert("show_lyrics".into(), JsonVal::Bool(self.show_lyrics));
+        map.insert("home_hidden".into(), JsonVal::Num(self.home_hidden as f64));
         map.insert("hidden_tabs".into(), JsonVal::Num(self.hidden_tabs as f64));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
@@ -283,3 +290,6 @@ impl AppConfig {
         let _ = crate::util::write_atomic(path, json_mini::to_string_pretty(&JsonVal::Obj(map)));
     }
 }
+
+/// Elements of the Home tab that can be switched off (bit = index into `AppConfig::home_hidden`).
+pub const HOME_ITEMS: [&str; 6] = ["Clock", "Week", "Tasks", "Water", "Focus", "Launch"];

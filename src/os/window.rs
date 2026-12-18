@@ -489,7 +489,7 @@ impl WindowInner {
     fn canvas_dip(&self) -> (f32, f32) {
         (
             self.cfg.expanded_width + CANVAS_PAD_W,
-            self.cfg.expanded_height + self.cfg.top_margin_px + CANVAS_PAD_H,
+            self.cfg.expanded_height + 90.0 + self.cfg.top_margin_px + CANVAS_PAD_H,
         )
     }
 
@@ -1165,6 +1165,12 @@ impl WindowInner {
     }
 
     fn select_tab(&mut self, tab: ExpandedTab) {
+        // Tabs switched off in Settings stay unreachable (Home rings, reminders, wheel).
+        if let Some(i) = ExpandedTab::ALL.iter().position(|t| *t == tab) {
+            if i > 0 && self.cfg.hidden_tabs & (1 << i) != 0 {
+                return;
+            }
+        }
         if self.sm.active_tab != tab {
             self.scroll = 0;
             self.scroll2 = 0;
@@ -1327,6 +1333,12 @@ impl WindowInner {
                 let app = self.media_snap.source_app_id.clone();
                 if let Some(m) = self.audio.toggle_source_mute(&app) {
                     self.src_vol = self.src_vol.map(|(v, _)| (v, m));
+                }
+            }
+            UiAction::ToggleHomeItem(i) => {
+                if i < crate::config::HOME_ITEMS.len() {
+                    self.cfg.home_hidden ^= 1 << i;
+                    self.cfg.save();
                 }
             }
             UiAction::ToggleTabVisible(i) => {
