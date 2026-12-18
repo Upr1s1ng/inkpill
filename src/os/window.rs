@@ -1637,6 +1637,26 @@ impl WindowInner {
         self.paint();        self.paint_settings();
     }
 
+    /// Layout / charger / battery events. Runs on the 1 s tick and straight away when Windows
+    /// broadcasts a power-status change, so unplugging shows its alert without the poll delay.
+    fn poll_system_events(&mut self) {
+        let cfg = self.cfg.clone();
+    if let Some(ev) = self.sys_events.poll_slow() {
+        match ev {
+            SysEvent::Layout(name) => self.sm.show_peek(PeekKind::Layout, "Keyboard layout", name, &cfg),
+            SysEvent::Charger { plugged, pct } => self.sm.show_peek(
+                PeekKind::Charging { pct, plugged },
+                if plugged { "Charging" } else { "On battery" },
+                if plugged { "Power adapter connected" } else { "Power adapter disconnected" },
+                &cfg,
+            ),
+            SysEvent::LowBattery(pct) => self.sm.show_peek(PeekKind::LowBattery(pct), "Low battery", format!("{pct}% remaining — plug in soon"), &cfg),
+            SysEvent::FullyCharged => self.sm.show_peek(PeekKind::Charging { pct: 100, plugged: true }, "Fully charged", "You can unplug the charger", &cfg),
+            SysEvent::CapsLock(_) => {}
+        }
+    }
+    }
+
     fn on_slow_timer(&mut self) {
         self.slow_ticks += 1;
         let cfg = self.cfg.clone();
@@ -1695,20 +1715,7 @@ impl WindowInner {
         if chime && cfg.chimes_enabled && self.sm.state != NotchState::Hidden {
             play_chime();
         }
-        if let Some(ev) = self.sys_events.poll_slow() {
-            match ev {
-                SysEvent::Layout(name) => self.sm.show_peek(PeekKind::Layout, "Keyboard layout", name, &cfg),
-                SysEvent::Charger { plugged, pct } => self.sm.show_peek(
-                    PeekKind::Charging { pct, plugged },
-                    if plugged { "Charging" } else { "On battery" },
-                    if plugged { "Power adapter connected" } else { "Power adapter disconnected" },
-                    &cfg,
-                ),
-                SysEvent::LowBattery(pct) => self.sm.show_peek(PeekKind::LowBattery(pct), "Low battery", format!("{pct}% remaining — plug in soon"), &cfg),
-                SysEvent::FullyCharged => self.sm.show_peek(PeekKind::Charging { pct: 100, plugged: true }, "Fully charged", "You can unplug the charger", &cfg),
-                SysEvent::CapsLock(_) => {}
-            }
-        }
+        self.poll_system_events();
         if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD && self.slow_ticks.is_multiple_of(2) {
             self.app_sessions = self.audio.list_app_sessions();
         }
@@ -2659,6 +2666,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             w.relayout();
             w.paint();
             LRESULT(0)
+        }
+        WM_POWERBROADCAST if wparam.0 == 0xA => {
+            // PBT_APMPOWERSTATUSCHANGE: AC plugged / unplugged, battery level step.
+            w.poll_system_events();
+            w.tick();
+            if w.visible {
+                w.paint();
+            }
+            LRESULT(1)
         }
         WM_POWERBROADCAST => {
             // Resume from sleep: re-check fullscreen state and redraw.
