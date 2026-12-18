@@ -5,7 +5,7 @@
 //! nothing here ever runs on the UI thread.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{w, BSTR};
 use windows::Win32::System::Variant::VARIANT;
@@ -20,7 +20,7 @@ use windows::Win32::System::Com::{
     EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
 };
 use windows::Win32::System::Wmi::{
-    IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
+    IEnumWbemClassObject, IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
     WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE,
 };
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -89,9 +89,13 @@ fn worker_main(rx: Receiver<f32>, tx: Sender<BrightnessState>, hwnd_raw: isize, 
             let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), msg, WPARAM(0), LPARAM(0));
         }
     };
+    let has_events = wmi.as_ref().is_some_and(|w| w.events.is_some());
+    // Without push events (DDC monitors, odd drivers) fall back to polling.
+    let poll_every = if has_events { Duration::from_millis(2500) } else { Duration::from_millis(500) };
+    let mut next_poll = Instant::now();
     loop {
         let mut pending: Option<f32> = None;
-        match rx.recv_timeout(Duration::from_millis(1500)) {
+        match rx.recv_timeout(Duration::from_millis(80)) {
             Ok(v) => pending = Some(v),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -109,32 +113,45 @@ fn worker_main(rx: Receiver<f32>, tx: Sender<BrightnessState>, hwnd_raw: isize, 
                 }
                 ddc.as_ref().map(|d| d.set(v)).unwrap_or(false)
             };
-            // No read-back after a write: it doubled the latency and the UI already
-            // knows the value it asked for.
+            // No read-back after a write: the UI already knows the value it asked for.
             let state = BrightnessState { level: v, supported: ok || last.map(|l| l.supported).unwrap_or(false) };
             last = Some(state);
+            // Our own write also fires an event; drop it so it doesn't pop a HUD.
+            if let Some(w) = wmi.as_ref() {
+                let _ = w.poll_events();
+            }
             publish(state);
+            next_poll = Instant::now() + poll_every;
             continue;
         }
-        // Idle poll: pick up changes made elsewhere (Fn keys, Settings).
-        let state = wmi
+        // Push path: a brightness key / Windows slider fired a WMI event.
+        let mut fresh: Option<BrightnessState> = wmi
             .as_ref()
-            .and_then(|w| w.get())
-            .map(|pct| BrightnessState { level: pct as f32 / 100.0, supported: true })
-            .or_else(|| {
-                if !ddc_tried {
-                    ddc = Ddc::open();
-                    ddc_tried = true;
-                }
-                ddc.as_ref().and_then(|d| d.get())
-            })
-            .unwrap_or_default();
-        let changed = last
-            .map(|l| (l.level - state.level).abs() > 0.004 || l.supported != state.supported)
-            .unwrap_or(true);
-        if changed {
-            last = Some(state);
-            publish(state);
+            .and_then(|w| w.poll_events())
+            .map(|pct| BrightnessState { level: pct as f32 / 100.0, supported: true });
+        if fresh.is_none() && Instant::now() >= next_poll {
+            next_poll = Instant::now() + poll_every;
+            fresh = wmi
+                .as_ref()
+                .and_then(|w| w.get())
+                .map(|pct| BrightnessState { level: pct as f32 / 100.0, supported: true })
+                .or_else(|| {
+                    if !ddc_tried {
+                        ddc = Ddc::open();
+                        ddc_tried = true;
+                    }
+                    ddc.as_ref().and_then(|d| d.get())
+                })
+                .or(if last.is_none() { Some(BrightnessState::default()) } else { None });
+        }
+        if let Some(state) = fresh {
+            let changed = last
+                .map(|l| (l.level - state.level).abs() > 0.004 || l.supported != state.supported)
+                .unwrap_or(true);
+            if changed {
+                last = Some(state);
+                publish(state);
+            }
         }
     }
 }
@@ -143,6 +160,8 @@ struct Wmi {
     svc: IWbemServices,
     /// Instance path and input-parameter template for WmiSetBrightness, resolved once.
     method: Option<(BSTR, IWbemClassObject)>,
+    /// Push notifications for brightness changes (Fn keys, Windows slider): near-instant HUD.
+    events: Option<IEnumWbemClassObject>,
 }
 
 impl Wmi {
@@ -172,10 +191,19 @@ impl Wmi {
                 None,
                 EOAC_NONE,
             );
-            let mut me = Self { svc, method: None };
+            let mut me = Self { svc, method: None, events: None };
             // Only keep WMI if this machine actually exposes a controllable panel.
             me.get()?;
             me.method = me.prepare_set();
+            me.events = me
+                .svc
+                .ExecNotificationQuery(
+                    &BSTR::from("WQL"),
+                    &BSTR::from("SELECT * FROM WmiMonitorBrightnessEvent"),
+                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                    None,
+                )
+                .ok();
             Some(me)
         }
     }
@@ -209,6 +237,31 @@ impl Wmi {
             let n = i32::try_from(&v).ok()?;
             Some(n.clamp(0, 100) as u8)
         }
+    }
+
+    /// Drains pending brightness events without blocking; returns the newest level (0..100).
+    fn poll_events(&self) -> Option<u8> {
+        let en = self.events.as_ref()?;
+        let mut latest = None;
+        for _ in 0..8 {
+            let mut objs = [None];
+            let mut returned = 0u32;
+            unsafe {
+                let _ = en.Next(0, &mut objs, &mut returned);
+            }
+            if returned == 0 {
+                break;
+            }
+            if let Some(obj) = objs[0].take() {
+                let mut v = VARIANT::default();
+                if unsafe { obj.Get(w!("Brightness"), 0, &mut v, None, None) }.is_ok() {
+                    if let Ok(n) = i32::try_from(&v) {
+                        latest = Some(n.clamp(0, 100) as u8);
+                    }
+                }
+            }
+        }
+        latest
     }
 
     fn prepare_set(&self) -> Option<(BSTR, IWbemClassObject)> {
@@ -296,6 +349,29 @@ impl Drop for Ddc {
     fn drop(&mut self) {
         unsafe {
             let _ = DestroyPhysicalMonitors(&self.mons);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Live probe: `cargo test brightness_events -- --ignored --nocapture`, then change brightness elsewhere.
+    #[test]
+    #[ignore]
+    fn brightness_events() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let w = Wmi::connect().expect("wmi");
+        println!("events subscribed: {}", w.events.is_some());
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(8) {
+            if let Some(p) = w.poll_events() {
+                println!("event after {:?}: {p}%", t0.elapsed());
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }

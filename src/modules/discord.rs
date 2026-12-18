@@ -14,8 +14,9 @@ use std::time::Duration;
 use windows::core::Interface;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eCapture, eCommunications, eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired,
-    IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+    eCapture, eRender, AudioSessionStateActive, AudioSessionStateExpired, EDataFlow, IAudioSessionControl2,
+    IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+    DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -65,75 +66,36 @@ fn discord_pids() -> Vec<u32> {
     out
 }
 
-/// True when any of `pids` has an active capture (microphone) session.
-fn has_active_capture(en: &IMMDeviceEnumerator, pids: &[u32]) -> bool {
-    for role in [eCommunications, eConsole] {
-        unsafe {
-            let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, role) else {
-                continue;
-            };
-            let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
-                continue;
-            };
-            let Ok(list) = mgr.GetSessionEnumerator() else {
-                continue;
-            };
-            for i in 0..list.GetCount().unwrap_or(0) {
-                let Ok(ctrl) = list.GetSession(i) else { continue };
-                if ctrl.GetState().map(|s| s != AudioSessionStateActive).unwrap_or(true) {
-                    continue;
-                }
-                if let Ok(c2) = ctrl.cast::<IAudioSessionControl2>() {
-                    if pids.contains(&c2.GetProcessId().unwrap_or(0)) {
-                        return true;
-                    }
-                }
+/// Every active endpoint of one direction. Discord may use any of them, not just the default.
+fn endpoints(en: &IMMDeviceEnumerator, flow: EDataFlow) -> Vec<IMMDevice> {
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(col) = en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else {
+            return out;
+        };
+        for i in 0..col.GetCount().unwrap_or(0) {
+            if let Ok(d) = col.Item(i) {
+                out.push(d);
             }
         }
     }
-    false
+    out
 }
 
-fn enumerator() -> Option<IMMDeviceEnumerator> {
-    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok() }
-}
-
-/// The default communications microphone's endpoint volume.
-fn mic_endpoint(en: &IMMDeviceEnumerator) -> Option<IAudioEndpointVolume> {
+/// Sessions of `pids` on one endpoint, as (control, simple volume).
+fn discord_sessions(dev: &IMMDevice, pids: &[u32]) -> Vec<(IAudioSessionControl2, ISimpleAudioVolume, bool)> {
+    let mut out = Vec::new();
     unsafe {
-        let dev = en
-            .GetDefaultAudioEndpoint(eCapture, eCommunications)
-            .or_else(|_| en.GetDefaultAudioEndpoint(eCapture, eConsole))
-            .ok()?;
-        dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()
-    }
-}
-
-fn mic_muted(en: &IMMDeviceEnumerator) -> Option<bool> {
-    let ep = mic_endpoint(en)?;
-    unsafe { ep.GetMute().ok().map(|b| b.as_bool()) }
-}
-
-fn set_mic_muted(en: &IMMDeviceEnumerator, mute: bool) -> bool {
-    mic_endpoint(en).map(|ep| unsafe { ep.SetMute(mute, std::ptr::null()).is_ok() }).unwrap_or(false)
-}
-
-/// Mutes (or reads) every Discord playback session on the default output.
-/// Returns whether all found sessions are muted, or None when Discord has no session.
-fn discord_output(en: &IMMDeviceEnumerator, set: Option<bool>) -> Option<bool> {
-    let pids = discord_pids();
-    if pids.is_empty() {
-        return None;
-    }
-    let mut found = false;
-    let mut all_muted = true;
-    unsafe {
-        let dev = en.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-        let mgr = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).ok()?;
-        let list = mgr.GetSessionEnumerator().ok()?;
+        let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+            return out;
+        };
+        let Ok(list) = mgr.GetSessionEnumerator() else {
+            return out;
+        };
         for i in 0..list.GetCount().unwrap_or(0) {
             let Ok(ctrl) = list.GetSession(i) else { continue };
-            if ctrl.GetState().map(|s| s == AudioSessionStateExpired).unwrap_or(false) {
+            let state = ctrl.GetState().ok();
+            if state == Some(AudioSessionStateExpired) {
                 continue;
             }
             let Ok(c2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
@@ -141,12 +103,68 @@ fn discord_output(en: &IMMDeviceEnumerator, set: Option<bool>) -> Option<bool> {
                 continue;
             }
             let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() else { continue };
+            out.push((c2, vol, state == Some(AudioSessionStateActive)));
+        }
+    }
+    out
+}
+
+/// True when Discord holds an active capture (microphone) session on any input device.
+fn has_active_capture(en: &IMMDeviceEnumerator, pids: &[u32]) -> bool {
+    endpoints(en, eCapture)
+        .iter()
+        .any(|d| discord_sessions(d, pids).iter().any(|(_, _, active)| *active))
+}
+
+fn enumerator() -> Option<IMMDeviceEnumerator> {
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok() }
+}
+
+/// True when every microphone is muted (None if there are none).
+fn mic_muted(en: &IMMDeviceEnumerator) -> Option<bool> {
+    let devs = endpoints(en, eCapture);
+    let mut seen = false;
+    let mut all = true;
+    for d in &devs {
+        let Ok(ep) = (unsafe { d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }) else { continue };
+        seen = true;
+        if !unsafe { ep.GetMute().map(|b| b.as_bool()).unwrap_or(false) } {
+            all = false;
+        }
+    }
+    seen.then_some(all)
+}
+
+/// Mutes or unmutes every microphone so it works whichever one Discord is using.
+fn set_mic_muted(en: &IMMDeviceEnumerator, mute: bool) -> bool {
+    let mut ok = false;
+    for d in endpoints(en, eCapture) {
+        if let Ok(ep) = unsafe { d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) } {
+            ok |= unsafe { ep.SetMute(mute, std::ptr::null()).is_ok() };
+        }
+    }
+    ok
+}
+
+/// Mutes (or reads) Discord's playback sessions on every output device.
+/// Returns whether all sessions found are muted, or None when Discord has none.
+fn discord_output(en: &IMMDeviceEnumerator, set: Option<bool>) -> Option<bool> {
+    let pids = discord_pids();
+    if pids.is_empty() {
+        return None;
+    }
+    let mut found = false;
+    let mut all_muted = true;
+    for dev in endpoints(en, eRender) {
+        for (_, vol, _) in discord_sessions(&dev, &pids) {
             found = true;
-            if let Some(m) = set {
-                let _ = vol.SetMute(m, std::ptr::null());
-            }
-            if !vol.GetMute().map(|b| b.as_bool()).unwrap_or(false) {
-                all_muted = false;
+            unsafe {
+                if let Some(m) = set {
+                    let _ = vol.SetMute(m, std::ptr::null());
+                }
+                if !vol.GetMute().map(|b| b.as_bool()).unwrap_or(false) {
+                    all_muted = false;
+                }
             }
         }
     }
@@ -231,5 +249,32 @@ impl DiscordController {
             g.deafened = next && found;
             g.muted = next;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Live probe: `cargo test discord_live -- --ignored --nocapture`. Mutes every mic for a blink and restores it.
+    #[test]
+    #[ignore]
+    fn discord_live() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let en = enumerator().expect("enumerator");
+        println!("capture endpoints: {}", endpoints(&en, eCapture).len());
+        println!("render endpoints: {}", endpoints(&en, eRender).len());
+        let pids = discord_pids();
+        println!("discord pids: {pids:?}");
+        let before = mic_muted(&en);
+        println!("mic muted before: {before:?}");
+        println!("set mute -> {}", set_mic_muted(&en, true));
+        println!("mic muted now: {:?}", mic_muted(&en));
+        println!("restore -> {}", set_mic_muted(&en, before.unwrap_or(false)));
+        println!("mic muted after: {:?}", mic_muted(&en));
+        println!("discord output muted: {:?}", discord_output(&en, None));
+        println!("in call: {}", has_active_capture(&en, &pids));
     }
 }

@@ -71,7 +71,7 @@ use crate::modules::command::{self, CmdKind, Command};
 use crate::modules::devices::{self, DeviceEvent, DeviceMonitor};
 use crate::modules::discord::DiscordController;
 use crate::modules::downloads::DownloadWatcher;
-use crate::modules::lyrics::{fetch_lyrics_async, line_transition_near, LyricsResult};
+use crate::modules::lyrics::{active_line_index, fetch_lyrics_async, line_transition_near, LyricsResult};
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
 use crate::modules::screenshot::{clipboard_has_only_image, read_clipboard_image, screenshots_dir, ClipImage};
 use crate::modules::search::open_google_search;
@@ -160,7 +160,8 @@ struct WindowInner {
     /// Reminders that fired while hidden; shown when the island comes back.
     missed: Vec<(PeekKind, String, String)>,
     /// Collapsed width for the lyric ticker, sized once per song from its longest line.
-    ticker_width: f32,
+    /// Line of the lyrics the island is currently sized for.
+    ticker_idx: Option<usize>,
     /// A self-posted animation frame is queued (vsync-paced loop; the timer is only a fallback).
     frame_pending: bool,
     frame_posted_at: Instant,
@@ -344,7 +345,7 @@ impl NotchWindow {
             drag_active: false,
             sensors: SensorUse::default(),
             missed: Vec::new(),
-            ticker_width: 400.0,
+            ticker_idx: None,
             frame_pending: false,
             frame_posted_at: now,
             tracking_mouse: false,
@@ -553,17 +554,36 @@ impl WindowInner {
         }
     }
 
+    /// Re-sizes the island when the sung lyric line changed since the last look.
+    fn refresh_ticker_width(&mut self) {
+        if self.show_lyrics
+            && self.media_snap.is_playing
+            && !self.lyrics_res.synced.is_empty()
+            && active_line_index(&self.lyrics_res.synced, self.media_snap.live_position_secs()) != self.ticker_idx
+        {
+            self.update_live_width();
+        }
+    }
+
     fn update_live_width(&mut self) {
         let w = if live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running {
             Some(250.0)
         } else if self.media_snap.is_playing && self.media_snap.has_track() {
-            if lyric_ticker_active(&self.lyrics_res, self.show_lyrics, true) {
-                Some(self.ticker_width)
+            // The island hugs whatever it shows: the sung lyric line, else the title, and
+            // springs to the new width whenever that text changes.
+            let text = if lyric_ticker_active(&self.lyrics_res, self.show_lyrics, true) {
+                let lines = &self.lyrics_res.synced;
+                self.ticker_idx = active_line_index(lines, self.media_snap.live_position_secs());
+                match self.ticker_idx.map(|i| lines[i].text.trim()) {
+                    Some(t) if !t.is_empty() => t.to_string(),
+                    _ => self.media_snap.title.clone(),
+                }
             } else {
-                // Sized to the title so the island glides between songs of different lengths.
-                let tw = self.d2d.measure_text(&self.media_snap.title, &self.d2d.font_lyric);
-                Some((tw + 2.0 * 46.0 + 8.0).clamp(252.0, 380.0))
-            }
+                self.ticker_idx = None;
+                self.media_snap.title.clone()
+            };
+            let tw = self.d2d.measure_text(&text, &self.d2d.font_lyric);
+            Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, self.cfg.expanded_width - 40.0))
         } else {
             None
         };
@@ -681,13 +701,6 @@ impl WindowInner {
     fn drain_lyrics(&mut self) {
         while let Ok(res) = self.lyrics_rx.try_recv() {
             if res.track_key == self.last_track_key {
-                // art + gaps + EQ = 82 DIP around the text; keep it within the expanded width.
-                let longest = res
-                    .synced
-                    .iter()
-                    .map(|l| self.d2d.measure_text(&l.text, &self.d2d.font_lyric))
-                    .fold(0.0f32, f32::max);
-                self.ticker_width = (longest + 2.0 * 46.0 + 20.0).clamp(300.0, 360.0);
                 self.lyrics_res = res;
                 self.update_live_width();
             }
@@ -1069,7 +1082,7 @@ impl WindowInner {
             SLIDER_BRIGHTNESS => {
                 self.brightness.set(ratio);
                 self.bright_state.level = ratio;
-                self.bright_suppress_until = Instant::now() + Duration::from_secs(3);
+                self.bright_suppress_until = Instant::now() + Duration::from_millis(900);
             }
             SLIDER_APP => {
                 self.audio.set_app_volume(id, ratio);
@@ -2193,6 +2206,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 TIMER_FAST_ID => w.on_fast_timer(),
                 TIMER_AMBIENT_ID
                     if w.visible && !w.anim_active => {
+                        w.refresh_ticker_width();
                         w.paint();
                         // Switches between 30 and 60 fps around lyric line changes.
                         w.update_ambient();

@@ -918,31 +918,19 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     let e = 1.0 - (1.0 - p).powi(3);
     let travel = h * 0.55;
     let ink = data.accent_text(0.32);
-    // How far through its own line we are (0..1): long lines scroll across this span.
-    let span = |i: usize| -> f64 {
-        let end = lines.get(i + 1).map(|l| l.time_secs).unwrap_or(lines[i].time_secs + 5.0);
-        (end - lines[i].time_secs).max(1.5)
-    };
-    let line_x = |i: usize, text: &str, t: f64| -> (f32, f32, u8) {
-        let tw = d2d.measure_text(text, &d2d.font_lyric);
-        if tw <= w {
-            return (x, w, 1);
-        }
-        // Hold the start for a moment, glide to the end, hold again.
-        let f = (((t - lines[i].time_secs) / span(i) - 0.12) / 0.68).clamp(0.0, 1.0) as f32;
-        let f = f * f * (3.0 - 2.0 * f);
-        (x - (tw - w) * f, tw + 12.0, 0)
+    // The island is resized to fit the line, so centre it; the box is never narrower than the
+    // text, which keeps it from being ellipsised while the width is still catching up.
+    let draw_line = |text: &str, dy: f32, col: D2D1_COLOR_F| {
+        let tw = d2d.measure_text(text, &d2d.font_lyric) + 6.0;
+        let bw = tw.max(w);
+        d2d.draw_text(text, x + (w - bw) * 0.5, y + dy, bw, h, col, &d2d.font_lyric, 1);
     };
     d2d.push_clip(x, y, w, h);
     if e < 1.0 && idx > 0 {
-        let t = text_of(idx - 1);
-        let (lx, lw, al) = line_x(idx - 1, t, lines[idx].time_secs);
-        d2d.draw_text(t, lx, y - travel * e, lw, h, with_alpha(ink, 1.0 - e), &d2d.font_lyric, al);
+        draw_line(text_of(idx - 1), -travel * e, with_alpha(ink, 1.0 - e));
     }
     let a = if idx > 0 { e } else { 1.0 };
-    let t = text_of(idx);
-    let (lx, lw, al) = line_x(idx, t, pos);
-    d2d.draw_text(t, lx, y + travel * (1.0 - a), lw, h, with_alpha(ink, a), &d2d.font_lyric, al);
+    draw_line(text_of(idx), travel * (1.0 - a), with_alpha(ink, a));
     d2d.pop_clip();
     true
 }
