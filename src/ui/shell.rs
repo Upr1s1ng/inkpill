@@ -342,9 +342,32 @@ pub fn expanded_height_for(cfg: &AppConfig, tab: ExpandedTab, has_session: bool,
         ExpandedTab::Media => 220.0,
         ExpandedTab::Settings => cfg.expanded_height + 214.0,
         ExpandedTab::Discord => cfg.expanded_height + 64.0,
-        ExpandedTab::Today if cfg.home_discord => cfg.expanded_height + 52.0,
+        ExpandedTab::Today => 116.0 + home_body_h(cfg),
         _ => cfg.expanded_height,
     }
+}
+
+/// Height of the Home card area (below search row) that fits exactly what is switched on.
+fn home_body_h(cfg: &AppConfig) -> f32 {
+    let show = |i: usize| cfg.home_hidden & (1 << i) == 0;
+    let tab_on = |t: ExpandedTab| ExpandedTab::visible(cfg.hidden_tabs).contains(&t);
+    let rings = (show(2) && tab_on(ExpandedTab::Tasks)) || (show(3) && tab_on(ExpandedTab::Water)) || (show(4) && tab_on(ExpandedTab::Timer));
+    let mut parts: Vec<f32> = Vec::new();
+    if show(1) {
+        parts.push(86.0);
+    }
+    if rings {
+        parts.push(58.0);
+    }
+    if show(5) {
+        parts.push(60.0);
+    }
+    let mut right: f32 = parts.iter().sum::<f32>() + 8.0 * (parts.len().max(1) as f32 - 1.0);
+    if cfg.home_discord {
+        right += if parts.is_empty() { 44.0 } else { 52.0 };
+    }
+    let left: f32 = if show(6) { 204.0 } else { 0.0 };
+    left.max(right).max(60.0)
 }
 
 /// Text that swaps with the previous string: old slides up and fades, new rises in.
