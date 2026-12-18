@@ -128,7 +128,8 @@ jobs:
           Copy-Item "dist/islet.exe" "dist/bundle/islet.exe" -Force
           # Portable marker: Islet keeps its settings in .\data next to the exe (no install, no AppData).
           Set-Content -Path "dist/bundle/portable.txt" -Value "Delete this file to store settings in %LOCALAPPDATA%\Islet instead of the data folder next to islet.exe."
-          Set-Content -Path "dist/bundle/README.txt" -Value "Islet (portable)`r`nExtract this folder anywhere and run islet.exe. No installer. Settings are stored in the data folder next to it.`r`nSmartScreen: More info > Run anyway."
+          Set-Content -Path "dist/bundle/Start Islet.cmd" -Encoding ascii -Value "@echo off`r`npowershell -NoProfile -Command ""Get-ChildItem -LiteralPath '%~dp0' -Recurse | Unblock-File"" 2>nul`r`nstart """" ""%~dp0islet.exe"""
+          Set-Content -Path "dist/bundle/README.txt" -Value "Islet (portable) - no installer.`r`n1. Extract the whole zip anywhere.`r`n2. Double-click 'Start Islet.cmd' (first time; it clears the downloaded-from-internet flag), or run islet.exe directly.`r`nSettings are stored in the data folder next to islet.exe.`r`nIf Windows still blocks it: Smart App Control only runs signed apps. Turn it off in Windows Security > App & browser control, or More info > Run anyway if SmartScreen shows."
           Compress-Archive -Path "dist/bundle/*" -DestinationPath "dist/islet-portable-x64.zip" -Force
           Remove-Item -Recurse -Force dist/bundle, dist/sign_exe
 
