@@ -209,6 +209,8 @@ pub struct NotchStateMachine {
     pub live_width: Option<f32>,
     /// Height the expanded panel wants right now (varies per tab: Music is compact).
     pub expanded_h: f32,
+    /// While true the owner drives `width.value` itself (text-synced glide) and the spring sits out.
+    pub width_glide: bool,
     /// 0..1 crossfade used when switching expanded tabs.
     pub tab_fade: SpringValue,
     /// Fractional tab index the header's sliding highlight is at (springs between tabs).
@@ -241,6 +243,7 @@ impl NotchStateMachine {
             hover_active: false,
             live_width: None,
             expanded_h: cfg.expanded_height,
+            width_glide: false,
             tab_fade: SpringValue::new(1.0),
             tab_pos: SpringValue::new(0.0),
             hover_since: None,
@@ -565,7 +568,7 @@ impl NotchStateMachine {
         }
 
         let fast = cfg.fast_animation;
-        let mw = self.width.step(dt, fast);
+        let mw = if self.width_glide { false } else { self.width.step(dt, fast) };
         let mh = self.height.step(dt, fast);
         let mt = self.top_offset.step(dt, fast);
         let mr = self.corner_radius.step(dt, fast);

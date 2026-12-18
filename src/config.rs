@@ -127,8 +127,8 @@ impl Default for AppConfig {
             bottle_size_ml: 500,
             pomodoro_focus_mins: 25,
             pomodoro_short_break_mins: 5,
-            discord_mute_hotkey: "Ctrl+Shift+M".into(),
-            discord_deafen_hotkey: "Ctrl+Shift+D".into(),
+            discord_mute_hotkey: "F13".into(),
+            discord_deafen_hotkey: "F14".into(),
             hud_enabled: true,
             media_peek: true,
             show_lyrics: false,
@@ -179,10 +179,11 @@ impl AppConfig {
             cfg.peek_duration_ms = n.clamp(800.0, 10000.0) as u64;
         }
         if let Some(s) = map.get("discord_mute_hotkey").and_then(JsonVal::as_str) {
-            cfg.discord_mute_hotkey = s.to_string();
+            // The old default (Ctrl+Shift+M) also hit the focused app; F13 is invisible to everything.
+            cfg.discord_mute_hotkey = if s == "Ctrl+Shift+M" { "F13".to_string() } else { s.to_string() };
         }
         if let Some(s) = map.get("discord_deafen_hotkey").and_then(JsonVal::as_str) {
-            cfg.discord_deafen_hotkey = s.to_string();
+            cfg.discord_deafen_hotkey = if s == "Ctrl+Shift+D" { "F14".to_string() } else { s.to_string() };
         }
         if let Some(b) = map.get("hud_enabled").and_then(JsonVal::as_bool) {
             cfg.hud_enabled = b;

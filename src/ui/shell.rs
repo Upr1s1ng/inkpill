@@ -76,6 +76,7 @@ pub enum UiAction {
     MediaPrev,
     MediaCycleSource,
     MediaToggleLyrics,
+    ToggleSourceMute,
     SeekLyric(u32), // milliseconds
     ToggleMasterMute,
     ToggleAppMute(u32),
@@ -121,6 +122,8 @@ pub const SLIDER_SEEK: u8 = 0;
 pub const SLIDER_VOLUME: u8 = 1;
 pub const SLIDER_BRIGHTNESS: u8 = 2;
 pub const SLIDER_APP: u8 = 3;
+/// Volume of the app playing the current media (e.g. Spotify's own slider).
+pub const SLIDER_SRC: u8 = 4;
 
 #[derive(Default)]
 pub struct UiHitMap {
@@ -205,6 +208,8 @@ pub struct ShellData<'a> {
     pub shot: Option<&'a ID2D1Bitmap>,
     pub lyrics: &'a LyricsResult,
     pub show_lyrics: bool,
+    /// (volume, muted) of the app playing the media, if known.
+    pub src_vol: Option<(f32, bool)>,
     /// Outgoing cover while the new one fades in (`art_swap` 0..1).
     pub prev_art: Option<&'a ID2D1Bitmap>,
     pub art_swap: f32,
@@ -894,6 +899,44 @@ pub fn lyric_ticker_active(data_lyrics: &LyricsResult, show: bool, playing: bool
     show && playing && !data_lyrics.synced.is_empty()
 }
 
+/// Pixels of `text` that have been "sung" `t` seconds into a line lasting `span` seconds.
+/// Words get time in proportion to their length, so the lit edge sweeps word by word.
+fn karaoke_px(d2d: &D2dRenderer, text: &str, font: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat, t: f64, span: f64) -> f32 {
+    let mut words: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (i, c) in text.char_indices() {
+        if c.is_whitespace() {
+            if let Some(s) = start.take() {
+                words.push((s, i));
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(s) = start {
+        words.push((s, text.len()));
+    }
+    if words.is_empty() {
+        return 0.0;
+    }
+    // Singers rarely fill the whole gap before the next line.
+    let sing = (span * 0.88).clamp(0.8, 14.0);
+    let weights: Vec<f32> = words.iter().map(|&(s, e)| text[s..e].chars().count() as f32 + 1.2).collect();
+    let total: f32 = weights.iter().sum();
+    let p = ((t / sing) as f32).clamp(0.0, 1.0) * total;
+    let mut acc = 0.0;
+    for (k, &(s, e)) in words.iter().enumerate() {
+        if p <= acc + weights[k] {
+            let f = ((p - acc) / weights[k]).clamp(0.0, 1.0);
+            let x0 = d2d.measure_text(&text[..s], font);
+            let x1 = d2d.measure_text(&text[..e], font);
+            return x0 + (x1 - x0) * f;
+        }
+        acc += weights[k];
+    }
+    d2d.measure_text(text, font)
+}
+
 /// Current synced lyric line, sliding up and crossfading as lines change.
 /// Returns false when there is nothing to show (caller falls back to the title).
 fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w: f32, h: f32) -> bool {
@@ -920,17 +963,32 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     let ink = data.accent_text(0.32);
     // The island is resized to fit the line, so centre it; the box is never narrower than the
     // text, which keeps it from being ellipsised while the width is still catching up.
-    let draw_line = |text: &str, dy: f32, col: D2D1_COLOR_F| {
-        let tw = d2d.measure_text(text, &d2d.font_lyric) + 6.0;
-        let bw = tw.max(w);
-        d2d.draw_text(text, x + (w - bw) * 0.5, y + dy, bw, h, col, &d2d.font_lyric, 1);
+    let draw_line = |text: &str, dy: f32, col: D2D1_COLOR_F, lit: Option<f32>| {
+        let tw0 = d2d.measure_text(text, &d2d.font_lyric);
+        let bw = (tw0 + 6.0).max(w);
+        let bx = x + (w - bw) * 0.5;
+        match lit {
+            // Karaoke: the line is dim, and the sung part lights up behind a moving edge.
+            Some(px) => {
+                d2d.draw_text(text, bx, y + dy, bw, h, with_alpha(col, col.a * 0.42), &d2d.font_lyric, 1);
+                let left = bx + (bw - tw0) * 0.5;
+                d2d.push_clip(left - 2.0, y, px + 2.0, h);
+                d2d.draw_text(text, bx, y + dy, bw, h, col, &d2d.font_lyric, 1);
+                d2d.pop_clip();
+            }
+            None => d2d.draw_text(text, bx, y + dy, bw, h, col, &d2d.font_lyric, 1),
+        }
     };
     d2d.push_clip(x, y, w, h);
     if e < 1.0 && idx > 0 {
-        draw_line(text_of(idx - 1), -travel * e, with_alpha(ink, 1.0 - e));
+        draw_line(text_of(idx - 1), -travel * e, with_alpha(ink, 1.0 - e), None);
     }
     let a = if idx > 0 { e } else { 1.0 };
-    draw_line(text_of(idx), travel * (1.0 - a), with_alpha(ink, a));
+    let cur = text_of(idx);
+    let span = lines.get(idx + 1).map(|l| l.time_secs - lines[idx].time_secs).unwrap_or(5.0);
+    // Only real lyric text is "sung"; the title shown in a gap stays solid.
+    let lit = (!lines[idx].text.trim().is_empty()).then(|| karaoke_px(d2d, cur, &d2d.font_lyric, pos - lines[idx].time_secs, span));
+    draw_line(cur, travel * (1.0 - a), with_alpha(ink, a), lit);
     d2d.pop_clip();
     true
 }
@@ -1529,6 +1587,24 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     }
     hits.push(play, UiAction::MediaTogglePlay);
     icon_button(d2d, hits, mid + 50.0, cy, 15.0, false, UiAction::MediaNext, |d, x, y, c| draw_icon_next(d, x, y, 6.0, c));
+    // The playing app's own volume (Spotify's slider), separate from the PC volume.
+    match data.src_vol {
+        Some((v, muted)) => {
+            let shown = if muted { 0.0 } else { v };
+            let ir = Rect::new(rx, cy - 13.0, 26.0, 26.0);
+            let hov = hits.hovered(ir);
+            glass(d2d, ir, 13.0, if hov { 2.0 } else { 1.1 });
+            draw_icon_speaker(d2d, ir.cx(), ir.cy(), 6.2, if muted { ROSE } else if hov { TEXT_PRIMARY } else { TEXT_SECONDARY }, muted);
+            hits.push(ir, UiAction::ToggleSourceMute);
+            slider_thin(d2d, hits, Rect::new(rx + 36.0, cy - 5.0, 74.0, 10.0), shown, accent, SLIDER_SRC, 0);
+            d2d.draw_text(&format!("{}", (shown * 100.0).round() as i32), rx + 116.0, cy - 8.0, 28.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+        }
+        None => {
+            let ir = Rect::new(rx, cy - 13.0, 26.0, 26.0);
+            glass(d2d, ir, 13.0, 0.6);
+            draw_icon_speaker(d2d, ir.cx(), ir.cy(), 6.2, TEXT_MUTED, false);
+        }
+    }
     // Lyrics toggle: lyrics stay hidden until asked for.
     icon_button(d2d, hits, rx + rw - 15.0, cy, 15.0, data.show_lyrics, UiAction::MediaToggleLyrics, |d, x, y, c| draw_icon_lyrics(d, x, y, 6.0, c));
 
@@ -1542,13 +1618,14 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     const ROW: f32 = 28.0;
     if !data.lyrics.synced.is_empty() {
         let lines = &data.lyrics.synced;
-        let active = active_line_index(lines, pos).unwrap_or(0);
-        // 0 right after the line changes, 1 once it has slid into place.
-        let slide = if active_line_index(lines, pos).is_some() {
-            ease_out(((pos + 0.15 - lines[active].time_secs) / 0.38) as f32)
-        } else {
-            1.0
+        let Some(active) = active_line_index(lines, pos) else {
+            // Song intro: nothing is sung yet, so don't reveal the first line early.
+            let beat = ((data.anim_t * 1.6).sin() * 0.5 + 0.5) * 0.4 + 0.35;
+            d2d.draw_text("♪", lr.x, lr.y, lr.w, lr.h, with_alpha(data.accent_text(0.55), beat), &d2d.font_title, 1);
+            return;
         };
+        // 0 right after the line changes, 1 once it has slid into place.
+        let slide = ease_out(((pos + 0.15 - lines[active].time_secs) / 0.38) as f32);
         let centre = active as f32 - (1.0 - slide);
         let lo = active.saturating_sub(2);
         d2d.push_clip(lr.x, lr.y + 4.0, lr.w, lr.h - 8.0);
@@ -1562,9 +1639,22 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             let focus = (1.0 - dist).clamp(0.0, 1.0);
             let fade = (1.6 - dist).clamp(0.0, 1.0).min(1.0);
             let hov = hits.hovered(rr) && dist > 0.5;
-            let col = mix(if hov { TEXT_SECONDARY } else { TEXT_MUTED }, data.accent_text(0.55), focus);
+            let lit_col = data.accent_text(0.55);
             let text = if lines[i].text.is_empty() { "♪" } else { &lines[i].text };
-            d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(col, col.a * fade), if focus > 0.5 { &d2d.font_bold } else { &d2d.font_small }, 1);
+            if i == active && focus > 0.5 && !lines[i].text.is_empty() {
+                // Karaoke on the sung line.
+                let span = lines.get(i + 1).map(|l| l.time_secs - lines[i].time_secs).unwrap_or(5.0);
+                let px = karaoke_px(d2d, text, &d2d.font_bold, pos - lines[i].time_secs, span);
+                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(mix(TEXT_MUTED, lit_col, 0.35), fade), &d2d.font_bold, 1);
+                let tw0 = d2d.measure_text(text, &d2d.font_bold);
+                let left = rr.x + (rr.w - tw0) * 0.5;
+                d2d.push_clip(left - 2.0, rr.y, px + 2.0, rr.h);
+                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(lit_col, fade), &d2d.font_bold, 1);
+                d2d.pop_clip();
+            } else {
+                let col = mix(if hov { TEXT_SECONDARY } else { TEXT_MUTED }, lit_col, focus);
+                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(col, col.a * fade), if focus > 0.5 { &d2d.font_bold } else { &d2d.font_small }, 1);
+            }
             hits.push(rr, UiAction::SeekLyric((lines[i].time_secs * 1000.0) as u32));
         }
         d2d.pop_clip();

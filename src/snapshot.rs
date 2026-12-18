@@ -132,6 +132,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             shot: if name.contains("image") { art_bmp.as_ref() } else { None },
             lyrics: &lyrics,
             show_lyrics,
+            src_vol: Some((0.72, false)),
             prev_art: if name.contains("swap") { art_bmp.as_ref() } else { None },
             art_swap: if name.contains("swap") { 0.4 } else { 1.0 },
             prev_title: if name.contains("swap") { "Previous Song" } else { "" },

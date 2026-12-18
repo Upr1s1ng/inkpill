@@ -31,6 +31,8 @@ pub struct AudioController {
     /// Per-app volume interfaces from the last `list_app_sessions`, so dragging
     /// an app slider doesn't re-enumerate every session on each mouse move.
     session_cache: RefCell<Vec<(u32, ISimpleAudioVolume)>>,
+    /// Volume interfaces of the app currently being played from (media source), with when they were found.
+    source_cache: RefCell<Option<(String, std::time::Instant, Vec<ISimpleAudioVolume>)>>,
 }
 
 impl AudioController {
@@ -42,6 +44,7 @@ impl AudioController {
             endpoint: RefCell::new(None),
             device_id: RefCell::new(String::new()),
             session_cache: RefCell::new(Vec::new()),
+            source_cache: RefCell::new(None),
         };
         me.refresh_device();
         me
@@ -210,6 +213,75 @@ impl AudioController {
         });
     }
 
+    /// Audio sessions belonging to the media source app ("Spotify.exe", a Store app id, a browser…).
+    fn source_sessions(&self, app_id: &str) -> Vec<ISimpleAudioVolume> {
+        if let Some((id, at, v)) = self.source_cache.borrow().as_ref() {
+            if id == app_id && at.elapsed().as_millis() < if v.is_empty() { 1500 } else { 3000 } {
+                return v.clone();
+            }
+        }
+        let token = app_token(app_id);
+        let mut found = Vec::new();
+        if token.len() >= 3 {
+            let names = snapshot_process_names();
+            self.for_each_session(|pid, _, simple| {
+                let hit = names.iter().any(|(p, n)| {
+                    if *p != pid {
+                        return false;
+                    }
+                    let exe = n.to_ascii_lowercase();
+                    let exe = exe.trim_end_matches(".exe");
+                    exe.len() >= 3 && (exe.contains(&token) || token.contains(exe))
+                });
+                if hit {
+                    found.push(simple.clone());
+                }
+                true
+            });
+        }
+        *self.source_cache.borrow_mut() = Some((app_id.to_string(), std::time::Instant::now(), found.clone()));
+        found
+    }
+
+    /// (volume, muted) of the app that is playing the current media, if it has an audio session.
+    pub fn source_volume(&self, app_id: &str) -> Option<(f32, bool)> {
+        let sessions = self.source_sessions(app_id);
+        let first = sessions.first()?;
+        unsafe {
+            let vol = first.GetMasterVolume().ok()?;
+            let muted = first.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+            Some((vol.clamp(0.0, 1.0), muted))
+        }
+    }
+
+    /// Sets the playing app's own volume (Spotify's slider), not the PC master volume.
+    pub fn set_source_volume(&self, app_id: &str, ratio: f32) -> bool {
+        let mut ok = false;
+        for s in self.source_sessions(app_id) {
+            unsafe {
+                ok |= s.SetMasterVolume(ratio.clamp(0.0, 1.0), std::ptr::null()).is_ok();
+                if ratio > 0.0 {
+                    let _ = s.SetMute(false, std::ptr::null());
+                }
+            }
+        }
+        if !ok {
+            *self.source_cache.borrow_mut() = None;
+        }
+        ok
+    }
+
+    pub fn toggle_source_mute(&self, app_id: &str) -> Option<bool> {
+        let sessions = self.source_sessions(app_id);
+        let now = unsafe { sessions.first()?.GetMute().map(|b| b.as_bool()).unwrap_or(false) };
+        for s in &sessions {
+            unsafe {
+                let _ = s.SetMute(!now, std::ptr::null());
+            }
+        }
+        Some(!now)
+    }
+
     pub fn toggle_app_mute(&self, target_pid: u32) -> Option<bool> {
         let mut result = None;
         self.for_each_session(|pid, _, simple| {
@@ -224,6 +296,14 @@ impl AudioController {
         });
         result
     }
+}
+
+/// Lowercase name to look for in process names: "Spotify.exe" -> "spotify",
+/// "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify" -> "spotify".
+fn app_token(app_id: &str) -> String {
+    let id = app_id.rsplit('!').next().unwrap_or(app_id).to_ascii_lowercase();
+    let id = id.rsplit(['\\', '/']).next().unwrap_or(&id).to_string();
+    id.trim_end_matches(".exe").to_string()
 }
 
 /// "msedge.exe" -> "Msedge", "Spotify.exe" -> "Spotify", with a few well-known names.

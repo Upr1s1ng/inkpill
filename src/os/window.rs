@@ -86,7 +86,7 @@ use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, FocusMode, NotchState, NotchStateMachine, PeekKind};
 use crate::ui::theme::rgba;
 use crate::ui::shell::{
-    draw_shell, expanded_height_for, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_SEEK,
+    draw_shell, expanded_height_for, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_SEEK, SLIDER_SRC,
     SLIDER_VOLUME,
 };
 
@@ -162,6 +162,10 @@ struct WindowInner {
     /// Collapsed width for the lyric ticker, sized once per song from its longest line.
     /// Line of the lyrics the island is currently sized for.
     ticker_idx: Option<usize>,
+    /// Volume of the app playing the media (refreshed while the Music tab is open).
+    src_vol: Option<(f32, bool)>,
+    src_vol_hold: Instant,
+    glide: Option<Glide>,
     /// A self-posted animation frame is queued (vsync-paced loop; the timer is only a fallback).
     frame_pending: bool,
     frame_posted_at: Instant,
@@ -233,6 +237,21 @@ struct WindowInner {
     task_input: String,
     app_input: String,
     task_filter: TaskFilter,
+}
+
+/// A width change driven by the clock (or the song position) instead of a spring, so the
+/// island resizes in lock-step with the text sliding in.
+struct Glide {
+    from: f32,
+    to: f32,
+    kind: GlideKind,
+}
+
+enum GlideKind {
+    /// Follows a lyric line's own slide-in (same 0.38 s ease-out, keyed to the song position).
+    Line { time: f64 },
+    /// Follows a wall-clock ease-out starting at `t0`.
+    Timed { t0: Instant, dur: f32 },
 }
 
 pub struct NotchWindow;
@@ -346,6 +365,9 @@ impl NotchWindow {
             sensors: SensorUse::default(),
             missed: Vec::new(),
             ticker_idx: None,
+            src_vol: None,
+            src_vol_hold: Instant::now(),
+            glide: None,
             frame_pending: false,
             frame_posted_at: now,
             tracking_mouse: false,
@@ -566,6 +588,7 @@ impl WindowInner {
     }
 
     fn update_live_width(&mut self) {
+        let old_idx = self.ticker_idx;
         let w = if live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running {
             Some(250.0)
         } else if self.media_snap.is_playing && self.media_snap.has_track() {
@@ -594,8 +617,47 @@ impl WindowInner {
         } else {
             w
         };
+        // Decide whether this width change should glide in sync with the text change.
+        let to = w.map(|v| v.max(self.cfg.collapsed_width)).unwrap_or(self.cfg.collapsed_width);
+        let line_changed = self.ticker_idx != old_idx && self.ticker_idx.is_some();
+        let from = self.sm.width.value;
         let cfg = self.cfg.clone();
         self.sm.set_live_width(w, &cfg);
+        if self.sm.state == NotchState::Collapsed && (to - from).abs() > 1.5 && (to - self.sm.live_width.unwrap_or(0.0)).abs() < 0.5 {
+            let kind = if line_changed {
+                self.ticker_idx.map(|i| GlideKind::Line { time: self.lyrics_res.synced[i].time_secs })
+            } else if self.swap_progress() < 1.0 {
+                Some(GlideKind::Timed { t0: self.swap_t0, dur: SWAP_SECS })
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                self.glide = Some(Glide { from, to, kind });
+                self.sm.width_glide = true;
+            }
+        }
+    }
+
+    /// Advances an active width glide; called at the start of every paint.
+    fn apply_glide(&mut self) {
+        let Some(g) = &self.glide else { return };
+        let (p, ends) = match g.kind {
+            GlideKind::Line { time } => (((self.media_snap.live_position_secs() + 0.15 - time) / 0.38) as f32, !self.media_snap.is_playing),
+            GlideKind::Timed { t0, dur } => (t0.elapsed().as_secs_f32() / dur, false),
+        };
+        let p = p.clamp(0.0, 1.0);
+        let e = if ends || self.sm.state != NotchState::Collapsed { 1.0 } else { 1.0 - (1.0 - p).powi(3) };
+        if e >= 1.0 {
+            self.sm.width.velocity = 0.0;
+            if self.sm.state == NotchState::Collapsed {
+                self.sm.width.value = g.to + (self.sm.width.target - g.to);
+            }
+            self.glide = None;
+            self.sm.width_glide = false;
+        } else {
+            self.sm.width.value = g.from + (g.to - g.from) * e;
+            self.sm.width.velocity = 0.0;
+        }
     }
 
     /// Clips the window to the island so everything outside it is click-through.
@@ -806,6 +868,7 @@ impl WindowInner {
             self.set_visible(false);
             return;
         }
+        self.apply_glide();
         self.update_region();
         let art = self.art_bitmap();
         let shot = self.shot_bitmap();
@@ -837,6 +900,7 @@ impl WindowInner {
             shot: shot.as_ref(),
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
+            src_vol: self.src_vol,
             prev_art: if art_swap < 1.0 { self.prev_art.as_ref() } else { None },
             art_swap,
             prev_title: &self.prev_title,
@@ -1084,6 +1148,12 @@ impl WindowInner {
                 self.bright_state.level = ratio;
                 self.bright_suppress_until = Instant::now() + Duration::from_millis(900);
             }
+            SLIDER_SRC => {
+                let app = self.media_snap.source_app_id.clone();
+                self.audio.set_source_volume(&app, ratio);
+                self.src_vol = Some((ratio, false));
+                self.src_vol_hold = Instant::now() + Duration::from_millis(500);
+            }
             SLIDER_APP => {
                 self.audio.set_app_volume(id, ratio);
                 if let Some(s) = self.app_sessions.iter_mut().find(|s| s.pid == id) {
@@ -1253,6 +1323,12 @@ impl WindowInner {
             UiAction::MediaNext => self.media.send(MediaCmd::Next),
             UiAction::MediaPrev => self.media.send(MediaCmd::Prev),
             UiAction::MediaCycleSource => self.media.send(MediaCmd::CycleSource),
+            UiAction::ToggleSourceMute => {
+                let app = self.media_snap.source_app_id.clone();
+                if let Some(m) = self.audio.toggle_source_mute(&app) {
+                    self.src_vol = self.src_vol.map(|(v, _)| (v, m));
+                }
+            }
             UiAction::MediaToggleLyrics => {
                 self.show_lyrics = !self.show_lyrics;
                 self.update_live_width();
@@ -1456,12 +1532,25 @@ impl WindowInner {
                 self.sm.show_peek(PeekKind::Volume { level: v, muted: m }, "Volume", "", &cfg);
             }
         }
+        // Keep the Music tab's app-volume slider in step with Spotify's own volume.
+        let mut src_changed = false;
+        if self.sm.state == NotchState::Expanded
+            && self.sm.active_tab == ExpandedTab::Media
+            && self.media_snap.has_session
+            && Instant::now() >= self.src_vol_hold
+        {
+            let now = self.audio.source_volume(&self.media_snap.source_app_id);
+            if now.map(|v| ((v.0 * 100.0) as i32, v.1)) != self.src_vol.map(|v| ((v.0 * 100.0) as i32, v.1)) {
+                self.src_vol = now;
+                src_changed = true;
+            }
+        }
         let caps = self.sys_events.poll_fast();
         if let Some(SysEvent::CapsLock(on)) = caps {
             let cfg = self.cfg.clone();
             self.sm.show_peek(PeekKind::CapsLock(on), "Caps Lock", "", &cfg);
         }
-        if changed || caps.is_some() {
+        if changed || caps.is_some() || src_changed {
             self.tick();
             if self.visible {
                 self.paint();
@@ -2116,6 +2205,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let cur = match kind {
                     SLIDER_VOLUME => w.master_vol,
                     SLIDER_BRIGHTNESS => w.bright_state.level,
+                    SLIDER_SRC => w.src_vol.map(|v| v.0).unwrap_or(0.5),
                     _ => w.app_sessions.iter().find(|s| s.pid == id).map(|s| s.volume).unwrap_or(0.5),
                 };
                 w.apply_slider(kind, id, cur + step as f32 * 0.04, true);

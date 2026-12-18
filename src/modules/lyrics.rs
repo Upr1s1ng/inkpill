@@ -62,7 +62,8 @@ pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
 }
 
 pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
-    if lines.is_empty() {
+    // Before the first line is due (song intro) nothing is being sung yet.
+    if lines.is_empty() || lines[0].time_secs > pos_secs + 0.15 {
         return None;
     }
     let mut idx = 0;
@@ -79,10 +80,11 @@ pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
 /// True while a line change is animating (or about to start), i.e. when the
 /// collapsed ticker needs 60 fps; between changes 30 fps is plenty.
 pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
-    let Some(idx) = active_line_index(lines, pos_secs) else {
-        return false;
-    };
     let lead = pos_secs + 0.15;
+    let Some(idx) = active_line_index(lines, pos_secs) else {
+        // Intro: the first line is about to land.
+        return lines.first().is_some_and(|l| l.time_secs - lead < 0.05);
+    };
     let since = lead - lines[idx].time_secs;
     let until_next = lines.get(idx + 1).map(|l| l.time_secs - lead).unwrap_or(f64::MAX);
     (0.0..0.45).contains(&since) || until_next < 0.05
@@ -313,7 +315,8 @@ mod tests {
     #[test]
     fn active_line_tracks_position() {
         let l = parse_lrc("[00:05.00]A\n[00:10.00]B");
-        assert_eq!(active_line_index(&l, 0.0), Some(0));
+        assert_eq!(active_line_index(&l, 0.0), None); // intro: nothing sung yet
+        assert_eq!(active_line_index(&l, 5.0), Some(0));
         assert_eq!(active_line_index(&l, 9.0), Some(0));
         assert_eq!(active_line_index(&l, 10.0), Some(1));
         assert_eq!(active_line_index(&[], 3.0), None);
