@@ -160,7 +160,7 @@ pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
 fn cache_path(track_key: &str) -> PathBuf {
     let dir = app_data_dir().join("lyrics_cache");
     let _ = fs::create_dir_all(&dir);
-    let mut hash: u64 = 14695981039346656037;
+    let mut hash: u64 = 14695981039346656037 ^ 0x2; // v2: artist-checked lyrics only
     for b in track_key.as_bytes() {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(1099511628211);
@@ -211,6 +211,25 @@ fn winhttp_full(
     body_out: Option<&str>,
     bearer: Option<&str>,
 ) -> Result<(u32, String), String> {
+    let (status, body) = winhttp_raw(host, path_and_query, verb, body_out, bearer)?;
+    String::from_utf8(body).map(|b| (status, b)).map_err(|_| "invalid utf8".into())
+}
+
+/// GET returning raw bytes (images); `None` unless HTTP 200.
+pub(crate) fn winhttp_bytes(host: &str, path_and_query: &str) -> Option<Vec<u8>> {
+    match winhttp_raw(host, path_and_query, "GET", None, None) {
+        Ok((200, b)) if !b.is_empty() => Some(b),
+        _ => None,
+    }
+}
+
+fn winhttp_raw(
+    host: &str,
+    path_and_query: &str,
+    verb: &str,
+    body_out: Option<&str>,
+    bearer: Option<&str>,
+) -> Result<(u32, Vec<u8>), String> {
     unsafe {
         let agent = HSTRING::from("IsletWindows/0.1");
         let h_session = WinHttpOpen(
@@ -299,7 +318,7 @@ fn winhttp_full(
         if !ok {
             return Err("request failed".into());
         }
-        String::from_utf8(body).map(|b| (status, b)).map_err(|_| "invalid utf8".into())
+        Ok((status, body))
     }
 }
 
@@ -359,6 +378,12 @@ fn clean_title(t: &str) -> String {
     s.trim().to_string()
 }
 
+/// Fuzzy results must be by the same artist; otherwise another song (or a cover) gets shown.
+fn artist_matches(want: &str, got: &str) -> bool {
+    let (w, g) = (norm(want), norm(got));
+    w.is_empty() || (!g.is_empty() && (g.contains(&w) || w.contains(&g)))
+}
+
 fn norm(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
 }
@@ -371,7 +396,7 @@ fn to_raw(synced: &str, plain: &str) -> String {
 }
 
 /// Picks the best lrclib hit: has synced lyrics, duration closest to the playing track.
-fn best_lrclib(key: &str, body: &str, duration: f64) -> Option<(String, LyricsResult)> {
+fn best_lrclib(key: &str, body: &str, duration: f64, artist: &str) -> Option<(String, LyricsResult)> {
     let Ok(JsonVal::Arr(items)) = json_mini::parse(body) else {
         return None;
     };
@@ -379,6 +404,11 @@ fn best_lrclib(key: &str, body: &str, duration: f64) -> Option<(String, LyricsRe
     for it in &items {
         let raw = json_mini::to_string_pretty(it);
         let Some(res) = decode_lrclib_json(key, &raw) else { continue };
+        if let JsonVal::Obj(m) = it {
+            if !artist_matches(artist, m.get("artistName").and_then(JsonVal::as_str).unwrap_or("")) {
+                continue;
+            }
+        }
         let d = if let JsonVal::Obj(m) = it { m.get("duration").and_then(JsonVal::as_f64).unwrap_or(0.0) } else { 0.0 };
         if duration >= 1.0 && d > 0.0 && (d - duration).abs() > 10.0 {
             continue;
@@ -409,6 +439,12 @@ fn netease(key: &str, title: &str, artist: &str, duration: f64) -> Option<(Strin
         let name = norm(m.get("name").and_then(JsonVal::as_str).unwrap_or(""));
         if name.is_empty() || !(name.contains(&want) || want.contains(&name)) {
             continue;
+        }
+        if let Some(JsonVal::Arr(arts)) = m.get("artists") {
+            let ok = arts.iter().any(|a| matches!(a, JsonVal::Obj(o) if artist_matches(artist, o.get("name").and_then(JsonVal::as_str).unwrap_or(""))));
+            if !ok {
+                continue;
+            }
         }
         let dur = m.get("duration").and_then(JsonVal::as_f64).unwrap_or(0.0) / 1000.0;
         if duration >= 1.0 && dur > 0.0 && (dur - duration).abs() > 8.0 {
@@ -469,7 +505,7 @@ fn fetch_chain(key: &str, title: &str, artist: &str, album: &str, duration: f64)
         match winhttp_get("lrclib.net", path) {
             Ok(body) => {
                 net_ok = true;
-                if let Some((raw, res)) = best_lrclib(key, &body, duration) {
+                if let Some((raw, res)) = best_lrclib(key, &body, duration, &main_artist) {
                     if !res.synced.is_empty() {
                         return Ok(Some((raw, res)));
                     }

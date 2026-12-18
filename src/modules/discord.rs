@@ -59,6 +59,57 @@ pub struct VoiceUser {
     pub self_mute: bool,
     pub self_deaf: bool,
     pub is_me: bool,
+    /// Discord avatar hash (empty = default avatar).
+    pub avatar: String,
+}
+
+/// A decoded avatar (premultiplied BGRA).
+pub struct AvatarImg {
+    pub w: u32,
+    pub h: u32,
+    pub bgra: Vec<u8>,
+}
+
+static AVATARS: Mutex<Option<std::collections::HashMap<String, Option<Arc<AvatarImg>>>>> = Mutex::new(None);
+
+/// Cache key for a user's avatar.
+pub fn avatar_key(u: &VoiceUser) -> String {
+    format!("{}/{}", u.id, u.avatar)
+}
+
+/// Returns the avatar once downloaded; the first call starts the download in the background.
+pub fn avatar_for(u: &VoiceUser) -> Option<Arc<AvatarImg>> {
+    let key = avatar_key(u);
+    {
+        let mut g = AVATARS.lock().ok()?;
+        let map = g.get_or_insert_with(Default::default);
+        if let Some(v) = map.get(&key) {
+            return v.clone();
+        }
+        map.insert(key.clone(), None); // pending / failed: never retried this run
+    }
+    let (id, hash) = (u.id.clone(), u.avatar.clone());
+    std::thread::spawn(move || {
+        let path = if hash.is_empty() {
+            let n = id.parse::<u64>().map(|v| (v >> 22) % 6).unwrap_or(0);
+            format!("/embed/avatars/{n}.png")
+        } else {
+            format!("/avatars/{id}/{hash}.png?size=64")
+        };
+        let Some(bytes) = crate::modules::lyrics::winhttp_bytes("cdn.discordapp.com", &path) else { return };
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let wic: Result<windows::Win32::Graphics::Imaging::IWICImagingFactory, _> =
+                CoCreateInstance(&windows::Win32::Graphics::Imaging::CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER);
+            let Ok(wic) = wic else { return };
+            if let Some((w, h, bgra)) = crate::modules::media::decode_image(&wic, &bytes, 64) {
+                if let Ok(mut g) = AVATARS.lock() {
+                    g.get_or_insert_with(Default::default).insert(key, Some(Arc::new(AvatarImg { w, h, bgra })));
+                }
+            }
+        }
+    });
+    None
 }
 
 #[derive(Debug, Clone, Default)]
@@ -113,6 +164,7 @@ fn parse_channel(v: &JsonVal, my_id: &str) -> (Option<String>, Vec<VoiceUser>) {
                 self_mute: flag("self_mute") || flag("mute"),
                 self_deaf: flag("self_deaf") || flag("deaf"),
                 is_me: id == my_id,
+                avatar: pick(u, "avatar").unwrap_or_default(),
             });
         }
     }

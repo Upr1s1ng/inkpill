@@ -96,7 +96,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     ];
     let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into() };
     let update = crate::modules::updater::UpdateState { status: crate::modules::updater::UpStatus::Available("0.1.5".into()) };
-    let vu = |id: &str, name: &str, volume: f32, me: bool, sm: bool| crate::modules::discord::VoiceUser { id: id.into(), name: name.into(), volume, muted: false, self_mute: sm, self_deaf: false, is_me: me };
+    let vu = |id: &str, name: &str, volume: f32, me: bool, sm: bool| crate::modules::discord::VoiceUser { id: id.into(), name: name.into(), volume, muted: false, self_mute: sm, self_deaf: false, is_me: me, avatar: String::new() };
     let discord = DiscordVoiceState {
         discord_running: true,
         in_call: true,

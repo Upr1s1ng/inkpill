@@ -2504,9 +2504,13 @@ fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut
         card_tinted(d2d, t, mono, 0.10);
         let av = Rect::new(t.x + 8.0, t.y + 7.0, 26.0, 26.0);
         d2d.fill_circle(av.cx(), av.cy(), 13.0, with_alpha(mono, if !u.is_me && hits.hovered(av) { 0.45 } else { 0.26 }));
+        let pic = avatar_bitmap(d2d, u);
+        if let Some(b) = &pic {
+            d2d.draw_bitmap_rounded(b, av.x, av.y, av.w, av.h, 13.0, if u.muted && !u.is_me { 0.35 } else { 1.0 });
+        }
         if u.muted && !u.is_me {
             draw_icon_speaker(d2d, av.cx(), av.cy(), 6.0, ROSE, true);
-        } else {
+        } else if pic.is_none() {
             let initial: String = u.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
             d2d.draw_text(&initial, av.x, av.y, av.w, av.h, mono, &d2d.font_semibold, 1);
         }
@@ -2534,6 +2538,23 @@ fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut
         let txt = if u.muted { "Muted".to_string() } else { format!("{}%", u.volume.round() as i32) };
         d2d.draw_text(&txt, t.x + t.w - 46.0, t.y + 36.0, 38.0, 22.0, TEXT_SECONDARY, &d2d.font_tiny, 2);
     }
+}
+
+thread_local! {
+    static AVATAR_BMPS: std::cell::RefCell<std::collections::HashMap<String, (u32, ID2D1Bitmap)>> = Default::default();
+}
+
+/// Device bitmap of a voice user's avatar (None while it is still downloading).
+fn avatar_bitmap(d2d: &D2dRenderer, u: &crate::modules::discord::VoiceUser) -> Option<ID2D1Bitmap> {
+    let key = crate::modules::discord::avatar_key(u);
+    let gen = d2d.generation.get();
+    if let Some(b) = AVATAR_BMPS.with(|m| m.borrow().get(&key).filter(|(g, _)| *g == gen).map(|(_, b)| b.clone())) {
+        return Some(b);
+    }
+    let img = crate::modules::discord::avatar_for(u)?;
+    let bmp = d2d.create_bitmap(img.w, img.h, &img.bgra)?;
+    AVATAR_BMPS.with(|m| m.borrow_mut().insert(key, (gen, bmp.clone())));
+    Some(bmp)
 }
 
 // ---- Settings ----------------------------------------------------------------
