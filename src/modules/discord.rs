@@ -397,8 +397,9 @@ fn open_pipe() -> Option<File> {
 }
 
 enum Cmd {
-    Mute,
-    Deafen,
+    /// Absolute (mute, deaf) target, taken from the optimistic UI state: sending a toggle would
+    /// be computed against the already-flipped state and cancel itself out.
+    SetVoice(bool, bool),
     Leave,
     UserVolume(String, f32),
     UserMute(String, bool),
@@ -414,6 +415,7 @@ impl Cmd {
             Cmd::UserMute(id, _) => Some(format!("um{id}")),
             Cmd::InputVol(_) => Some("in".into()),
             Cmd::OutputVol(_) => Some("out".into()),
+            Cmd::SetVoice(..) => Some("voice".into()),
             _ => None,
         }
     }
@@ -538,12 +540,8 @@ fn session(
                     batch.push(c);
                 }
                 for cmd in coalesce(batch) {
-                    let (m, d) = st.lock().map(|g| (g.muted, g.deafened)).unwrap_or((false, false));
                     let (name, args) = match &cmd {
-                        // Undeafening also restores the mic, matching Discord's own button.
-                        Cmd::Mute if d && m => ("SET_VOICE_SETTINGS", "{\"mute\":false,\"deaf\":false}".to_string()),
-                        Cmd::Mute => ("SET_VOICE_SETTINGS", format!("{{\"mute\":{}}}", !m)),
-                        Cmd::Deafen => ("SET_VOICE_SETTINGS", format!("{{\"deaf\":{}}}", !d)),
+                        Cmd::SetVoice(m, d) => ("SET_VOICE_SETTINGS", format!("{{\"mute\":{m},\"deaf\":{d}}}")),
                         Cmd::Leave => ("SELECT_VOICE_CHANNEL", "{\"channel_id\":null,\"force\":true}".to_string()),
                         Cmd::UserVolume(id, v) => ("SET_USER_VOICE_SETTINGS", format!("{{\"user_id\":\"{id}\",\"volume\":{}}}", v.round() as i32)),
                         Cmd::UserMute(id, b) => ("SET_USER_VOICE_SETTINGS", format!("{{\"user_id\":\"{id}\",\"mute\":{b}}}")),
@@ -667,17 +665,17 @@ impl DiscordController {
                 g.muted = !g.muted;
             }
         }
-        self.send(Cmd::Mute);
+        let (m, d) = self.state.lock().map(|g| (g.muted, g.deafened)).unwrap_or((false, false));
+        self.send(Cmd::SetVoice(m, d));
     }
 
     pub fn toggle_deafen(&self) {
         if let Ok(mut g) = self.state.lock() {
             g.deafened = !g.deafened;
-            if g.deafened {
-                g.muted = true;
-            }
+            g.muted = g.deafened;
         }
-        self.send(Cmd::Deafen);
+        let (m, d) = self.state.lock().map(|g| (g.muted, g.deafened)).unwrap_or((false, false));
+        self.send(Cmd::SetVoice(m, d));
     }
 
     pub fn leave_call(&self) {
@@ -776,5 +774,31 @@ mod tests {
             let r = read_frame(&mut f);
             println!("handshake reply: {r:?}");
         }
+    }
+
+    /// Live probe with the stored credentials/token: prints what Discord answers.
+    /// `cargo test discord_rpc_live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn discord_rpc_live() {
+        let (id, _secret) = load_creds().expect("creds");
+        let f = open_pipe().expect("pipe");
+        let mut rpc = Rpc { f, nonce: 0, dead: false };
+        write_frame(&mut rpc.f, 0, &format!("{{\"v\":1,\"client_id\":\"{id}\"}}")).unwrap();
+        loop {
+            let (op, body) = read_frame(&mut rpc.f).unwrap();
+            println!("hello: op {op} {}", &body[..body.len().min(160)]);
+            if body.contains("READY") || op == 2 {
+                break;
+            }
+        }
+        let t = load_token().expect("token");
+        println!("token expires_at {} now {}", t.expires_at, now_secs());
+        println!("AUTH: {:?}", rpc.call("AUTHENTICATE", &format!("{{\"access_token\":\"{}\"}}", t.access)).map(|v| format!("{v:?}").chars().take(200).collect::<String>()));
+        println!("VOICE: {:?}", rpc.call("GET_VOICE_SETTINGS", "{}").map(|v| format!("{v:?}").chars().take(300).collect::<String>()));
+        println!("MUTE: {:?}", rpc.call("SET_VOICE_SETTINGS", "{\"mute\":true}").map(|v| format!("{v:?}").chars().take(120).collect::<String>()));
+        println!("UNMUTE: {:?}", rpc.call("SET_VOICE_SETTINGS", "{\"mute\":false}").map(|v| format!("{v:?}").chars().take(120).collect::<String>()));
+        println!("OUTVOL: {:?}", rpc.call("SET_VOICE_SETTINGS", "{\"output\":{\"volume\":100}}").map(|v| format!("{v:?}").chars().take(120).collect::<String>()));
+        println!("CHANNEL: {:?}", rpc.call("GET_SELECTED_VOICE_CHANNEL", "{}").map(|v| format!("{v:?}").chars().take(600).collect::<String>()));
     }
 }

@@ -98,6 +98,8 @@ const TIMER_FAST_ID: usize = 3;
 const TIMER_AMBIENT_ID: usize = 4;
 /// One-shot retry for worker messages dropped by the borrow guard (modal menu loop).
 const TIMER_REPLAY_ID: usize = 5;
+/// Re-reads the clipboard image when the copying app still held the clipboard open.
+const TIMER_CLIP_RETRY_ID: usize = 6;
 static MISSED_MEDIA: AtomicBool = AtomicBool::new(false);
 static MISSED_DOWNLOADS: AtomicBool = AtomicBool::new(false);
 static MISSED_DEVICES: AtomicBool = AtomicBool::new(false);
@@ -123,6 +125,9 @@ const WM_DEVICES_UPDATE: u32 = WM_APP + 9;
 const WM_RATES_READY: u32 = WM_APP + 10;
 const WM_UPDATE_STATE: u32 = WM_APP + 11;
 const WM_DEVICECHANGE: u32 = 0x0219;
+
+/// How far ahead of a lyric line the island starts resizing for it (seconds).
+const LOOKAHEAD: f64 = 0.4;
 
 const IDM_TOGGLE: usize = 1001;
 const IDM_AUTOSTART: usize = 1002;
@@ -164,7 +169,8 @@ struct WindowInner {
     missed: Vec<(PeekKind, String, String)>,
     /// Collapsed width for the lyric ticker, sized once per song from its longest line.
     /// Line of the lyrics the island is currently sized for.
-    ticker_idx: Option<usize>,
+    ticker_idx: (Option<usize>, Option<usize>),
+    clip_retries: u8,
     /// Volume of the app playing the media (refreshed while the Music tab is open).
     dropdown: Option<u8>,
     src_vol: Option<(f32, bool)>,
@@ -388,7 +394,8 @@ impl NotchWindow {
             drag_active: false,
             sensors: SensorUse::default(),
             missed: Vec::new(),
-            ticker_idx: None,
+            ticker_idx: (None, None),
+            clip_retries: 0,
             dropdown: None,
             src_vol: None,
             src_vol_hold: Instant::now(),
@@ -621,12 +628,19 @@ impl WindowInner {
         }
     }
 
+    /// (line being sung, line due within `LOOKAHEAD`): the island grows for the next line before
+    /// it appears, so a long line is never shown cropped while the width catches up.
+    fn lyric_key(&self) -> (Option<usize>, Option<usize>) {
+        let (lines, pos) = (&self.lyrics_res.synced, self.media_snap.live_position_secs());
+        (active_line_index(lines, pos), active_line_index(lines, pos + LOOKAHEAD))
+    }
+
     /// Re-sizes the island when the sung lyric line changed since the last look.
     fn refresh_ticker_width(&mut self) {
         if self.show_lyrics
             && self.media_snap.is_playing
             && !self.lyrics_res.synced.is_empty()
-            && active_line_index(&self.lyrics_res.synced, self.media_snap.live_position_secs()) != self.ticker_idx
+            && self.lyric_key() != self.ticker_idx
         {
             self.update_live_width();
         }
@@ -651,13 +665,18 @@ impl WindowInner {
             // springs to the new width whenever that text changes.
             let text = if lyric_ticker_active(&self.lyrics_res, self.show_lyrics, true) {
                 let lines = &self.lyrics_res.synced;
-                self.ticker_idx = active_line_index(lines, self.media_snap.live_position_secs());
-                match self.ticker_idx.map(|i| lines[i].text.trim()) {
+                self.ticker_idx = self.lyric_key();
+                let text_of = |i: Option<usize>| match i.map(|i| lines[i].text.trim()) {
                     Some(t) if !t.is_empty() => t.to_string(),
                     _ => self.media_snap.title.clone(),
-                }
+                };
+                let (now, ahead) = self.ticker_idx;
+                // Size for whichever of the current / upcoming line is wider.
+                let (a, b) = (text_of(now), text_of(ahead));
+                let m = |t: &str| self.d2d.measure_text(t, &self.d2d.font_lyric);
+                if m(&b) > m(&a) { b } else { a }
             } else {
-                self.ticker_idx = None;
+                self.ticker_idx = (None, None);
                 self.media_snap.title.clone()
             };
             let max_text = self.cfg.expanded_width - 40.0 - 2.0 * 46.0 - 10.0;
@@ -676,13 +695,20 @@ impl WindowInner {
         };
         // Decide whether this width change should glide in sync with the text change.
         let to = w.map(|v| v.max(self.cfg.collapsed_width)).unwrap_or(self.cfg.collapsed_width);
-        let line_changed = self.ticker_idx != old_idx && self.ticker_idx.is_some();
+        let line_changed = self.ticker_idx != old_idx && self.ticker_idx.1.is_some();
         let from = self.sm.width.value;
         let cfg = self.cfg.clone();
         self.sm.set_live_width(w, &cfg);
         if self.sm.state == NotchState::Collapsed && (to - from).abs() > 1.5 && (to - self.sm.live_width.unwrap_or(0.0)).abs() < 0.5 {
             let kind = if line_changed {
-                self.ticker_idx.map(|i| GlideKind::Line { time: self.lyrics_res.synced[i].time_secs })
+                let (now, ahead) = self.ticker_idx;
+                let lines = &self.lyrics_res.synced;
+                match (now, ahead) {
+                    // Growing for the next line: start early so it is fully open when it lands.
+                    (n, Some(a)) if n != Some(a) => Some(GlideKind::Line { time: lines[a].time_secs - LOOKAHEAD }),
+                    (Some(n), _) => Some(GlideKind::Line { time: lines[n].time_secs }),
+                    _ => None,
+                }
             } else if self.swap_progress() < 1.0 {
                 Some(GlideKind::Timed { t0: self.swap_t0, dur: SWAP_SECS })
             } else {
@@ -752,6 +778,7 @@ impl WindowInner {
         let key = snap.track_key();
         if snap.has_track() && key != self.last_track_key {
             self.last_track_key = key.clone();
+            crate::modules::lyrics::apply_song_offset(&key, self.cfg.lyric_offset_ms);
             self.lyrics_res = LyricsResult {
                 track_key: key.clone(),
                 loading: true,
@@ -866,8 +893,16 @@ impl WindowInner {
             return;
         }
         let Some(img) = read_clipboard_image(self.hwnd) else {
+            // The copying app often still has the clipboard open at WM_CLIPBOARDUPDATE.
+            if self.clip_retries < 8 {
+                self.clip_retries += 1;
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_CLIP_RETRY_ID, 120, None);
+                }
+            }
             return;
         };
+        self.clip_retries = 0;
         let fp = img.fingerprint();
         if self.shot_thumb.as_ref().is_some_and(|(f, _)| *f == fp) {
             return;
@@ -1487,8 +1522,8 @@ impl WindowInner {
             UiAction::LyricSync(d) => {
                 let ms = (crate::modules::lyrics::lyric_lead() * 1000.0).round() as i32 + d;
                 crate::modules::lyrics::set_lyric_lead_ms(ms);
-                self.cfg.lyric_offset_ms = (crate::modules::lyrics::lyric_lead() * 1000.0).round() as i32;
-                self.cfg.save();
+                let key = self.last_track_key.clone();
+                crate::modules::lyrics::save_song_offset(&key);
                 self.update_live_width();
             }
             UiAction::DiscordUnlink => self.discord.unlink(),
@@ -2547,6 +2582,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_CLIPBOARDUPDATE => {
             w.clipboard.capture_if_safe(hwnd);
+            w.clip_retries = 0;
             w.on_clipboard_image();
             if w.sm.state == NotchState::Expanded && w.sm.active_tab == ExpandedTab::Shelf {
                 w.paint();
@@ -2555,6 +2591,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER => {
             match wparam.0 {
+                TIMER_CLIP_RETRY_ID => {
+                    let _ = KillTimer(Some(hwnd), TIMER_CLIP_RETRY_ID);
+                    w.on_clipboard_image();
+                }
                 TIMER_REPLAY_ID => {
                     let _ = KillTimer(Some(hwnd), TIMER_REPLAY_ID);
                     if MISSED_MEDIA.swap(false, Ordering::Relaxed) {

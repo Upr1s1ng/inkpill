@@ -75,6 +75,53 @@ pub fn set_lyric_lead_ms(ms: i32) {
     LEAD_MS.store(ms.clamp(-3000, 3000), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Per-song sync offsets (ms), remembered between runs: a nudge made on one song applies to that
+/// song only, other songs keep the default.
+static SONG_OFFSETS: std::sync::Mutex<Option<std::collections::HashMap<String, i32>>> = std::sync::Mutex::new(None);
+
+fn offsets_path() -> std::path::PathBuf {
+    crate::config::app_data_dir().join("lyric_offsets.json")
+}
+
+fn with_offsets<R>(f: impl FnOnce(&mut std::collections::HashMap<String, i32>) -> R) -> R {
+    let mut g = SONG_OFFSETS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = g.get_or_insert_with(|| {
+        let mut m = std::collections::HashMap::new();
+        if let Ok(txt) = std::fs::read_to_string(offsets_path()) {
+            if let Ok(JsonVal::Obj(o)) = json_mini::parse(&txt) {
+                for (k, v) in o {
+                    if let Some(n) = v.as_f64() {
+                        m.insert(k, n as i32);
+                    }
+                }
+            }
+        }
+        m
+    });
+    f(map)
+}
+
+/// Switches the active lead to this song's saved offset, or `default_ms` when it has none.
+pub fn apply_song_offset(key: &str, default_ms: i32) {
+    let ms = with_offsets(|m| m.get(key).copied()).unwrap_or(default_ms);
+    set_lyric_lead_ms(ms);
+}
+
+/// Remembers the current lead for this song.
+pub fn save_song_offset(key: &str) {
+    let ms = (lyric_lead() * 1000.0).round() as i32;
+    with_offsets(|m| {
+        m.insert(key.to_string(), ms);
+        if m.len() > 2000 {
+            if let Some(k) = m.keys().next().cloned() {
+                m.remove(&k);
+            }
+        }
+        let obj: std::collections::BTreeMap<String, JsonVal> = m.iter().map(|(k, v)| (k.clone(), JsonVal::Num(*v as f64))).collect();
+        let _ = crate::util::write_atomic(offsets_path(), json_mini::to_string_pretty(&JsonVal::Obj(obj.into_iter().collect())));
+    });
+}
+
 pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
     // Before the first line is due (song intro) nothing is being sung yet.
     if lines.is_empty() || lines[0].time_secs > pos_secs + lyric_lead() {
@@ -101,7 +148,7 @@ pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
     };
     let since = lead - lines[idx].time_secs;
     let until_next = lines.get(idx + 1).map(|l| l.time_secs - lead).unwrap_or(f64::MAX);
-    (0.0..0.45).contains(&since) || until_next < 0.05
+    (0.0..0.45).contains(&since) || until_next < 0.5
 }
 
 fn cache_path(track_key: &str) -> PathBuf {
