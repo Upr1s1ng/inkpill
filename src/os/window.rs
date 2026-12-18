@@ -88,7 +88,7 @@ use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, FocusMode, NotchState, NotchStateMachine, PeekKind};
 use crate::ui::theme::rgba;
 use crate::ui::shell::{
-    draw_shell, expanded_height_for, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_DC_IN, SLIDER_DC_OUT, SLIDER_DC_USER, SLIDER_SEEK, SLIDER_SRC,
+    draw_settings_window, draw_shell, expanded_height_for, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_DC_IN, SLIDER_DC_OUT, SLIDER_DC_USER, SLIDER_SEEK, SLIDER_SRC,
     SLIDER_VOLUME,
 };
 
@@ -187,6 +187,10 @@ struct WindowInner {
     shelf_press: Option<(f32, f32, usize)>,
     /// Header tab being pressed: (tab, start x, dragging yet). Dragging reorders the tabs.
     tab_press: Option<(ExpandedTab, f32, bool)>,
+    /// Standalone Settings window (see `settings_win`).
+    settings_hwnd: Option<HWND>,
+    settings_d2d: Option<D2dRenderer>,
+    settings_hits: UiHitMap,
     seek_preview: Option<f32>,
     pending_surrogate: Option<u16>,
     scroll: usize,
@@ -266,6 +270,8 @@ enum GlideKind {
     /// Follows a wall-clock ease-out starting at `t0`.
     Timed { t0: Instant, dur: f32 },
 }
+
+mod settings_win;
 
 pub struct NotchWindow;
 
@@ -400,6 +406,9 @@ impl NotchWindow {
             drag: None,
             shelf_press: None,
             tab_press: None,
+            settings_hwnd: None,
+            settings_d2d: None,
+            settings_hits: UiHitMap::default(),
             seek_preview: None,
             pending_surrogate: None,
             scroll: 0,
@@ -1361,6 +1370,7 @@ impl WindowInner {
                 self.sm.collapse(&cfg);
             }
             UiAction::TogglePin => self.sm.pinned_open = !self.sm.pinned_open,
+            UiAction::SelectTab(ExpandedTab::Settings) => self.open_settings_window(),
             UiAction::SelectTab(tab) => {
                 self.set_smart_focus(None);
                 self.select_tab(tab);
@@ -1614,7 +1624,7 @@ impl WindowInner {
         }
         self.update_live_width();
         self.tick();
-        self.paint();
+        self.paint();        self.paint_settings();
     }
 
     fn on_slow_timer(&mut self) {
@@ -2602,7 +2612,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match wparam.0 & 0xFFFF {
                 IDM_SETTINGS => {
                     w.handle_action(UiAction::SelectTab(ExpandedTab::Settings));
-                    w.sm.arm_auto_collapse(Duration::from_secs(6));
                 }
                 IDM_TOGGLE => {
                     w.handle_action(UiAction::ToggleExpand);

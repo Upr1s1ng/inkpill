@@ -2619,6 +2619,17 @@ fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut
 
 // ---- Settings ----------------------------------------------------------------
 
+/// The standalone Settings window: the settings page on its own dark canvas with a title.
+pub fn draw_settings_window(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, w: f32, h: f32, hits: &mut UiHitMap) {
+    hits.clear();
+    d2d.fill_rect(0.0, 0.0, w, h, rgba(11, 13, 21, 1.0));
+    d2d.fill_glow(w * 0.18, 0.0, w * 0.55, 150.0, rgba(132, 118, 255, 0.20));
+    d2d.fill_glow(w * 0.92, h, w * 0.5, 170.0, rgba(60, 160, 255, 0.12));
+    d2d.draw_text("Settings", 28.0, 14.0, 300.0, 34.0, TEXT_PRIMARY, &d2d.font_title, 0);
+    d2d.draw_text("Islet", w - 128.0, 14.0, 100.0, 34.0, TEXT_MUTED, &d2d.font_semibold, 2);
+    draw_settings_tab(d2d, cfg, data, Rect::new(24.0, 62.0, w - 48.0, h - 62.0 - 20.0), hits);
+}
+
 fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let gap = 12.0;
     let col_w = (b.w - gap) * 0.5;

@@ -95,7 +95,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         AppAudioSession { pid: 3, name: "Chrome".into(), volume: 0.3, muted: true },
     ];
     let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into() };
-    let update = crate::modules::updater::UpdateState { status: crate::modules::updater::UpStatus::Available("0.2.0".into()) };
+    let update = crate::modules::updater::UpdateState { status: crate::modules::updater::UpStatus::Available("0.1.5".into()) };
     let vu = |id: &str, name: &str, volume: f32, me: bool, sm: bool| crate::modules::discord::VoiceUser { id: id.into(), name: name.into(), volume, muted: false, self_mute: sm, self_deaf: false, is_me: me };
     let discord = DiscordVoiceState {
         discord_running: true,
@@ -104,13 +104,13 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         deafened: false,
         rpc: crate::modules::discord::RpcStatus::Ready,
         channel: Some("General".into()),
-        users: vec![vu("1", "Sathsara", 100.0, true, false), vu("2", "Kavindu", 100.0, false, false), vu("3", "Nimali", 150.0, false, true), vu("4", "Ravi", 60.0, false, false)],
+        users: vec![vu("1", "Alex", 100.0, true, false), vu("2", "Sam", 100.0, false, false), vu("3", "Jordan", 150.0, false, true), vu("4", "Riley", 60.0, false, false)],
         input_vol: 80.0,
         output_vol: 100.0,
     };
     let shortcuts = vec![AppShortcut { id: 1, name: "Terminal".into(), target: "wt.exe".into() }, AppShortcut { id: 2, name: "Notepad".into(), target: "notepad.exe".into() }];
     let shelf = vec![ShelfItem { path: "C:\\a.pdf".into(), name: "Quarterly report.pdf".into(), size_label: "2.4 MB".into() }, ShelfItem { path: "C:\\b.png".into(), name: "screenshot-2026-12-16.png".into(), size_label: "812 KB".into() }];
-    let clips = vec![ClipEntry { text: "https://github.com/Upr1s1ng/notch".into(), preview: "https://github.com/Upr1s1ng/notch".into() }, ClipEntry { text: "cargo build --release".into(), preview: "cargo build --release".into() }];
+    let clips = vec![ClipEntry { text: "https://github.com/Upr1s1ng/islet".into(), preview: "https://github.com/Upr1s1ng/islet".into() }, ClipEntry { text: "cargo build --release".into(), preview: "cargo build --release".into() }];
 
     // One-shot timer and stopwatch states, picked by snapshot name below.
     let quick_idle = TimerState::new_quick();
@@ -146,7 +146,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             lyrics: &lyrics,
             show_lyrics,
             src_vol: Some((0.72, false)),
-            dropdown: if name.contains("settings") { Some(0) } else { None },
+            dropdown: if name.contains("settings") && name != "settings_window" { Some(0) } else { None },
             prev_art: if name.contains("swap") { art_bmp.as_ref() } else { None },
             art_swap: if name.contains("swap") { 0.4 } else { 1.0 },
             prev_title: if name.contains("swap") { "Previous Song" } else { "" },
@@ -207,7 +207,11 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             let c = rgba((58.0 + 92.0 * t) as u8, (74.0 + 46.0 * t) as u8, (110.0 + 40.0 * t) as u8, 1.0);
             d2d.fill_rect(0.0, ch * t, cw, ch / bands as f32 + 1.0, c);
         }
-        draw_shell(&d2d, sm, cfg, &data, cw, &mut hits);
+        if name == "settings_window" {
+            crate::ui::shell::draw_settings_window(&d2d, cfg, &data, 668.0, 556.0, &mut hits);
+        } else {
+            draw_shell(&d2d, sm, cfg, &data, cw, &mut hits);
+        }
         let _ = d2d.end_draw();
         frame += 1;
         let path = format!("{dir}\\{frame:02}_{name}.png");
@@ -289,6 +293,11 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.hover_active = true;
         let t = if tab == ExpandedTab::Timer { &timer } else { &stopped };
         render(&format!("tab_{}", tab.label().to_lowercase()), &sm, &cfg, &media, t, true);
+    }
+
+    {
+        let sm = NotchStateMachine::new(&cfg);
+        render("settings_window", &sm, &cfg, &media, &stopped, true);
     }
 
     // Pill style expanded: glow must stay inside the rounded corners.

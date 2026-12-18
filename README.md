@@ -31,7 +31,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 </tr>
 <tr>
 <td><img src="docs/screenshots/command-bar.png" alt="Command bar"/><br/><b>Command bar</b> — maths, unit and currency conversion, timers, launching apps.</td>
-<td><img src="docs/screenshots/settings.png" alt="Settings"/><br/><b>Settings</b> — choose which tabs and Home widgets exist, how long alerts stay, island style.</td>
+<td><img src="docs/screenshots/settings.png" alt="Settings"/><br/><b>Settings</b> — its own window (gear icon or tray menu): choose which tabs and Home widgets exist, how long alerts stay, island style, Discord / Spotify links, updates.</td>
 </tr>
 </table>
 
@@ -86,7 +86,7 @@ Once linked, the **Discord** tab shows the voice channel you are in, who is in i
 
 **2. Give the IDs to Islet**
 
-1. In Islet open **Settings** (gear icon), find the **Discord** row and press **Connect**. Islet creates `%LOCALAPPDATA%\Islet\discord.json` and opens it in Notepad (plus the developer portal).
+1. In Islet open **Settings** (gear icon, or right-click the tray icon > Settings; it opens as its own window), find the **Discord** row and press **Connect**. Islet creates `%LOCALAPPDATA%\Islet\discord.json` and opens it in Notepad (plus the developer portal).
 2. Paste the two values between the quotes and save:
    ```json
    { "client_id": "123456789012345678", "client_secret": "your-secret-here" }

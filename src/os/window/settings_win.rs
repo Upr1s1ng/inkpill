@@ -1,0 +1,216 @@
+//! The standalone Settings window: the same settings page the island used to host, in a normal
+//! window of its own (own title bar, taskbar-less, dark). It draws with its own Direct2D target
+//! and routes clicks through `WindowInner::handle_action`, so every setting behaves the same.
+
+use super::*;
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, GetClientRect, IsWindow, WINDOW_EX_STYLE, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WM_SIZE, WM_TIMER, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+};
+
+/// Client size in DIPs.
+const SET_W: f32 = 668.0;
+const SET_H: f32 = 556.0;
+const TIMER_SETTINGS: usize = 77;
+
+impl WindowInner {
+    pub(super) fn open_settings_window(&mut self) {
+        unsafe {
+            if let Some(h) = self.settings_hwnd {
+                if IsWindow(Some(h)).as_bool() {
+                    let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
+                    let _ = SetForegroundWindow(h);
+                    return;
+                }
+                self.settings_hwnd = None;
+                self.settings_d2d = None;
+            }
+            let Ok(hinst) = GetModuleHandleW(None) else { return };
+            let class = w!("IsletSettingsWindow");
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(settings_wndproc),
+                hInstance: hinst.into(),
+                hIcon: self.tray_icon,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                lpszClassName: class,
+                ..Default::default()
+            };
+            RegisterClassExW(&wc);
+            let dpi = self.dpi.max(96.0);
+            let s = dpi / 96.0;
+            let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+            let mut rc = RECT { left: 0, top: 0, right: (SET_W * s) as i32, bottom: (SET_H * s) as i32 };
+            let _ = AdjustWindowRectExForDpi(&mut rc, style, false, WINDOW_EX_STYLE(0), dpi as u32);
+            let (ow, oh) = (rc.right - rc.left, rc.bottom - rc.top);
+            let m = self.mon_rect;
+            let x = m.left + ((m.right - m.left) - ow) / 2;
+            let y = (m.top + ((m.bottom - m.top) - oh) / 2).max(m.top);
+            let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Islet Settings"), style, x, y, ow, oh, None, None, Some(hinst.into()), None) else {
+                return;
+            };
+            let dark = 1i32;
+            let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(20), &dark as *const i32 as *const _, 4);
+            self.settings_hwnd = Some(h);
+            let dpi_w = GetDpiForWindow(h).max(96) as f32;
+            if let Ok(d) = D2dRenderer::new(h, (SET_W * dpi_w / 96.0) as u32, (SET_H * dpi_w / 96.0) as u32, dpi_w) {
+                self.settings_d2d = Some(d);
+            }
+            SetTimer(Some(h), TIMER_SETTINGS, 400, None);
+            let _ = ShowWindow(h, SW_SHOW);
+            let _ = SetForegroundWindow(h);
+            self.paint_settings();
+        }
+    }
+
+    pub(super) fn paint_settings(&mut self) {
+        let Some(h) = self.settings_hwnd else { return };
+        if self.settings_d2d.is_none() || unsafe { IsIconic(h).as_bool() } {
+            return;
+        }
+        let dc_state = self.discord.snapshot();
+        let sp_state = self.spotify.snapshot();
+        let up_state = self.updater.snapshot();
+        let data = ShellData {
+            anim_t: self.started.elapsed().as_secs_f32(),
+            media: &self.media_snap,
+            art: None,
+            shot: None,
+            lyrics: &self.lyrics_res,
+            show_lyrics: self.show_lyrics,
+            src_vol: None,
+            dropdown: self.dropdown,
+            prev_art: None,
+            art_swap: 1.0,
+            prev_title: "",
+            prev_artist: "",
+            swap: 1.0,
+            seek_preview: None,
+            master_vol: self.master_vol,
+            master_muted: self.master_muted,
+            brightness: self.bright_state,
+            app_sessions: &[],
+            discord: &dc_state,
+            spotify: &sp_state,
+            update: &up_state,
+            search_text: "",
+            task_input: "",
+            app_input: "",
+            focused_input: None,
+            task_filter: self.task_filter,
+            tasks: &[],
+            open_tasks: 0,
+            done_tasks: 0,
+            next_task: None,
+            timer: &self.timer,
+            quick: &self.quick,
+            stopwatch: &self.stopwatch,
+            focus_mode: self.focus_mode,
+            command: None,
+            accent: rgba(132, 118, 255, 1.0),
+            shortcuts: &[],
+            shelf: &[],
+            clips: &[],
+            water: &self.water.state,
+            power: None,
+            autostart: self.autostart,
+            scroll: 0,
+            scroll2: 0,
+            drag_active: false,
+            sensors: self.sensors,
+        };
+        let Some(d2d) = self.settings_d2d.as_ref() else { return };
+        d2d.begin_draw();
+        draw_settings_window(d2d, &self.cfg, &data, SET_W, SET_H, &mut self.settings_hits);
+        if let Err(true) = d2d.end_draw() {
+            if let Some(d) = self.settings_d2d.as_mut() {
+                d.recreate();
+            }
+        }
+    }
+
+    fn settings_resize(&mut self) {
+        let (Some(h), Some(d)) = (self.settings_hwnd, self.settings_d2d.as_ref()) else { return };
+        unsafe {
+            let mut rc = RECT::default();
+            if GetClientRect(h, &mut rc).is_ok() && rc.right > 0 && rc.bottom > 0 {
+                d.resize(rc.right as u32, rc.bottom as u32, GetDpiForWindow(h).max(96) as f32);
+            }
+        }
+    }
+
+    fn settings_dip(&self, lparam: LPARAM) -> (f32, f32) {
+        let s = self.settings_hwnd.map(|h| unsafe { GetDpiForWindow(h) }.max(96) as f32 / 96.0).unwrap_or(1.0);
+        (((lparam.0 & 0xFFFF) as i16) as f32 / s, (((lparam.0 >> 16) & 0xFFFF) as i16) as f32 / s)
+    }
+}
+
+unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
+            return LRESULT(0);
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        _ => {}
+    }
+    let rc = ACTIVE_WINDOW.with(|s| s.borrow().clone());
+    if let Some(rc) = rc {
+        if let Ok(mut w) = rc.try_borrow_mut() {
+            match msg {
+                WM_PAINT => {
+                    let mut ps = PAINTSTRUCT::default();
+                    BeginPaint(hwnd, &mut ps);
+                    w.paint_settings();
+                    let _ = EndPaint(hwnd, &ps);
+                    return LRESULT(0);
+                }
+                WM_SIZE => {
+                    w.settings_resize();
+                    w.paint_settings();
+                    return LRESULT(0);
+                }
+                WM_TIMER if wparam.0 == TIMER_SETTINGS => {
+                    w.paint_settings();
+                    return LRESULT(0);
+                }
+                WM_MOUSEMOVE => {
+                    let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                    let _ = TrackMouseEvent(&mut tme);
+                    w.settings_hits.mouse = Some(w.settings_dip(lparam));
+                    w.paint_settings();
+                    return LRESULT(0);
+                }
+                WM_MOUSELEAVE => {
+                    w.settings_hits.mouse = None;
+                    w.paint_settings();
+                    return LRESULT(0);
+                }
+                WM_LBUTTONUP => {
+                    let (px, py) = w.settings_dip(lparam);
+                    if let Some(act) = w.settings_hits.hit_test(px, py) {
+                        w.handle_action(act);
+                    }
+                    w.paint_settings();
+                    return LRESULT(0);
+                }
+                WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
+                    let _ = DestroyWindow(hwnd);
+                    return LRESULT(0);
+                }
+                WM_DESTROY => {
+                    let _ = KillTimer(Some(hwnd), TIMER_SETTINGS);
+                    w.settings_hwnd = None;
+                    w.settings_d2d = None;
+                    w.dropdown = None;
+                    return LRESULT(0);
+                }
+                _ => {}
+            }
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
