@@ -292,4 +292,4 @@ impl AppConfig {
 }
 
 /// Elements of the Home tab that can be switched off (bit = index into `AppConfig::home_hidden`).
-pub const HOME_ITEMS: [&str; 6] = ["Clock", "Week", "Tasks", "Water", "Focus", "Launch"];
+pub const HOME_ITEMS: [&str; 7] = ["Clock", "Week", "Tasks", "Water", "Focus", "Launch", "Player"];

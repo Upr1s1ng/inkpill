@@ -2,7 +2,11 @@
 name = "notch"
 version = "0.1.0"
 edition = "2021"
-description = "Lightweight native Windows 10/11 Dynamic Island notch in Pure Rust + Direct2D"
+description = "Lightweight native Windows 10/11 Dynamic Island notch in Pure Rust + Direct2D (built with AI assistance)"
+repository = "https://github.com/Upr1s1ng/notch"
+license = "MIT"
+readme = "README.md"
+keywords = ["windows", "dynamic-island", "notch", "direct2d", "overlay"]
 
 [dependencies]
 windows-numerics = "0.3"

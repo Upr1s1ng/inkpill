@@ -163,6 +163,7 @@ struct WindowInner {
     /// Line of the lyrics the island is currently sized for.
     ticker_idx: Option<usize>,
     /// Volume of the app playing the media (refreshed while the Music tab is open).
+    dropdown: Option<u8>,
     src_vol: Option<(f32, bool)>,
     src_vol_hold: Instant,
     glide: Option<Glide>,
@@ -368,6 +369,7 @@ impl NotchWindow {
             sensors: SensorUse::default(),
             missed: Vec::new(),
             ticker_idx: None,
+            dropdown: None,
             src_vol: None,
             src_vol_hold: Instant::now(),
             glide: None,
@@ -906,6 +908,7 @@ impl WindowInner {
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
             src_vol: self.src_vol,
+            dropdown: self.dropdown,
             prev_art: if art_swap < 1.0 { self.prev_art.as_ref() } else { None },
             art_swap,
             prev_title: &self.prev_title,
@@ -1261,6 +1264,10 @@ impl WindowInner {
     }
 
     fn handle_action(&mut self, act: UiAction) {
+        // Any click other than the dropdown's own button closes an open dropdown.
+        if !matches!(act, UiAction::ToggleDropdown(_)) {
+            self.dropdown = None;
+        }
         let cfg = self.cfg.clone();
         match act {
             UiAction::ToggleExpand => {
@@ -1344,6 +1351,9 @@ impl WindowInner {
             UiAction::StopwatchToggle => self.stopwatch.toggle(),
             UiAction::StopwatchLap => self.stopwatch.lap(),
             UiAction::StopwatchReset => self.stopwatch.reset(),
+            UiAction::ToggleDropdown(i) => {
+                self.dropdown = if self.dropdown == Some(i) { None } else { Some(i) };
+            }
             UiAction::DiscordSetup => self.discord.open_setup(),
             UiAction::DiscordMute => self.discord.toggle_mute(),
             UiAction::DiscordDeafen => self.discord.toggle_deafen(),

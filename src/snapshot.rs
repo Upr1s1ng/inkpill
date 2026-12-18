@@ -133,6 +133,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             lyrics: &lyrics,
             show_lyrics,
             src_vol: Some((0.72, false)),
+            dropdown: if name.contains("settings") { Some(0) } else { None },
             prev_art: if name.contains("swap") { art_bmp.as_ref() } else { None },
             art_swap: if name.contains("swap") { 0.4 } else { 1.0 },
             prev_title: if name.contains("swap") { "Previous Song" } else { "" },
@@ -297,7 +298,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
 
     // Home with the right column mostly switched off.
-    for (name, mask) in [("home_launch_only", 0b11110u8), ("home_week_launch", 0b11100u8)] {
+    for (name, mask) in [("home_launch_only", 0b11110u8), ("home_week_launch", 0b11100u8), ("home_player_only", 0b111110u8)] {
         let mut c2 = cfg.clone();
         c2.home_hidden = mask;
         let mut sm = NotchStateMachine::new(&c2);

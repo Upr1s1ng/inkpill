@@ -60,6 +60,7 @@ pub enum UiAction {
     ToggleTabVisible(usize),
     ToggleHomeItem(usize),
     DiscordSetup,
+    ToggleDropdown(u8),
     SetPeekStay(u64),
     TogglePrivacy,
     ToggleHideFullscreen,
@@ -212,6 +213,8 @@ pub struct ShellData<'a> {
     pub shot: Option<&'a ID2D1Bitmap>,
     pub lyrics: &'a LyricsResult,
     pub show_lyrics: bool,
+    /// Settings dropdown currently open (0 = alert duration).
+    pub dropdown: Option<u8>,
     /// (volume, muted) of the app playing the media, if known.
     pub src_vol: Option<(f32, bool)>,
     /// Outgoing cover while the new one fades in (`art_swap` 0..1).
@@ -1339,27 +1342,42 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
     let top = b.y + 46.0;
     let hgt = b.h - 46.0;
     let gap = 10.0;
-    let left = Rect::new(b.x, top, (b.w - gap) * 0.46, hgt);
-    let right = Rect::new(left.x + left.w + gap, top, b.w - left.w - gap, hgt);
+    let rings_on = [
+        show(2) && tab_on(ExpandedTab::Tasks),
+        show(3) && tab_on(ExpandedTab::Water),
+        show(4) && tab_on(ExpandedTab::Timer),
+    ];
+    let sec_on = [show(1), rings_on.iter().any(|v| *v), show(5)];
+    let n_on = sec_on.iter().filter(|v| **v).count();
+    // The two halves adapt: whichever is switched off hands its space to the other.
+    let (left_w, right_w) = match (show(6), n_on > 0) {
+        (true, true) => ((b.w - gap) * 0.46, b.w - (b.w - gap) * 0.46 - gap),
+        (true, false) => (b.w, 0.0),
+        (false, true) => (0.0, b.w),
+        (false, false) => (0.0, 0.0),
+    };
+    let left = Rect::new(b.x, top, left_w, hgt);
+    let right = Rect::new(if left_w > 0.0 { left.x + left.w + gap } else { b.x }, top, right_w, hgt);
 
     // ---- Left: now playing (cover bleeds in from the right edge), or the day ----
-    card(d2d, left);
-    if data.media.has_track() {
+    if left.w > 0.0 {
+        card(d2d, left);
+    }
+    if left.w <= 0.0 {
+    } else if data.media.has_track() {
         if let Some(bmp) = data.art {
-            let bw = (left.h * 1.25).min(left.w);
-            d2d.draw_bitmap_rounded(bmp, left.x + left.w - bw, left.y, bw, left.h, 20.0, 0.30);
-            if let Ok(g) = d2d.linear_gradient_xy((left.x + left.w - bw, 0.0), (left.x + left.w, 0.0), rgba(6, 7, 14, 1.0), rgba(6, 7, 14, 0.0)) {
-                let rr = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT {
-                    rect: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
-                        left: left.x + left.w - bw,
-                        top: left.y,
-                        right: left.x + left.w,
-                        bottom: left.y + left.h,
-                    },
-                    radiusX: 20.0,
-                    radiusY: 20.0,
-                };
-                unsafe { d2d.target.FillRoundedRectangle(&rr, &g) };
+            let bw = (left.h * 1.25).max(left.w * 0.4).min(left.w);
+            // Cover fades in from the left edge of its area: strips with rising opacity.
+            let n = 24;
+            for i in 0..n {
+                let t = (i as f32 + 0.5) / n as f32;
+                let a = 0.30 * t * t * (3.0 - 2.0 * t);
+                let x0 = left.x + left.w - bw;
+                let sx = (x0 + bw * i as f32 / n as f32).round();
+                let ex = (x0 + bw * (i + 1) as f32 / n as f32).round();
+                d2d.push_clip_aliased(sx, left.y, ex - sx, left.h);
+                d2d.draw_bitmap_rounded(bmp, left.x + left.w - bw, left.y, bw, left.h, 20.0, a);
+                d2d.pop_clip();
             }
             card(d2d, left);
         }
@@ -1408,14 +1426,7 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
     }
 
     // ---- Right column: week strip, gauges, quick launch (each can be switched off) ----
-    let rings_on = [
-        show(2) && tab_on(ExpandedTab::Tasks),
-        show(3) && tab_on(ExpandedTab::Water),
-        show(4) && tab_on(ExpandedTab::Timer),
-    ];
-    let sec_on = [show(1), rings_on.iter().any(|v| *v), show(5)];
     let base_h = [86.0_f32, 58.0, 0.0];
-    let n_on = sec_on.iter().filter(|v| **v).count();
     let mut heights = [0.0_f32; 3];
     let mut used = 0.0;
     for k in 0..3 {
@@ -1441,9 +1452,9 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
         Some(r)
     };
     let (rt, rg, rb) = (slot(0), slot(1), slot(2));
-    if n_on == 0 {
-        card(d2d, right);
-        d2d.draw_text("Nothing here — switch items on in Settings", right.x, right.y, right.w, right.h, TEXT_MUTED, &d2d.font_small, 1);
+    if n_on == 0 && left.w <= 0.0 {
+        card(d2d, Rect::new(b.x, top, b.w, hgt));
+        d2d.draw_text("Nothing here — switch items on in Settings", b.x, top, b.w, hgt, TEXT_MUTED, &d2d.font_small, 1);
     }
 
     if let Some(rt) = rt {
@@ -2269,8 +2280,15 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
     let ay = left.y + 6.0 + 6.0 * row_h + 10.0;
     d2d.draw_text("Alerts stay", lx, ay, 90.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
     let stays = [1250u64, 1875, 2500, 3750, 5000];
+    let stay_names = ["Quick  ·  0.5×", "Short  ·  0.75×", "Normal  ·  1×", "Long  ·  1.5×", "Max  ·  2×"];
     let cur_stay = stays.iter().position(|v| *v >= cfg.peek_duration_ms).unwrap_or(2);
-    segmented(d2d, hits, Rect::new(lx + 96.0, ay, lw - 96.0, 26.0), &["Quick", "Short", "Normal", "Long", "Max"], cur_stay, |i| UiAction::SetPeekStay(stays[i]));
+    let dd = Rect::new(lx + 96.0, ay, lw - 96.0, 28.0);
+    let open = data.dropdown == Some(0);
+    let hov = hits.hovered(dd);
+    glass(d2d, dd, 14.0, if hov || open { 1.9 } else { 1.2 });
+    d2d.draw_text(stay_names[cur_stay], dd.x + 14.0, dd.y, dd.w - 40.0, dd.h, TEXT_PRIMARY, &d2d.font_small, 0);
+    draw_icon_chevron_up(d2d, dd.x + dd.w - 16.0, dd.cy(), 4.0, TEXT_SECONDARY);
+    hits.push(dd, UiAction::ToggleDropdown(0));
     let rx = right.x + 14.0;
     let rw = right.w - 28.0;
     let rows2: [(&str, bool, UiAction); 4] = [
@@ -2327,6 +2345,25 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
     d2d.draw_text("Idle ring", rx, ry, 76.0, 26.0, TEXT_PRIMARY, &d2d.font_small, 0);
     segmented(d2d, hits, Rect::new(rx + 76.0, ry, rw - 76.0, 26.0), &["Water", "Tasks", "Off"], cfg.status_ring.min(2) as usize, |i| UiAction::SetStatusRing(i as u8));
     d2d.draw_text("Progress dial next to the clock on the idle island", rx, ry + 28.0, rw, 14.0, TEXT_MUTED, &d2d.font_tiny, 0);
+
+    // Open dropdown list floats above its button; drawn last so it wins hit-testing.
+    if data.dropdown == Some(0) {
+        let item_h = 30.0;
+        let lr = Rect::new(dd.x, dd.y - 6.0 - item_h * stays.len() as f32 - 8.0, dd.w, item_h * stays.len() as f32 + 8.0);
+        d2d.fill_round_rect(lr.x, lr.y, lr.w, lr.h, 14.0, rgba(18, 20, 30, 0.985));
+        d2d.draw_round_rect(lr.x, lr.y, lr.w, lr.h, 14.0, rgba(255, 255, 255, 0.18), 1.0);
+        for (i, name) in stay_names.iter().enumerate() {
+            let ir = Rect::new(lr.x + 4.0, lr.y + 4.0 + i as f32 * item_h, lr.w - 8.0, item_h);
+            let hov = hits.hovered(ir);
+            if i == cur_stay {
+                d2d.fill_round_rect(ir.x, ir.y + 1.0, ir.w, ir.h - 2.0, 10.0, rgba(255, 255, 255, 0.16));
+            } else if hov {
+                d2d.fill_round_rect(ir.x, ir.y + 1.0, ir.w, ir.h - 2.0, 10.0, rgba(255, 255, 255, 0.07));
+            }
+            d2d.draw_text(name, ir.x + 12.0, ir.y, ir.w - 16.0, ir.h, if i == cur_stay { TEXT_PRIMARY } else { TEXT_SECONDARY }, &d2d.font_small, 0);
+            hits.push(ir, UiAction::SetPeekStay(stays[i]));
+        }
+    }
 
     d2d.draw_text(
         &format!("Notch {}  ·  Ctrl+Alt+N open  ·  Ctrl+Alt+Space search  ·  Ctrl+Alt+D hide", env!("CARGO_PKG_VERSION")),

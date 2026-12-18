@@ -546,6 +546,14 @@ impl D2dRenderer {
         }
     }
 
+    /// Pixel-snapped clip: adjacent strips tile without anti-aliased seams.
+    pub fn push_clip_aliased(&self, x: f32, y: f32, w: f32, h: f32) {
+        let r = rect(x, y, w.max(1.0), h.max(1.0));
+        unsafe {
+            self.target.PushAxisAlignedClip(&r, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+    }
+
     pub fn push_clip(&self, x: f32, y: f32, w: f32, h: f32) {
         let r = rect(x, y, w.max(1.0), h.max(1.0));
         unsafe {
