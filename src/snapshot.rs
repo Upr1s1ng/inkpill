@@ -96,7 +96,18 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     ];
     let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into() };
     let update = crate::modules::updater::UpdateState { status: crate::modules::updater::UpStatus::Available("0.2.0".into()) };
-    let discord = DiscordVoiceState { discord_running: true, in_call: true, muted: false, deafened: false, rpc: crate::modules::discord::RpcStatus::Ready };
+    let vu = |id: &str, name: &str, volume: f32, me: bool, sm: bool| crate::modules::discord::VoiceUser { id: id.into(), name: name.into(), volume, muted: false, self_mute: sm, self_deaf: false, is_me: me };
+    let discord = DiscordVoiceState {
+        discord_running: true,
+        in_call: true,
+        muted: false,
+        deafened: false,
+        rpc: crate::modules::discord::RpcStatus::Ready,
+        channel: Some("General".into()),
+        users: vec![vu("1", "Sathsara", 100.0, true, false), vu("2", "Kavindu", 100.0, false, false), vu("3", "Nimali", 150.0, false, true), vu("4", "Ravi", 60.0, false, false)],
+        input_vol: 80.0,
+        output_vol: 100.0,
+    };
     let shortcuts = vec![AppShortcut { id: 1, name: "Terminal".into(), target: "wt.exe".into() }, AppShortcut { id: 2, name: "Notepad".into(), target: "notepad.exe".into() }];
     let shelf = vec![ShelfItem { path: "C:\\a.pdf".into(), name: "Quarterly report.pdf".into(), size_label: "2.4 MB".into() }, ShelfItem { path: "C:\\b.png".into(), name: "screenshot-2026-12-16.png".into(), size_label: "812 KB".into() }];
     let clips = vec![ClipEntry { text: "https://github.com/Upr1s1ng/notch".into(), preview: "https://github.com/Upr1s1ng/notch".into() }, ClipEntry { text: "cargo build --release".into(), preview: "cargo build --release".into() }];

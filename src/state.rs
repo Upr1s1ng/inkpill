@@ -41,12 +41,13 @@ pub enum ExpandedTab {
     Water,
     Shelf,
     HUD,
+    Discord,
     Settings,
 }
 
 impl ExpandedTab {
     /// Tabs shown in the header, in order (Settings lives behind the gear).
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Today,
         Self::Media,
         Self::Tasks,
@@ -54,6 +55,7 @@ impl ExpandedTab {
         Self::Water,
         Self::Shelf,
         Self::HUD,
+        Self::Discord,
     ];
 
     /// Tabs currently shown in the header (hidden ones come from `hidden_tabs`).
@@ -75,6 +77,7 @@ impl ExpandedTab {
             Self::Water => "Water",
             Self::Shelf => "Shelf",
             Self::HUD => "Controls",
+            Self::Discord => "Discord",
             Self::Settings => "Settings",
         }
     }

@@ -46,14 +46,79 @@ pub enum RpcStatus {
     Error(String),
 }
 
+/// Someone in the voice channel the user is connected to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VoiceUser {
+    pub id: String,
+    pub name: String,
+    /// Discord's per-user volume for this person, 0..=200 (100 = normal).
+    pub volume: f32,
+    /// Muted for the user only (not for the room).
+    pub muted: bool,
+    /// They muted / deafened themselves (or were server-muted).
+    pub self_mute: bool,
+    pub self_deaf: bool,
+    pub is_me: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DiscordVoiceState {
     pub discord_running: bool,
+    /// Heuristic: Discord holds an active microphone session (used before RPC is linked).
     pub in_call: bool,
     /// Real Discord state (read back over RPC).
     pub muted: bool,
     pub deafened: bool,
     pub rpc: RpcStatus,
+    /// Voice channel the user is in (`Some` as soon as RPC reports one).
+    pub channel: Option<String>,
+    pub users: Vec<VoiceUser>,
+    /// Discord's own mic (0..=100) and speaker (0..=200) volume sliders.
+    pub input_vol: f32,
+    pub output_vol: f32,
+}
+
+impl DiscordVoiceState {
+    /// In a voice call: from Discord itself once linked, else from the mic-session heuristic.
+    pub fn in_voice(&self) -> bool {
+        if self.rpc == RpcStatus::Ready {
+            self.channel.is_some()
+        } else {
+            self.in_call
+        }
+    }
+}
+
+/// Parses a `GET_SELECTED_VOICE_CHANNEL` reply: channel name and everyone connected to it.
+fn parse_channel(v: &JsonVal, my_id: &str) -> (Option<String>, Vec<VoiceUser>) {
+    let Some(d) = jget(v, "data") else { return (None, Vec::new()) };
+    if jget(d, "id").and_then(JsonVal::as_str).is_none() {
+        return (None, Vec::new());
+    }
+    let name = jget(d, "name").and_then(JsonVal::as_str).map(str::trim).filter(|n| !n.is_empty());
+    let mut users = Vec::new();
+    if let Some(JsonVal::Arr(list)) = jget(d, "voice_states") {
+        for e in list {
+            let Some(u) = jget(e, "user") else { continue };
+            let Some(id) = jget(u, "id").and_then(JsonVal::as_str) else { continue };
+            let pick = |o: &JsonVal, k: &str| jget(o, k).and_then(JsonVal::as_str).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+            let name = pick(e, "nick").or_else(|| pick(u, "global_name")).or_else(|| pick(u, "username")).unwrap_or_else(|| "Unknown".into());
+            let vs = jget(e, "voice_state");
+            let flag = |k: &str| vs.and_then(|o| jget(o, k)).and_then(JsonVal::as_bool).unwrap_or(false);
+            users.push(VoiceUser {
+                id: id.to_string(),
+                name,
+                volume: jget(e, "volume").and_then(JsonVal::as_f64).unwrap_or(100.0) as f32,
+                muted: jget(e, "mute").and_then(JsonVal::as_bool).unwrap_or(false),
+                self_mute: flag("self_mute") || flag("mute"),
+                self_deaf: flag("self_deaf") || flag("deaf"),
+                is_me: id == my_id,
+            });
+        }
+    }
+    users.sort_by(|a, b| b.is_me.cmp(&a.is_me).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    let title = name.map(str::to_string).unwrap_or_else(|| "Private call".into());
+    (Some(title), users)
 }
 
 /// PIDs of all running Discord processes (stable, PTB, Canary).
@@ -274,6 +339,8 @@ fn read_frame(f: &mut File) -> std::io::Result<(u32, String)> {
 struct Rpc {
     f: File,
     nonce: u64,
+    /// The pipe broke or Discord closed it: the session must end (a mere rejected command must not).
+    dead: bool,
 }
 
 impl Rpc {
@@ -282,11 +349,23 @@ impl Rpc {
         self.nonce += 1;
         let n = format!("n{}", self.nonce);
         let msg = format!("{{\"cmd\":\"{cmd}\",\"args\":{args},\"nonce\":\"{n}\"}}");
-        write_frame(&mut self.f, 1, &msg).map_err(|e| e.to_string())?;
+        if let Err(e) = write_frame(&mut self.f, 1, &msg) {
+            self.dead = true;
+            return Err(e.to_string());
+        }
         loop {
-            let (op, body) = read_frame(&mut self.f).map_err(|e| e.to_string())?;
+            let (op, body) = match read_frame(&mut self.f) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.dead = true;
+                    return Err(e.to_string());
+                }
+            };
             match op {
-                2 => return Err(close_reason(&body)),
+                2 => {
+                    self.dead = true;
+                    return Err(close_reason(&body));
+                }
                 3 => {
                     let _ = write_frame(&mut self.f, 4, &body);
                 }
@@ -320,6 +399,36 @@ fn open_pipe() -> Option<File> {
 enum Cmd {
     Mute,
     Deafen,
+    Leave,
+    UserVolume(String, f32),
+    UserMute(String, bool),
+    InputVol(f32),
+    OutputVol(f32),
+}
+
+impl Cmd {
+    /// Commands that only matter in their latest form (slider drags): later ones replace earlier.
+    fn key(&self) -> Option<String> {
+        match self {
+            Cmd::UserVolume(id, _) => Some(format!("uv{id}")),
+            Cmd::UserMute(id, _) => Some(format!("um{id}")),
+            Cmd::InputVol(_) => Some("in".into()),
+            Cmd::OutputVol(_) => Some("out".into()),
+            _ => None,
+        }
+    }
+}
+
+/// Drops superseded slider commands, keeping order otherwise.
+fn coalesce(cmds: Vec<Cmd>) -> Vec<Cmd> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<Cmd> = cmds
+        .into_iter()
+        .rev()
+        .filter(|c| c.key().map(|k| seen.insert(k)).unwrap_or(true))
+        .collect();
+    out.reverse();
+    out
 }
 
 /// One connection's lifetime: handshake, authorize if needed, then poll/command until it breaks.
@@ -329,17 +438,19 @@ fn session(
     st: &Arc<Mutex<DiscordVoiceState>>,
     rx: &std::sync::mpsc::Receiver<Cmd>,
     stop: &AtomicBool,
+    reset: &AtomicBool,
 ) -> Result<(), String> {
     let set_rpc = |r: RpcStatus| {
         if let Ok(mut g) = st.lock() {
             g.rpc = r;
         }
     };
+    reset.store(false, Ordering::Relaxed);
     let Some(f) = open_pipe() else {
         set_rpc(RpcStatus::Offline);
         return Ok(());
     };
-    let mut rpc = Rpc { f, nonce: 0 };
+    let mut rpc = Rpc { f, nonce: 0, dead: false };
     write_frame(&mut rpc.f, 0, &format!("{{\"v\":1,\"client_id\":\"{id}\"}}")).map_err(|e| e.to_string())?;
     // READY (or a CLOSE explaining why not, e.g. an invalid client id).
     loop {
@@ -362,9 +473,14 @@ fn session(
             }
         }
     }
+    let user_id = |v: &JsonVal| jget(v, "data").and_then(|d| jget(d, "user")).and_then(|u| jget(u, "id")).and_then(JsonVal::as_str).unwrap_or("").to_string();
+    let mut my_id = String::new();
     let mut authed = false;
     if let Some(t) = &token {
-        authed = rpc.call("AUTHENTICATE", &format!("{{\"access_token\":\"{}\"}}", t.access)).is_ok();
+        if let Ok(v) = rpc.call("AUTHENTICATE", &format!("{{\"access_token\":\"{}\"}}", t.access)) {
+            my_id = user_id(&v);
+            authed = true;
+        }
     }
     if !authed {
         set_rpc(RpcStatus::Authorizing);
@@ -372,7 +488,7 @@ fn session(
         let code = jget(&resp, "data").and_then(|d| jget(d, "code")).and_then(JsonVal::as_str).ok_or("no authorization code")?.to_string();
         let t = token_request(id, secret, "authorization_code", "code", &code)?;
         save_token(&t);
-        rpc.call("AUTHENTICATE", &format!("{{\"access_token\":\"{}\"}}", t.access))?;
+        my_id = user_id(&rpc.call("AUTHENTICATE", &format!("{{\"access_token\":\"{}\"}}", t.access))?);
     }
     set_rpc(RpcStatus::Ready);
 
@@ -385,28 +501,65 @@ fn session(
                 if let Some(JsonVal::Bool(b)) = jget(d, "deaf") {
                     g.deafened = *b;
                 }
+                if let Some(x) = jget(d, "input").and_then(|i| jget(i, "volume")).and_then(JsonVal::as_f64) {
+                    g.input_vol = x as f32;
+                }
+                if let Some(x) = jget(d, "output").and_then(|i| jget(i, "volume")).and_then(JsonVal::as_f64) {
+                    g.output_vol = x as f32;
+                }
             }
         }
     };
-    let v = rpc.call("GET_VOICE_SETTINGS", "{}")?;
-    apply(&v);
+    // Voice settings plus the channel and its people. A rejected channel query (no call, or a
+    // scope Discord withheld) just means "nobody to show"; only a broken pipe ends the session.
+    let refresh = |rpc: &mut Rpc| -> Result<(), String> {
+        let v = rpc.call("GET_VOICE_SETTINGS", "{}")?;
+        apply(&v);
+        let (channel, users) = match rpc.call("GET_SELECTED_VOICE_CHANNEL", "{}") {
+            Ok(v) => parse_channel(&v, &my_id),
+            Err(e) if rpc.dead => return Err(e),
+            Err(_) => (None, Vec::new()),
+        };
+        if let Ok(mut g) = st.lock() {
+            g.channel = channel;
+            g.users = users;
+        }
+        Ok(())
+    };
+    refresh(&mut rpc)?;
     while !stop.load(Ordering::Relaxed) {
+        if reset.swap(false, Ordering::Relaxed) {
+            return Ok(());
+        }
         match rx.recv_timeout(Duration::from_millis(700)) {
-            Ok(cmd) => {
-                let (m, d) = st.lock().map(|g| (g.muted, g.deafened)).unwrap_or((false, false));
-                let args = match cmd {
-                    // Undeafening also restores the mic, matching Discord's own button.
-                    Cmd::Mute if d && m => "{\"mute\":false,\"deaf\":false}".to_string(),
-                    Cmd::Mute => format!("{{\"mute\":{}}}", !m),
-                    Cmd::Deafen => format!("{{\"deaf\":{}}}", !d),
-                };
-                let v = rpc.call("SET_VOICE_SETTINGS", &args)?;
-                apply(&v);
+            Ok(first) => {
+                let mut batch = vec![first];
+                while let Ok(c) = rx.try_recv() {
+                    batch.push(c);
+                }
+                for cmd in coalesce(batch) {
+                    let (m, d) = st.lock().map(|g| (g.muted, g.deafened)).unwrap_or((false, false));
+                    let (name, args) = match &cmd {
+                        // Undeafening also restores the mic, matching Discord's own button.
+                        Cmd::Mute if d && m => ("SET_VOICE_SETTINGS", "{\"mute\":false,\"deaf\":false}".to_string()),
+                        Cmd::Mute => ("SET_VOICE_SETTINGS", format!("{{\"mute\":{}}}", !m)),
+                        Cmd::Deafen => ("SET_VOICE_SETTINGS", format!("{{\"deaf\":{}}}", !d)),
+                        Cmd::Leave => ("SELECT_VOICE_CHANNEL", "{\"channel_id\":null,\"force\":true}".to_string()),
+                        Cmd::UserVolume(id, v) => ("SET_USER_VOICE_SETTINGS", format!("{{\"user_id\":\"{id}\",\"volume\":{}}}", v.round() as i32)),
+                        Cmd::UserMute(id, b) => ("SET_USER_VOICE_SETTINGS", format!("{{\"user_id\":\"{id}\",\"mute\":{b}}}")),
+                        Cmd::InputVol(v) => ("SET_VOICE_SETTINGS", format!("{{\"input\":{{\"volume\":{}}}}}", v.round() as i32)),
+                        Cmd::OutputVol(v) => ("SET_VOICE_SETTINGS", format!("{{\"output\":{{\"volume\":{}}}}}", v.round() as i32)),
+                    };
+                    match rpc.call(name, &args) {
+                        Ok(v) if name == "SET_VOICE_SETTINGS" => apply(&v),
+                        Ok(_) => {}
+                        Err(e) if rpc.dead => return Err(e),
+                        Err(_) => {}
+                    }
+                }
+                refresh(&mut rpc)?;
             }
-            Err(RecvTimeoutError::Timeout) => {
-                let v = rpc.call("GET_VOICE_SETTINGS", "{}")?;
-                apply(&v);
-            }
+            Err(RecvTimeoutError::Timeout) => refresh(&mut rpc)?,
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
@@ -416,6 +569,7 @@ fn session(
 pub struct DiscordController {
     pub state: Arc<Mutex<DiscordVoiceState>>,
     stop_flag: Arc<AtomicBool>,
+    reset_flag: Arc<AtomicBool>,
     tx: Mutex<Option<Sender<Cmd>>>,
     rx: Mutex<Option<std::sync::mpsc::Receiver<Cmd>>>,
 }
@@ -426,6 +580,7 @@ impl DiscordController {
         Self {
             state: Arc::new(Mutex::new(DiscordVoiceState::default())),
             stop_flag: Arc::new(AtomicBool::new(false)),
+            reset_flag: Arc::new(AtomicBool::new(false)),
             tx: Mutex::new(Some(tx)),
             rx: Mutex::new(Some(rx)),
         }
@@ -459,6 +614,7 @@ impl DiscordController {
         let Some(rx) = self.rx.lock().ok().and_then(|mut g| g.take()) else { return };
         let st = self.state.clone();
         let stop = self.stop_flag.clone();
+        let reset = self.reset_flag.clone();
         std::thread::Builder::new()
             .name("notch-discord-rpc".into())
             .spawn(move || {
@@ -470,7 +626,7 @@ impl DiscordController {
                         std::thread::sleep(Duration::from_secs(2));
                         continue;
                     };
-                    match session(&id, &secret, &st, &rx, &stop) {
+                    match session(&id, &secret, &st, &rx, &stop, &reset) {
                         Ok(()) => {}
                         Err(e) => {
                             if let Ok(mut g) = st.lock() {
@@ -506,6 +662,59 @@ impl DiscordController {
 
     pub fn toggle_deafen(&self) {
         self.send(Cmd::Deafen);
+    }
+
+    pub fn leave_call(&self) {
+        self.send(Cmd::Leave);
+    }
+
+    /// Discord's per-user volume, 0..=200.
+    pub fn set_user_volume(&self, id: &str, vol: f32) {
+        self.send(Cmd::UserVolume(id.to_string(), vol.clamp(0.0, 200.0)));
+        if let Ok(mut g) = self.state.lock() {
+            if let Some(u) = g.users.iter_mut().find(|u| u.id == id) {
+                u.volume = vol.clamp(0.0, 200.0);
+            }
+        }
+    }
+
+    pub fn set_user_muted(&self, id: &str, mute: bool) {
+        self.send(Cmd::UserMute(id.to_string(), mute));
+        if let Ok(mut g) = self.state.lock() {
+            if let Some(u) = g.users.iter_mut().find(|u| u.id == id) {
+                u.muted = mute;
+            }
+        }
+    }
+
+    /// Discord's own microphone volume, 0..=100.
+    pub fn set_input_volume(&self, vol: f32) {
+        let v = vol.clamp(0.0, 100.0);
+        self.send(Cmd::InputVol(v));
+        if let Ok(mut g) = self.state.lock() {
+            g.input_vol = v;
+        }
+    }
+
+    /// Discord's own speaker volume, 0..=200.
+    pub fn set_output_volume(&self, vol: f32) {
+        let v = vol.clamp(0.0, 200.0);
+        self.send(Cmd::OutputVol(v));
+        if let Ok(mut g) = self.state.lock() {
+            g.output_vol = v;
+        }
+    }
+
+    /// Forgets the stored authorization and the app credentials; setup starts over.
+    pub fn unlink(&self) {
+        let _ = fs::remove_file(token_path());
+        let _ = fs::remove_file(setup_path());
+        self.reset_flag.store(true, Ordering::Relaxed);
+        if let Ok(mut g) = self.state.lock() {
+            g.rpc = RpcStatus::NeedsSetup;
+            g.channel = None;
+            g.users.clear();
+        }
     }
 
     /// Opens the Discord developer portal and the credentials file.

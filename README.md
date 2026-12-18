@@ -23,7 +23,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 <table>
 <tr>
 <td width="50%"><img src="docs/screenshots/music.png" alt="Music tab"/><br/><b>Music</b> — album art, seek, per-app volume (Spotify's own mixer slider), and karaoke lyrics that light up as they're sung.</td>
-<td width="50%"><img src="docs/screenshots/controls.png" alt="Controls tab"/><br/><b>Controls</b> — master volume, brightness (laptop panels and DDC/CI monitors), per-app mixer, Discord mute/deafen.</td>
+<td width="50%"><img src="docs/screenshots/controls.png" alt="Controls tab"/><br/><b>Controls</b> — master volume, brightness (laptop panels and DDC/CI monitors), per-app mixer.</td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/command-bar.png" alt="Command bar"/><br/><b>Command bar</b> — maths, unit and currency conversion, timers, launching apps.</td>
@@ -63,39 +63,74 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 
 ## Optional setup
 
-### Discord mute / deafen (no keybinds)
+Everything works out of the box except two optional links, which need a free app of **your own** (Discord and Spotify both require one for remote control, and a shared app would hit their per-app limits). Each is a one-time, five-minute job, and nothing leaves your PC except calls to Discord / Spotify themselves.
 
-Notch talks to the Discord desktop app over its local RPC pipe, so the buttons are *real* Discord mute/deafen and always show Discord's actual state. This needs a free Discord application of your own (Discord requires one for any RPC access):
+### Link Discord (mute, deafen, call info, per-person volume)
 
-1. In Notch open **Controls** and click **Set up controls** in the Discord bar. It opens the [Discord developer portal](https://discord.com/developers/applications) and `%LOCALAPPDATA%\Notch\discord.json`.
-2. In the portal: **New Application** → name it "Notch". Under **OAuth2 → Redirects** add `http://localhost` and save.
-3. Copy the **Client ID**, click **Reset Secret** and copy the **Client Secret** into `discord.json`:
+<img src="docs/screenshots/discord.png" alt="Discord tab" width="560"/>
+
+Once linked, the **Discord** tab shows the voice channel you are in, who is in it, lets you **Mute / Deafen / Leave**, move your own **Mic** and **Speakers** sliders, and set **each person's volume** (and mute them) just for you. It talks to the Discord desktop app over its local RPC pipe, so every control is the real Discord one and the state shown is Discord's own.
+
+**1. Create the Discord application**
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and sign in.
+2. Click **New Application**, name it `Notch`, accept the terms, **Create**.
+3. In the left menu open **OAuth2**.
+4. Under **Redirects** click **Add Redirect**, type exactly `http://localhost` and press **Save Changes**.
+5. On the same page copy the **Client ID** (a long number, 17+ digits).
+6. Click **Reset Secret**, confirm, and copy the **Client Secret** (shown only once).
+
+**2. Give the IDs to Notch**
+
+1. In Notch open **Settings** (gear icon), find the **Discord** row and press **Connect**. Notch creates `%LOCALAPPDATA%\Notch\discord.json` and opens it in Notepad (plus the developer portal).
+2. Paste the two values between the quotes and save:
    ```json
-   { "client_id": "123…", "client_secret": "abc…" }
+   { "client_id": "123456789012345678", "client_secret": "your-secret-here" }
    ```
-4. Save the file and keep Discord running. No restart needed: Notch picks it up within a couple of seconds. Click **Authorize** in the prompt Discord shows (once).
+3. Keep the Discord **desktop app** running. Within a couple of seconds Discord shows an **Authorize** popup: click it (once).
+4. Open Notch's **Discord** tab. Done. The Settings row now says **Linked**; **Unlink** removes the saved token and IDs.
 
-Why your own app? Discord only allows its voice-control scopes for approved apps or for people listed as testers of the app, so a shared app can't work for everyone. Your own app is free, private to you and takes about two minutes.
+Only you (the app's owner) can authorize it, which is exactly what you want. Discord only grants these voice scopes to the app owner or to people added under *App Testers* in the portal, which is why a shared app cannot work for everyone.
 
-Troubleshooting: the Client ID is the long number (15+ digits) on the OAuth2 page, not the secret. If the Authorize popup never appears, check that the redirect is exactly `http://localhost` and that the Discord desktop app (not the browser) is running.
+Troubleshooting:
 
-The secret and token stay on your PC (`%LOCALAPPDATA%\Notch`). Nothing is sent anywhere but Discord.
+| Symptom | Fix |
+| --- | --- |
+| Row says *Redirect mismatch* | The redirect must be exactly `http://localhost` (OAuth2 > Redirects), saved. |
+| *Invalid Client ID* | You pasted the secret or a wrong number: the Client ID is the long number on the OAuth2 page. |
+| No Authorize popup | Use the Discord **desktop** app (not the browser) and make sure it is running; wait a few seconds. |
+| Tab shows *Not in a call* while you are in one | Join/rejoin the channel once after linking; it refreshes every second or so. |
+| Per-person sliders do nothing | They affect only what you hear, and need the link above to be authorized with the voice scopes (press **Unlink** then redo step 2.3). |
 
-To keep the Discord bar on the Home tab, switch on **Settings → Discord controls on Home**.
+The secret and token stay in `%LOCALAPPDATA%\Notch`. The Home tab can show a small mute/deafen card too (**Settings > Discord controls on Home**).
 
-### Spotify's own volume slider
+### Link Spotify (the real in-app volume slider)
 
-Windows only exposes Spotify's *mixer* volume, which is not the slider inside the Spotify app. To read and move the in-app slider, Notch uses the Spotify Web API. One-time setup (needs Spotify Premium, which Spotify requires for remote volume control):
+Windows only exposes Spotify's *mixer* volume, which is not the slider inside the Spotify app. To read and move the in-app slider Notch uses the Spotify Web API. This needs **Spotify Premium** (Spotify only allows remote volume control for Premium accounts, and new developer apps require it too).
 
-1. In Notch open **Settings → Spotify volume** and press **Connect**. The [Spotify dashboard](https://developer.spotify.com/dashboard/create) opens and the redirect URI is copied to your clipboard.
-2. Create an app (any name), paste the redirect URI `http://127.0.0.1:43821/callback`, tick **Web API**, save.
-3. Open the app's **Settings**, copy the **Client ID** and press **Connect** in Notch again. It picks the ID up from the clipboard.
-4. Approve in the browser tab that opens. Done: the Music tab slider now shows and drives Spotify's in-app volume.
+**1. Create the Spotify app**
 
-Uses Authorization Code + PKCE, so there is no secret. The Client ID and refresh token stay in `%LOCALAPPDATA%\Notch`. **Unlink** removes both. Other players keep using the Windows mixer slider.
+1. Open the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and log in with the account you listen with.
+2. Click **Create app**.
+3. **App name** and **App description**: anything (e.g. `Notch`).
+4. **Redirect URIs**: add exactly `http://127.0.0.1:43821/callback` and click **Add** (Notch copies this for you in step 2 below).
+5. Under *Which API/SDKs are you planning to use?* tick **Web API**, accept the terms, **Save**.
+6. Open the app, then **Settings**, and copy the **Client ID**. (No secret is needed: Notch uses the PKCE flow.)
 
-### Spotify's own volume
-The Music tab's slider changes the **Windows mixer volume** of the playing app. Spotify also has an internal slider the OS can't see, so for exact 0–100 behaviour set Spotify's own slider to maximum once (focus Spotify, `Ctrl+Shift+Up`).
+**2. Link it in Notch**
+
+1. Open **Settings > Spotify volume** and press **Connect**. The first press opens the dashboard and copies the redirect URI to your clipboard.
+2. After creating the app, **copy the Client ID** and press **Connect** again. Notch reads it from the clipboard.
+3. A browser tab opens: click **Agree**. The row says **Linked**.
+4. Play something in Spotify: the Music tab slider now shows and drives Spotify's in-app volume. Other players keep using the Windows mixer slider.
+
+Troubleshooting: *Port 43821 is busy* means another program holds that port (close it and retry); *INVALID_CLIENT / redirect* means the redirect URI in the dashboard is not exactly the one above. **Unlink** removes the saved Client ID and tokens (`%LOCALAPPDATA%\Notch\spotify*.json`).
+
+Without linking, the Music slider changes the Windows mixer volume of Spotify; set Spotify's own slider to maximum once (focus Spotify, `Ctrl+Shift+Up`) for exact 0-100 behaviour.
+
+### Using Notch in games
+
+By default Notch stays on top of borderless / windowed-fullscreen games so you can use it mid-game, and it never takes keyboard focus. If you would rather it disappear while a fullscreen app runs, switch on **Settings > Hide in fullscreen apps**. (Games in true *exclusive* fullscreen can draw over any overlay; switch them to *borderless* / *windowed fullscreen* to keep Notch visible.)
 
 ## Customise everything
 
@@ -141,6 +176,7 @@ Notch has no telemetry and no account. It makes these requests, only when the fe
 | Update check | `api.github.com`, `github.com` | nothing but the request itself (latest release of this repo) |
 | Currency conversion | `api.frankfurter.dev` | the currency codes you typed |
 | Discord control | `discord.com` (token exchange), local pipe | your own app's client id/secret |
+| Spotify volume | `accounts.spotify.com`, `api.spotify.com` | your own app's client id, PKCE tokens |
 
 Clipboard history skips password managers, files on the shelf are links (never copied), and the island can be hidden from screen capture.
 

@@ -88,7 +88,7 @@ use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, FocusMode, NotchState, NotchStateMachine, PeekKind};
 use crate::ui::theme::rgba;
 use crate::ui::shell::{
-    draw_shell, expanded_height_for, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_SEEK, SLIDER_SRC,
+    draw_shell, expanded_height_for, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_DC_IN, SLIDER_DC_OUT, SLIDER_DC_USER, SLIDER_SEEK, SLIDER_SRC,
     SLIDER_VOLUME,
 };
 
@@ -511,7 +511,7 @@ impl WindowInner {
     fn canvas_dip(&self) -> (f32, f32) {
         (
             self.cfg.expanded_width + CANVAS_PAD_W,
-            self.cfg.expanded_height + 172.0 + self.cfg.top_margin_px + CANVAS_PAD_H,
+            self.cfg.expanded_height + 216.0 + self.cfg.top_margin_px + CANVAS_PAD_H,
         )
     }
 
@@ -1219,6 +1219,14 @@ impl WindowInner {
                 self.src_vol = Some((ratio, false));
                 self.src_vol_hold = Instant::now() + Duration::from_millis(500);
             }
+            SLIDER_DC_IN => self.discord.set_input_volume(ratio * 100.0),
+            SLIDER_DC_OUT => self.discord.set_output_volume(ratio * 200.0),
+            SLIDER_DC_USER => {
+                let users = self.discord.snapshot().users;
+                if let Some(u) = users.get(id as usize) {
+                    self.discord.set_user_volume(&u.id, ratio * 200.0);
+                }
+            }
             SLIDER_APP => {
                 self.audio.set_app_volume(id, ratio);
                 if let Some(s) = self.app_sessions.iter_mut().find(|s| s.pid == id) {
@@ -1415,6 +1423,13 @@ impl WindowInner {
             }
             UiAction::DiscordMute => self.discord.toggle_mute(),
             UiAction::DiscordDeafen => self.discord.toggle_deafen(),
+            UiAction::DiscordLeave => self.discord.leave_call(),
+            UiAction::DiscordUnlink => self.discord.unlink(),
+            UiAction::DiscordMuteUser(i) => {
+                if let Some(u) = self.discord.snapshot().users.get(i as usize) {
+                    self.discord.set_user_muted(&u.id, !u.muted);
+                }
+            }
             UiAction::MediaTogglePlay => {
                 self.media.send(MediaCmd::TogglePlay);
                 // Optimistic UI; the worker confirms shortly after.
@@ -1575,7 +1590,7 @@ impl WindowInner {
                 self.update_live_width();
             }
         }
-        if self.visible && self.slow_ticks.is_multiple_of(5) {
+        if self.visible {
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
@@ -2062,6 +2077,10 @@ unsafe extern "system" fn win_event_proc(
         if let Some(rc) = slot.borrow().as_ref() {
             if let Ok(mut w) = rc.try_borrow_mut() {
                 w.check_fullscreen();
+                if w.visible {
+                    // A game taking the foreground can push us below it: climb back on top.
+                    let _ = SetWindowPos(w.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
             }
         }
     });
@@ -2359,6 +2378,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     SLIDER_VOLUME => w.master_vol,
                     SLIDER_BRIGHTNESS => w.bright_state.level,
                     SLIDER_SRC => w.src_vol.map(|v| v.0).unwrap_or(0.5),
+                    SLIDER_DC_IN => w.discord.snapshot().input_vol / 100.0,
+                    SLIDER_DC_OUT => w.discord.snapshot().output_vol / 200.0,
+                    SLIDER_DC_USER => w.discord.snapshot().users.get(id as usize).map(|u| u.volume / 200.0).unwrap_or(0.5),
                     _ => w.app_sessions.iter().find(|s| s.pid == id).map(|s| s.volume).unwrap_or(0.5),
                 };
                 w.apply_slider(kind, id, cur + step as f32 * 0.04, true);
