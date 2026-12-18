@@ -61,7 +61,6 @@ pub enum UiAction {
     ToggleHideFullscreen,
     ToggleAutostart,
     ToggleHud,
-    ToggleMediaPeek,
     ToggleDownloadAlerts,
     /// Opens / reveals the most recent finished download.
     OpenDownload,
@@ -206,6 +205,13 @@ pub struct ShellData<'a> {
     pub shot: Option<&'a ID2D1Bitmap>,
     pub lyrics: &'a LyricsResult,
     pub show_lyrics: bool,
+    /// Outgoing cover while the new one fades in (`art_swap` 0..1).
+    pub prev_art: Option<&'a ID2D1Bitmap>,
+    pub art_swap: f32,
+    /// Outgoing title / artist while the new text slides in (`swap` 0..1, 1 = settled).
+    pub prev_title: &'a str,
+    pub prev_artist: &'a str,
+    pub swap: f32,
     pub seek_preview: Option<f32>,
     pub master_vol: f32,
     pub master_muted: bool,
@@ -263,6 +269,49 @@ fn clock_hhmm() -> String {
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+/// Compact music tab (cover + transport), plus a lyrics drawer when toggled on.
+const MUSIC_H: f32 = 204.0;
+const LYRICS_DRAWER_H: f32 = 98.0;
+
+/// How tall the expanded panel wants to be for a tab. Music hugs its content.
+pub fn expanded_height_for(cfg: &AppConfig, tab: ExpandedTab, has_session: bool, lyrics_on: bool) -> f32 {
+    match tab {
+        ExpandedTab::Media if has_session => MUSIC_H + if lyrics_on { LYRICS_DRAWER_H + 10.0 } else { 0.0 },
+        ExpandedTab::Media => 220.0,
+        _ => cfg.expanded_height,
+    }
+}
+
+/// Text that swaps with the previous string: old slides up and fades, new rises in.
+fn draw_swap_text(
+    d2d: &D2dRenderer,
+    data: &ShellData<'_>,
+    cur: &str,
+    prev: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    color: D2D1_COLOR_F,
+    fmt: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
+    align: u8,
+) {
+    if data.swap >= 1.0 || prev.is_empty() {
+        d2d.draw_text(cur, x, y, w, h, color, fmt, align);
+        return;
+    }
+    let e = ease_out(data.swap);
+    let travel = h * 0.6;
+    d2d.push_clip(x - 2.0, y, w + 4.0, h);
+    d2d.draw_text(prev, x, y - travel * e, w, h, with_alpha(color, color.a * (1.0 - e)), fmt, align);
+    d2d.draw_text(cur, x, y + travel * (1.0 - e), w, h, with_alpha(color, color.a * e), fmt, align);
+    d2d.pop_clip();
 }
 
 // ============================================================================
@@ -450,7 +499,13 @@ fn draw_eq_bars(d2d: &D2dRenderer, x: f32, cy: f32, n: usize, bw: f32, gap: f32,
 
 fn draw_art(d2d: &D2dRenderer, data: &ShellData<'_>, r: Rect, rad: f32) {
     if let Some(bmp) = data.art {
-        d2d.draw_bitmap_rounded(bmp, r.x, r.y, r.w, r.h, rad, 1.0);
+        match (data.prev_art, data.art_swap < 1.0) {
+            (Some(prev), true) => {
+                d2d.draw_bitmap_rounded(prev, r.x, r.y, r.w, r.h, rad, 1.0);
+                d2d.draw_bitmap_rounded(bmp, r.x, r.y, r.w, r.h, rad, ease(data.art_swap));
+            }
+            _ => d2d.draw_bitmap_rounded(bmp, r.x, r.y, r.w, r.h, rad, 1.0),
+        }
     } else {
         let acc = data.accent();
         if let Ok(g) = d2d.linear_gradient_xy((r.x, r.y), (r.x + r.w, r.y + r.h), with_alpha(acc, 0.55), with_alpha(VIOLET, 0.35)) {
@@ -575,7 +630,8 @@ pub fn draw_shell(
             d2d.draw_round_rect(x, y, w, h, r.min(h * 0.5), BORDER_SPECULAR, 1.0);
         }
         _ => {
-            d2d.draw_top_edge_notch(x, y, w, h, r, 10.0, BG_TOP, BG_BOTTOM, rgba(0, 0, 0, 0.0));
+            let ear = (r * 0.45).clamp(8.0, 14.0);
+            d2d.draw_top_edge_notch(x, y, w, h, r, ear, BG_TOP, BG_BOTTOM, rgba(255, 255, 255, 0.05));
         }
     }
 
@@ -596,7 +652,7 @@ pub fn draw_shell(
             }
         }
         _ => {
-            let p = ((h - ch) / (cfg.expanded_height - ch).max(1.0)).clamp(0.0, 1.0);
+            let p = ((h - ch) / (sm.expanded_h - ch).max(1.0)).clamp(0.0, 1.0);
             if p < 0.45 {
                 let q = p / 0.45;
                 let layered = d2d.push_opacity(1.0 - q * q);
@@ -631,7 +687,7 @@ pub fn draw_shell(
                 if scaled {
                     d2d.set_scale_around(sc, canvas_w * 0.5, y);
                 }
-                draw_expanded(d2d, sm, cfg, data, ex, ey, cfg.expanded_width, cfg.expanded_height, hits);
+                draw_expanded(d2d, sm, cfg, data, ex, ey, cfg.expanded_width, sm.expanded_h, hits);
                 if scaled {
                     d2d.set_offset(0.0, 0.0);
                 }
@@ -688,15 +744,15 @@ fn draw_collapsed(
 
     // Live activity: music
     if data.media.has_track() && data.media.is_playing {
-        let art = Rect::new(x + 9.0, cy - 11.0, 22.0, 22.0);
+        let art = Rect::new(x + 10.0, cy - 11.0, 22.0, 22.0);
         // A soft halo of the cover colour behind the art.
         d2d.fill_glow(art.cx(), art.cy(), 20.0, 14.0, with_alpha(data.accent(), 0.28));
-        draw_art(d2d, data, art, 6.0);
+        draw_art(d2d, data, art, 8.0);
         // Same gutter on both sides so the text is centred on the island.
         const GUTTER: f32 = 46.0;
         let tw = w - 2.0 * GUTTER;
         if !draw_lyric_ticker(d2d, data, x + GUTTER, y, tw, h) {
-            d2d.draw_text(&data.media.title, x + GUTTER, y, tw, h, TEXT_PRIMARY, &d2d.font_lyric, 1);
+            draw_swap_text(d2d, data, &data.media.title, data.prev_title, x + GUTTER, y, tw, h, TEXT_PRIMARY, &d2d.font_lyric, 1);
         }
         draw_eq_bars(d2d, x + w - 34.0, cy, 4, 3.0, 2.4, 14.0, data.anim_t, true, data.accent());
         return;
@@ -1237,18 +1293,19 @@ fn name_color(seed: &str) -> D2D1_COLOR_F {
 fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let m = data.media;
     if !m.has_session {
-        let art = Rect::new(b.cx() - 36.0, b.y + 34.0, 72.0, 72.0);
-        draw_art(d2d, data, art, 16.0);
-        d2d.draw_text("Nothing playing", b.x, art.y + art.h + 14.0, b.w, 24.0, TEXT_PRIMARY, &d2d.font_title, 1);
-        d2d.draw_text("Spotify, browsers, Media Player and most players show up here automatically", b.x, art.y + art.h + 40.0, b.w, 18.0, TEXT_MUTED, &d2d.font_small, 1);
+        let art = Rect::new(b.cx() - 34.0, b.y + 18.0, 68.0, 68.0);
+        draw_art(d2d, data, art, 20.0);
+        d2d.draw_text("Nothing playing", b.x, art.y + art.h + 12.0, b.w, 24.0, TEXT_PRIMARY, &d2d.font_title, 1);
+        d2d.draw_text("Spotify, browsers, Media Player and most players show up here automatically", b.x, art.y + art.h + 38.0, b.w, 18.0, TEXT_MUTED, &d2d.font_small, 1);
         return;
     }
     let accent = data.accent();
-    let art = Rect::new(b.x, b.y, 140.0, 140.0);
-    d2d.fill_glow(art.cx(), art.cy() + 10.0, 170.0, 120.0, with_alpha(accent, 0.20));
-    draw_art(d2d, data, art, 18.0);
+    // Cover + transport block: a fixed 136 DIP tall row; the lyrics drawer hangs below it.
+    let art = Rect::new(b.x, b.y, 136.0, 136.0);
+    d2d.fill_glow(art.cx(), art.cy() + 8.0, 160.0, 110.0, with_alpha(accent, 0.20));
+    draw_art(d2d, data, art, 22.0);
 
-    let rx = art.x + art.w + 18.0;
+    let rx = art.x + art.w + 20.0;
     let rw = b.x + b.w - rx;
     // Source chip (click to switch players)
     let src_label = if m.session_count > 1 {
@@ -1257,7 +1314,7 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         m.source_name.clone()
     };
     let chip_w = d2d.measure_text(&src_label, &d2d.font_tiny) + 34.0;
-    let chip = Rect::new(rx, b.y + 2.0, chip_w.min(rw), 20.0);
+    let chip = Rect::new(rx, b.y, chip_w.min(rw), 20.0);
     d2d.fill_round_rect(chip.x, chip.y, chip.w, chip.h, 10.0, with_alpha(accent, if hits.hovered(chip) { 0.28 } else { 0.16 }));
     d2d.fill_circle(chip.x + 11.0, chip.cy(), 3.0, accent);
     d2d.draw_text(&src_label, chip.x + 20.0, chip.y, chip.w - 24.0, chip.h, accent, &d2d.font_tiny, 0);
@@ -1266,84 +1323,90 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     }
 
     let title = if m.title.is_empty() { "Unknown title" } else { &m.title };
-    d2d.draw_text(title, rx, b.y + 28.0, rw, 26.0, TEXT_PRIMARY, &d2d.font_title, 0);
-    let sub = match (m.artist.is_empty(), m.album.is_empty()) {
-        (false, false) => format!("{}  —  {}", m.artist, m.album),
-        (false, true) => m.artist.clone(),
-        (true, false) => m.album.clone(),
+    draw_swap_text(d2d, data, title, data.prev_title, rx, b.y + 24.0, rw, 26.0, TEXT_PRIMARY, &d2d.font_title, 0);
+    let join = |artist: &str, album: &str| match (artist.is_empty(), album.is_empty()) {
+        (false, false) => format!("{artist}  —  {album}"),
+        (false, true) => artist.to_string(),
+        (true, false) => album.to_string(),
         _ => String::new(),
     };
-    d2d.draw_text(&sub, rx, b.y + 54.0, rw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
+    let sub = join(&m.artist, &m.album);
+    draw_swap_text(d2d, data, &sub, data.prev_artist, rx, b.y + 50.0, rw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
 
     // Scrubber
     let pos = m.live_position_secs();
     let dur = m.duration_secs;
-    let sy = b.y + 84.0;
+    let sy = b.y + 74.0;
     if dur > 0.0 {
         let ratio = data.seek_preview.unwrap_or((pos / dur) as f32);
         slider_thin(d2d, hits, Rect::new(rx, sy, rw, 10.0), ratio, accent, SLIDER_SEEK, 0);
         let shown = ratio as f64 * dur;
-        d2d.draw_text(&fmt_duration(shown), rx, sy + 10.0, 60.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
-        d2d.draw_text(&format!("-{}", fmt_duration(dur - shown)), rx + rw - 60.0, sy + 10.0, 60.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 2);
+        d2d.draw_text(&fmt_duration(shown), rx, sy + 9.0, 60.0, 14.0, TEXT_MUTED, &d2d.font_tiny, 0);
+        d2d.draw_text(&format!("-{}", fmt_duration(dur - shown)), rx + rw - 60.0, sy + 9.0, 60.0, 14.0, TEXT_MUTED, &d2d.font_tiny, 2);
     } else {
         d2d.draw_text("Live", rx, sy - 3.0, 60.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
     }
 
     // Transport
-    let cy = b.y + 126.0;
+    let cy = b.y + 118.0;
     let mid = rx + rw * 0.5;
-    icon_button(d2d, hits, mid - 52.0, cy, 17.0, false, UiAction::MediaPrev, |d, x, y, c| draw_icon_prev(d, x, y, 6.5, c));
-    let play = Rect::new(mid - 21.0, cy - 21.0, 42.0, 42.0);
-    d2d.fill_circle(play.cx(), play.cy(), 21.0, if hits.hovered(play) { rgba(255, 255, 255, 1.0) } else { PILL_WHITE });
+    icon_button(d2d, hits, mid - 50.0, cy, 15.0, false, UiAction::MediaPrev, |d, x, y, c| draw_icon_prev(d, x, y, 6.0, c));
+    let play = Rect::new(mid - 18.0, cy - 18.0, 36.0, 36.0);
+    d2d.fill_circle(play.cx(), play.cy(), 18.0, if hits.hovered(play) { rgba(255, 255, 255, 1.0) } else { PILL_WHITE });
     if m.is_playing {
-        draw_icon_pause(d2d, play.cx(), play.cy(), 8.0, ICON_ON_WHITE);
+        draw_icon_pause(d2d, play.cx(), play.cy(), 7.0, ICON_ON_WHITE);
     } else {
-        draw_icon_play(d2d, play.cx() + 1.5, play.cy(), 8.0, ICON_ON_WHITE);
+        draw_icon_play(d2d, play.cx() + 1.5, play.cy(), 7.0, ICON_ON_WHITE);
     }
     hits.push(play, UiAction::MediaTogglePlay);
-    icon_button(d2d, hits, mid + 52.0, cy, 17.0, false, UiAction::MediaNext, |d, x, y, c| draw_icon_next(d, x, y, 6.5, c));
+    icon_button(d2d, hits, mid + 50.0, cy, 15.0, false, UiAction::MediaNext, |d, x, y, c| draw_icon_next(d, x, y, 6.0, c));
+    // Lyrics toggle: lyrics stay hidden until asked for.
     icon_button(d2d, hits, rx + rw - 15.0, cy, 15.0, data.show_lyrics, UiAction::MediaToggleLyrics, |d, x, y, c| draw_icon_lyrics(d, x, y, 6.0, c));
 
-    // Lyrics strip
-    let lr = Rect::new(b.x, b.y + 152.0, b.w, b.h - 152.0);
-    if lr.h < 30.0 {
-        return;
-    }
     if !data.show_lyrics {
         return;
     }
+
+    // Lyrics drawer: three lines, the sung one centred and sliding up as the song moves on.
+    let lr = Rect::new(b.x, art.y + art.h + 10.0, b.w, LYRICS_DRAWER_H);
     card(d2d, lr);
-    if data.show_lyrics && !data.lyrics.synced.is_empty() {
-        let active = active_line_index(&data.lyrics.synced, pos).unwrap_or(0);
-        let rows = ((lr.h - 12.0) / 22.0).floor().max(1.0) as usize;
-        let start = active.saturating_sub(rows / 2);
-        for (row, line) in data.lyrics.synced.iter().skip(start).take(rows).enumerate() {
-            let rr = Rect::new(lr.x + 14.0, lr.y + 6.0 + row as f32 * 22.0, lr.w - 28.0, 22.0);
-            let is_cur = start + row == active;
-            let hov = hits.hovered(rr);
-            if hov && !is_cur {
-                d2d.fill_round_rect(rr.x - 6.0, rr.y + 1.0, rr.w + 12.0, rr.h - 2.0, 8.0, rgba(255, 255, 255, 0.05));
+    const ROW: f32 = 28.0;
+    if !data.lyrics.synced.is_empty() {
+        let lines = &data.lyrics.synced;
+        let active = active_line_index(lines, pos).unwrap_or(0);
+        // 0 right after the line changes, 1 once it has slid into place.
+        let slide = if active_line_index(lines, pos).is_some() {
+            ease_out(((pos + 0.15 - lines[active].time_secs) / 0.38) as f32)
+        } else {
+            1.0
+        };
+        let centre = active as f32 - (1.0 - slide);
+        let lo = active.saturating_sub(2);
+        d2d.push_clip(lr.x, lr.y + 4.0, lr.w, lr.h - 8.0);
+        for i in lo..(active + 3).min(lines.len()) {
+            let dist = (i as f32 - centre).abs();
+            if dist > 1.6 {
+                continue;
             }
-            d2d.draw_text(
-                if line.text.is_empty() { "♪" } else { &line.text },
-                rr.x,
-                rr.y,
-                rr.w,
-                rr.h,
-                if is_cur { data.accent_text(0.55) } else if hov { TEXT_SECONDARY } else { TEXT_MUTED },
-                if is_cur { &d2d.font_bold } else { &d2d.font_small },
-                1,
-            );
-            hits.push(rr, UiAction::SeekLyric((line.time_secs * 1000.0) as u32));
+            let ry = lr.y + (lr.h - ROW) * 0.5 + (i as f32 - centre) * ROW;
+            let rr = Rect::new(lr.x + 16.0, ry, lr.w - 32.0, ROW);
+            let focus = (1.0 - dist).clamp(0.0, 1.0);
+            let fade = (1.6 - dist).clamp(0.0, 1.0).min(1.0);
+            let hov = hits.hovered(rr) && dist > 0.5;
+            let col = mix(if hov { TEXT_SECONDARY } else { TEXT_MUTED }, data.accent_text(0.55), focus);
+            let text = if lines[i].text.is_empty() { "♪" } else { &lines[i].text };
+            d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(col, col.a * fade), if focus > 0.5 { &d2d.font_bold } else { &d2d.font_small }, 1);
+            hits.push(rr, UiAction::SeekLyric((lines[i].time_secs * 1000.0) as u32));
         }
-    } else if data.show_lyrics && !data.lyrics.plain.is_empty() {
-        let rows = ((lr.h - 12.0) / 20.0).floor().max(1.0) as usize;
+        d2d.pop_clip();
+    } else if !data.lyrics.plain.is_empty() {
+        let rows = 3usize;
         for (row, line) in data.lyrics.plain.iter().skip(data.scroll).take(rows).enumerate() {
-            d2d.draw_text(line, lr.x + 14.0, lr.y + 6.0 + row as f32 * 20.0, lr.w - 28.0, 20.0, TEXT_SECONDARY, &d2d.font_small, 1);
+            d2d.draw_text(line, lr.x + 16.0, lr.y + 7.0 + row as f32 * ROW, lr.w - 32.0, ROW, TEXT_SECONDARY, &d2d.font_small, 1);
         }
         hits.scroll_area = Some(lr);
         hits.scroll_max = data.lyrics.plain.len().saturating_sub(rows);
-    } else if data.show_lyrics {
+    } else {
         let msg = if data.lyrics.loading { "Looking for lyrics…" } else { "No lyrics for this track" };
         d2d.draw_text(msg, lr.x, lr.y, lr.w, lr.h, TEXT_MUTED, &d2d.font_small, 1);
     }
@@ -1839,8 +1902,7 @@ fn draw_settings_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b
 
     let rx = right.x + 14.0;
     let rw = right.w - 28.0;
-    let rows2: [(&str, bool, UiAction); 5] = [
-        ("Show track changes", cfg.media_peek, UiAction::ToggleMediaPeek),
+    let rows2: [(&str, bool, UiAction); 4] = [
         ("Download alerts", cfg.download_alerts, UiAction::ToggleDownloadAlerts),
         ("USB, Bluetooth & network alerts", cfg.device_alerts, UiAction::ToggleDeviceAlerts),
         ("Sound on reminders", cfg.chimes_enabled, UiAction::ToggleChimes),

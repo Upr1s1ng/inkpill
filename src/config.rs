@@ -89,7 +89,7 @@ pub struct AppConfig {
     pub hud_enabled: bool,
     /// Peek with album art when the track changes.
     pub media_peek: bool,
-    /// Lyrics panel + collapsed lyric ticker.
+    /// Lyrics panel + collapsed lyric ticker. Session-only: always starts off.
     pub show_lyrics: bool,
     /// Peek when a download finishes and put the file on the shelf.
     pub download_alerts: bool,
@@ -131,7 +131,7 @@ impl Default for AppConfig {
             discord_deafen_hotkey: "Ctrl+Shift+D".into(),
             hud_enabled: true,
             media_peek: true,
-            show_lyrics: true,
+            show_lyrics: false,
             download_alerts: true,
             device_alerts: true,
         }
@@ -186,9 +186,6 @@ impl AppConfig {
         }
         if let Some(b) = map.get("hud_enabled").and_then(JsonVal::as_bool) {
             cfg.hud_enabled = b;
-        }
-        if let Some(b) = map.get("show_lyrics").and_then(JsonVal::as_bool) {
-            cfg.show_lyrics = b;
         }
         if let Some(b) = map.get("media_peek").and_then(JsonVal::as_bool) {
             cfg.media_peek = b;
@@ -252,7 +249,6 @@ impl AppConfig {
         );
         map.insert("hud_enabled".into(), JsonVal::Bool(self.hud_enabled));
         map.insert("media_peek".into(), JsonVal::Bool(self.media_peek));
-        map.insert("show_lyrics".into(), JsonVal::Bool(self.show_lyrics));
         map.insert("download_alerts".into(), JsonVal::Bool(self.download_alerts));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));

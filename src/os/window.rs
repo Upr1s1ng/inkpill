@@ -86,7 +86,7 @@ use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, FocusMode, NotchState, NotchStateMachine, PeekKind};
 use crate::ui::theme::rgba;
 use crate::ui::shell::{
-    draw_shell, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_SEEK,
+    draw_shell, expanded_height_for, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_SEEK,
     SLIDER_VOLUME,
 };
 
@@ -101,6 +101,8 @@ static MISSED_DOWNLOADS: AtomicBool = AtomicBool::new(false);
 static MISSED_DEVICES: AtomicBool = AtomicBool::new(false);
 /// How long the album accent takes to cross-fade when the track changes.
 const ACCENT_FADE_SECS: f32 = 0.6;
+/// Duration of the title / cover swap when the track or player changes.
+const SWAP_SECS: f32 = 0.5;
 /// Accent when nothing is playing (matches `theme::SKY`).
 const DEFAULT_ACCENT: (u8, u8, u8) = (77, 171, 255);
 const HOTKEY_TOGGLE_HIDE: i32 = 1;
@@ -209,6 +211,14 @@ struct WindowInner {
 
     media_snap: MediaSnapshot,
     art_cache: Option<(u64, u32, ID2D1Bitmap)>,
+    /// Outgoing cover + when it started fading out (cross-fade on track / player change).
+    prev_art: Option<ID2D1Bitmap>,
+    art_swap_t0: Instant,
+    /// Outgoing title/artist text and when the swap began.
+    prev_title: String,
+    prev_artist: String,
+    swap_t0: Instant,
+    swap_key: String,
     lyrics_res: LyricsResult,
     lyrics_tx: Sender<LyricsResult>,
     lyrics_rx: Receiver<LyricsResult>,
@@ -378,6 +388,12 @@ impl NotchWindow {
             water: WaterTracker::load(),
             media_snap: MediaSnapshot::default(),
             art_cache: None,
+            prev_art: None,
+            art_swap_t0: Instant::now() - Duration::from_secs(10),
+            prev_title: String::new(),
+            prev_artist: String::new(),
+            swap_t0: Instant::now() - Duration::from_secs(10),
+            swap_key: String::new(),
             lyrics_res: LyricsResult::default(),
             lyrics_tx,
             lyrics_rx,
@@ -499,6 +515,7 @@ impl WindowInner {
         let counting = live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running;
         let need = self.visible
             && (self.accent_settling()
+                || self.swapping()
                 || match self.sm.state {
                     NotchState::Collapsed => playing && !counting,
                     NotchState::Peek => self.sm.peek.as_ref().map(|p| p.kind == PeekKind::Media).unwrap_or(false),
@@ -514,9 +531,10 @@ impl WindowInner {
                 });
         // 60 fps while the collapsed lyric ticker is up so line slides look smooth.
         let ms = if need
-            && self.sm.state == NotchState::Collapsed
-            && lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
-            && line_transition_near(&self.lyrics_res.synced, self.media_snap.live_position_secs())
+            && (self.swapping()
+                || (self.sm.state == NotchState::Collapsed
+                    && lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
+                    && line_transition_near(&self.lyrics_res.synced, self.media_snap.live_position_secs())))
         {
             16
         } else {
@@ -542,7 +560,9 @@ impl WindowInner {
             if lyric_ticker_active(&self.lyrics_res, self.show_lyrics, true) {
                 Some(self.ticker_width)
             } else {
-                Some(300.0)
+                // Sized to the title so the island glides between songs of different lengths.
+                let tw = self.d2d.measure_text(&self.media_snap.title, &self.d2d.font_lyric);
+                Some((tw + 2.0 * 46.0 + 8.0).clamp(252.0, 380.0))
             }
         } else {
             None
@@ -592,7 +612,7 @@ impl WindowInner {
         if snap.has_track() && key != self.last_track_key {
             self.last_track_key = key.clone();
             self.lyrics_res = LyricsResult {
-                track_key: key,
+                track_key: key.clone(),
                 loading: true,
                 ..Default::default()
             };
@@ -603,10 +623,16 @@ impl WindowInner {
                 snap.duration_secs,
                 self.lyrics_tx.clone(),
             );
-            if self.cfg.media_peek && snap.is_playing && matches!(self.sm.state, NotchState::Collapsed | NotchState::Peek) {
-                let cfg = self.cfg.clone();
-                self.sm.show_peek(PeekKind::Media, snap.title.clone(), snap.artist.clone(), &cfg);
+        }
+        // Track or player changed: slide/cross-fade the old text and cover out instead of popping a peek.
+        let swap_key = format!("{}|{}", snap.source_app_id, key);
+        if snap.has_track() && swap_key != self.swap_key {
+            if self.media_snap.has_track() {
+                self.prev_title = self.media_snap.title.clone();
+                self.prev_artist = self.media_snap.artist.clone();
+                self.swap_t0 = Instant::now();
             }
+            self.swap_key = swap_key;
         }
         self.sync_accent(snap.accent());
         self.media_snap = snap;
@@ -614,6 +640,7 @@ impl WindowInner {
         self.update_live_width();
         self.tick();
         self.paint();
+        self.update_ambient();
     }
 
     /// Starts a cross-fade when the cover colour changes (new track, or its art arriving late).
@@ -624,6 +651,18 @@ impl WindowInner {
             self.accent_to = target;
             self.accent_t0 = Instant::now();
         }
+    }
+
+    fn swap_progress(&self) -> f32 {
+        (self.swap_t0.elapsed().as_secs_f32() / SWAP_SECS).clamp(0.0, 1.0)
+    }
+
+    fn art_swap_progress(&self) -> f32 {
+        (self.art_swap_t0.elapsed().as_secs_f32() / SWAP_SECS).clamp(0.0, 1.0)
+    }
+
+    fn swapping(&self) -> bool {
+        self.swap_progress() < 1.0 || self.art_swap_progress() < 1.0
     }
 
     fn accent_settling(&self) -> bool {
@@ -648,7 +687,7 @@ impl WindowInner {
                     .iter()
                     .map(|l| self.d2d.measure_text(&l.text, &self.d2d.font_lyric))
                     .fold(0.0f32, f32::max);
-                self.ticker_width = (longest + 2.0 * 46.0 + 20.0).clamp(320.0, (self.cfg.expanded_width - 60.0).min(520.0));
+                self.ticker_width = (longest + 2.0 * 46.0 + 20.0).clamp(300.0, 360.0);
                 self.lyrics_res = res;
                 self.update_live_width();
             }
@@ -664,6 +703,12 @@ impl WindowInner {
             }
         }
         let bmp = self.d2d.create_bitmap(art.w, art.h, &art.bgra)?;
+        if let Some((_, g, old)) = self.art_cache.take() {
+            if g == gen {
+                self.prev_art = Some(old);
+                self.art_swap_t0 = Instant::now();
+            }
+        }
         self.art_cache = Some((art.id, gen, bmp.clone()));
         Some(bmp)
     }
@@ -751,6 +796,10 @@ impl WindowInner {
         self.update_region();
         let art = self.art_bitmap();
         let shot = self.shot_bitmap();
+        let (swap, art_swap) = (self.swap_progress(), self.art_swap_progress());
+        if art_swap >= 1.0 {
+            self.prev_art = None;
+        }
         let (cw, _) = self.canvas_dip();
         let dc_state = self.discord.snapshot();
         // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
@@ -775,6 +824,11 @@ impl WindowInner {
             shot: shot.as_ref(),
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
+            prev_art: if art_swap < 1.0 { self.prev_art.as_ref() } else { None },
+            art_swap,
+            prev_title: &self.prev_title,
+            prev_artist: &self.prev_artist,
+            swap,
             seek_preview: self.seek_preview,
             master_vol: self.master_vol,
             master_muted: self.master_muted,
@@ -824,6 +878,11 @@ impl WindowInner {
     }
 
     fn tick(&mut self) {
+        let want_h = expanded_height_for(&self.cfg, self.sm.active_tab, self.media_snap.has_session, self.show_lyrics);
+        if (self.sm.expanded_h - want_h).abs() > 0.01 {
+            let cfg = self.cfg.clone();
+            self.sm.set_expanded_height(want_h, &cfg);
+        }
         let out = self.sm.tick(&self.cfg);
         self.set_anim_timer(out.needs_timer && self.visible);
         if out.needs_repaint {
@@ -1028,6 +1087,7 @@ impl WindowInner {
             self.scroll2 = 0;
         }
         let cfg = self.cfg.clone();
+        self.sm.expanded_h = expanded_height_for(&cfg, tab, self.media_snap.has_session, self.show_lyrics);
         self.sm.expand(tab, &cfg);
         if tab == ExpandedTab::HUD {
             self.app_sessions = self.audio.list_app_sessions();
@@ -1126,10 +1186,6 @@ impl WindowInner {
                 self.cfg.hud_enabled = !self.cfg.hud_enabled;
                 self.cfg.save();
             }
-            UiAction::ToggleMediaPeek => {
-                self.cfg.media_peek = !self.cfg.media_peek;
-                self.cfg.save();
-            }
             UiAction::SaveClipImage => self.save_clipboard_image(),
             UiAction::ToggleDownloadAlerts => {
                 self.cfg.download_alerts = !self.cfg.download_alerts;
@@ -1186,8 +1242,8 @@ impl WindowInner {
             UiAction::MediaCycleSource => self.media.send(MediaCmd::CycleSource),
             UiAction::MediaToggleLyrics => {
                 self.show_lyrics = !self.show_lyrics;
-                self.cfg.show_lyrics = self.show_lyrics;
-                self.cfg.save();
+                self.update_live_width();
+                self.update_ambient();
             }
             UiAction::SeekLyric(ms) => {
                 let secs = ms as f64 / 1000.0;

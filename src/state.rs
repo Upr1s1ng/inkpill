@@ -207,6 +207,8 @@ pub struct NotchStateMachine {
     pub hover_active: bool,
     /// Width of the collapsed island while a live activity (music, timer) is shown.
     pub live_width: Option<f32>,
+    /// Height the expanded panel wants right now (varies per tab: Music is compact).
+    pub expanded_h: f32,
     /// 0..1 crossfade used when switching expanded tabs.
     pub tab_fade: SpringValue,
     hover_since: Option<Instant>,
@@ -236,6 +238,7 @@ impl NotchStateMachine {
             look_x: 0.0,
             hover_active: false,
             live_width: None,
+            expanded_h: cfg.expanded_height,
             tab_fade: SpringValue::new(1.0),
             hover_since: None,
             leave_since: None,
@@ -247,7 +250,7 @@ impl NotchStateMachine {
 
     fn collapsed_targets(cfg: &AppConfig) -> (f32, f32, f32, f32) {
         match cfg.style {
-            NotchStyle::TopEdge => (cfg.collapsed_width, cfg.collapsed_height, 0.0, 14.0),
+            NotchStyle::TopEdge => (cfg.collapsed_width, cfg.collapsed_height, 0.0, cfg.collapsed_height * 0.5 + 2.0),
             NotchStyle::FloatingPill => (
                 cfg.collapsed_width,
                 cfg.collapsed_height,
@@ -288,7 +291,7 @@ impl NotchStateMachine {
                 } else {
                     self.width.set_target(cfg.peek_width);
                     self.height.set_target(cfg.peek_height);
-                    self.corner_radius.set_target(20.0);
+                    self.corner_radius.set_target(24.0);
                 }
                 self.top_offset.set_target(top);
             }
@@ -299,10 +302,18 @@ impl NotchStateMachine {
                     0.0
                 };
                 self.width.set_target(cfg.expanded_width);
-                self.height.set_target(cfg.expanded_height);
+                self.height.set_target(self.expanded_h);
                 self.top_offset.set_target(top);
-                self.corner_radius.set_target(26.0);
+                self.corner_radius.set_target(34.0);
             }
+        }
+    }
+
+    /// Changes the panel height the expanded state aims for; springs there smoothly.
+    pub fn set_expanded_height(&mut self, h: f32, cfg: &AppConfig) {
+        if (self.expanded_h - h).abs() > 0.01 {
+            self.expanded_h = h;
+            self.apply_targets(cfg);
         }
     }
 

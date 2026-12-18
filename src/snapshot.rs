@@ -22,7 +22,7 @@ use crate::modules::timer::TimerState;
 use crate::modules::water::WaterState;
 use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, FocusMode, NotchStateMachine, PeekKind};
-use crate::ui::shell::{draw_shell, ShellData, UiHitMap};
+use crate::ui::shell::{draw_shell, expanded_height_for, ShellData, UiHitMap};
 use crate::ui::theme::{rgba, SKY};
 
 fn settle(sm: &mut NotchStateMachine) {
@@ -132,6 +132,11 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             shot: if name.contains("image") { art_bmp.as_ref() } else { None },
             lyrics: &lyrics,
             show_lyrics,
+            prev_art: if name.contains("swap") { art_bmp.as_ref() } else { None },
+            art_swap: if name.contains("swap") { 0.4 } else { 1.0 },
+            prev_title: if name.contains("swap") { "Previous Song" } else { "" },
+            prev_artist: if name.contains("swap") { "Someone Else" } else { "" },
+            swap: if name.contains("swap") { 0.4 } else { 1.0 },
             seek_preview: None,
             master_vol: 0.62,
             master_muted: false,
@@ -261,6 +266,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     // Expanded tabs
     for tab in ExpandedTab::ALL.iter().copied().chain([ExpandedTab::Settings]) {
         let mut sm = NotchStateMachine::new(&cfg);
+        sm.expanded_h = expanded_height_for(&cfg, tab, true, true);
         sm.expand(tab, &cfg);
         settle(&mut sm);
         sm.hover_active = true;
@@ -270,6 +276,20 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     {
         let mut sm = NotchStateMachine::new(&cfg);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, false);
+        sm.expand(ExpandedTab::Media, &cfg);
+        settle(&mut sm);
+        render("tab_music_nolyrics", &sm, &cfg, &media, &stopped, false);
+        render("tab_music_swap", &sm, &cfg, &media, &stopped, false);
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.set_live_width(Some(300.0), &cfg);
+        settle(&mut sm);
+        render("edge_swap", &sm, &cfg, &media, &stopped, false);
+    }
+
+    {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Shelf, true, true);
         sm.expand(ExpandedTab::Shelf, &cfg);
         settle(&mut sm);
         render("tab_shelf_drag", &sm, &cfg, &media, &stopped, true);
@@ -278,6 +298,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     // Command bar: each query typed into the Home search box.
     for name in ["cmd_calc", "cmd_convert", "cmd_timer", "cmd_open", "cmd_stopwatch"] {
         let mut sm = NotchStateMachine::new(&cfg);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Today, true, true);
         sm.expand(ExpandedTab::Today, &cfg);
         settle(&mut sm);
         render(&format!("home_{name}"), &sm, &cfg, &media, &stopped, true);
@@ -286,12 +307,14 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     // Focus tab: Pomodoro idle is covered above; one-shot timer and stopwatch states here.
     for name in ["tab_timer_quickidle", "tab_timer_quickrun"] {
         let mut sm = NotchStateMachine::new(&cfg);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Timer, true, true);
         sm.expand(ExpandedTab::Timer, &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &media, &stopped, true);
     }
     for name in ["tab_timer_swidle", "tab_timer_swrun", "tab_timer_swpaused"] {
         let mut sm = NotchStateMachine::new(&cfg);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Timer, true, true);
         sm.expand(ExpandedTab::Timer, &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &media, &stopped, true);
@@ -308,7 +331,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     // Expand animation filmstrip (60 fps steps).
     let mut sm = NotchStateMachine::new(&cfg);
     settle(&mut sm);
-    sm.expand(ExpandedTab::Media, &cfg);
+    sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, true);
+        sm.expand(ExpandedTab::Media, &cfg);
     for i in 0..30 {
         for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius] {
             s.step(1.0 / 60.0, cfg.fast_animation);
