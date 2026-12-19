@@ -1749,6 +1749,21 @@ impl WindowInner {
 
     fn on_slow_timer(&mut self) {
         self.slow_ticks += 1;
+        if self.slow_ticks.is_multiple_of(5) {
+            let mut on = windows::core::BOOL(1);
+            let ok = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
+                    windows::Win32::UI::WindowsAndMessaging::SPI_GETCLIENTAREAANIMATION,
+                    0,
+                    Some(&mut on as *mut _ as *mut _),
+                    windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+                )
+                .is_ok()
+            };
+            if ok {
+                crate::state::REDUCED_MOTION.store(!on.as_bool(), Ordering::Relaxed);
+            }
+        }
         let cfg = self.cfg.clone();
         self.check_fullscreen();
         if self.slow_ticks.is_multiple_of(2) {

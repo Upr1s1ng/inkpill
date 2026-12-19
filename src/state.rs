@@ -108,6 +108,9 @@ pub enum MascotMood {
 }
 
 /// Critically damped spring for snappy transitions that settle cleanly to 0 velocity.
+/// Set from the Windows "Show animations" setting; springs snap while true.
+pub static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[derive(Debug, Clone)]
 pub struct SpringValue {
     pub value: f32,
@@ -133,6 +136,16 @@ impl SpringValue {
     }
 
     pub fn step(&mut self, dt: f32, fast: bool) -> bool {
+        self.step_motion(dt, fast, REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// `reduced` (Windows "animation effects" off) jumps straight to the target.
+    pub fn step_motion(&mut self, dt: f32, fast: bool, reduced: bool) -> bool {
+        if reduced {
+            self.value = self.target;
+            self.velocity = 0.0;
+            return false;
+        }
         let dt = dt.clamp(0.001, 0.05);
         let (stiffness, damping) = if fast {
             (540.0_f32, 40.0_f32)
@@ -648,5 +661,21 @@ impl NotchStateMachine {
             // so it only needs the timer for its expiry, not a repaint every frame.
             needs_repaint: anim || changed,
         }
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::SpringValue;
+    #[test]
+    fn reduced_motion_snaps() {
+        let mut s = SpringValue::new(0.0);
+        s.set_target(100.0);
+        assert!(!s.step_motion(0.016, false, true));
+        assert_eq!(s.value, 100.0);
+        let mut m = SpringValue::new(0.0);
+        m.set_target(100.0);
+        assert!(m.step_motion(0.016, false, false));
+        assert!(m.value < 100.0);
     }
 }
