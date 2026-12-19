@@ -185,6 +185,44 @@ pub fn used_fraction(free: u64, total: u64) -> f32 {
     }
 }
 
+/// "3h 05m" / "2d 4h" style duration.
+pub fn fmt_duration(secs: u64) -> String {
+    let (d, h, m) = (secs / 86_400, secs % 86_400 / 3600, secs % 3600 / 60);
+    if d > 0 {
+        format!("{d}d {h}h")
+    } else {
+        format!("{h}h {m:02}m")
+    }
+}
+
+/// One-line battery report for the command bar.
+pub fn battery_text() -> String {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s = SYSTEM_POWER_STATUS::default();
+    if unsafe { GetSystemPowerStatus(&mut s) }.is_err() || s.BatteryFlag == 128 || s.BatteryFlag == 255 || s.BatteryLifePercent > 100 {
+        return "No battery".into();
+    }
+    let state = if s.ACLineStatus == 1 { if s.BatteryLifePercent >= 100 { "full" } else { "charging" } } else { "on battery" };
+    let left = if s.ACLineStatus != 1 && s.BatteryLifeTime != u32::MAX { format!(" · {} left", fmt_duration(s.BatteryLifeTime as u64)) } else { String::new() };
+    format!("Battery {}% · {state}{left}", s.BatteryLifePercent)
+}
+
+/// Time since boot.
+pub fn uptime_text() -> String {
+    let ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    format!("Up {}", fmt_duration(ms / 1000))
+}
+
+/// Memory and system-drive usage right now.
+pub fn memory_text() -> String {
+    let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    if unsafe { GlobalMemoryStatusEx(&mut m) }.is_err() {
+        return "Memory unavailable".into();
+    }
+    let gb = |b: u64| b as f64 / 1_073_741_824.0;
+    format!("RAM {:.1} / {:.1} GB · C: {:.0}% used", gb(m.ullTotalPhys - m.ullAvailPhys), gb(m.ullTotalPhys), system_drive_used() * 100.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +231,11 @@ mod tests {
         assert_eq!(cpu_load((0, 0), (50, 100)), 0.5);
         assert_eq!(cpu_load((10, 10), (10, 10)), 0.0);
         assert_eq!(cpu_load((0, 0), (200, 100)), 0.0);
+    }
+    #[test]
+    fn duration_format() {
+        assert_eq!(fmt_duration(3 * 3600 + 5 * 60), "3h 05m");
+        assert_eq!(fmt_duration(2 * 86_400 + 4 * 3600), "2d 4h");
     }
     #[test]
     fn rate_format() {

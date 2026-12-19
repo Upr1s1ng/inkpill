@@ -708,6 +708,18 @@ fn parse_tool(s: &str) -> Option<Command> {
             let (h, t) = crate::modules::winlist::filter(&crate::modules::winlist::list(), rest)?;
             Some(Command::new(CmdKind::Focus { hwnd: h }, format!("Switch to {}", t.chars().take(44).collect::<String>()), "Enter to switch"))
         }
+        "battery" | "bat" | "power" if rest.is_empty() => {
+            let t = crate::modules::sysstats::battery_text();
+            Some(copy_command(t.clone(), t))
+        }
+        "uptime" if rest.is_empty() => {
+            let t = crate::modules::sysstats::uptime_text();
+            Some(copy_command(t.clone(), t))
+        }
+        "ram" | "mem" | "memory" | "disk" if rest.is_empty() => {
+            let t = crate::modules::sysstats::memory_text();
+            Some(copy_command(t.clone(), t))
+        }
         "next" | "agenda" | "meeting" if rest.is_empty() => {
             let (t, _) = crate::modules::agenda::summary();
             Some(copy_command(t.clone(), t))
