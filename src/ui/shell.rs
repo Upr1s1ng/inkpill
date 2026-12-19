@@ -133,6 +133,7 @@ pub enum UiAction {
     ReportProblem,
     OpenDataFolder,
     OpenLogs,
+    ResetSettings,
     LaunchShortcut(usize),
     RemoveShortcut(u64),
     AddShortcut,
@@ -494,27 +495,6 @@ fn icon_button(
     glass(d2d, r, rad, if active { 2.6 } else if hov { 2.0 } else { 1.1 });
     draw(d2d, cx, cy, if active || hov { TEXT_PRIMARY } else { TEXT_SECONDARY });
     hits.push(r, action);
-}
-
-fn switch(d2d: &D2dRenderer, hits: &mut UiHitMap, row: Rect, label: &str, on: bool, action: UiAction) {
-    let hov = hits.hovered(row);
-    if hov {
-        d2d.fill_round_rect(row.x - 6.0, row.y, row.w + 12.0, row.h, 10.0, rgba(255, 255, 255, 0.05));
-    }
-    d2d.draw_text(label, row.x, row.y, row.w - 48.0, row.h, TEXT_PRIMARY, &d2d.font_small, 0);
-    let sw = 36.0;
-    let sh = 20.0;
-    let sx = row.x + row.w - sw;
-    let sy = row.cy() - sh * 0.5;
-    if on {
-        d2d.fill_round_rect_v(sx, sy, sw, sh, sh * 0.5, lighten(EMERALD, 0.15), rgba(30, 190, 130, 1.0));
-    } else {
-        d2d.fill_round_rect(sx, sy, sw, sh, sh * 0.5, rgba(255, 255, 255, 0.14));
-    }
-    let knob_x = if on { sx + sw - sh * 0.5 } else { sx + sh * 0.5 };
-    d2d.fill_circle(knob_x, sy + sh * 0.5 + 0.8, sh * 0.5 - 2.0, rgba(0, 0, 0, 0.25));
-    d2d.fill_circle(knob_x, sy + sh * 0.5, sh * 0.5 - 2.0, PILL_WHITE);
-    hits.push(row, action);
 }
 
 fn segmented(
@@ -1606,7 +1586,7 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
         draw_swap_text(d2d, data, &data.media.artist, data.prev_artist, tx, art.y + 38.0, tw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
         draw_spectrum(d2d, tx, art.y + 64.0, 5, 3.0, 2.6, 12.0, data.anim_t, data.media.is_playing, data.accent());
         if data.sp_ctl {
-            let (sp, accent) = (data.spotify, data.accent());
+            let sp = data.spotify;
             let ry = art.y + 63.0;
             let x0 = tx + tw - 11.0;
             let liked = sp.liked == Some(true);
@@ -3238,6 +3218,8 @@ fn settings_about(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: R
     for (i, (t, c)) in lines.iter().enumerate() {
         d2d.draw_text(t, r.x + 20.0, r.y + 10.0 + i as f32 * 26.0, r.w - 40.0, 26.0, *c, &d2d.font_small, 0);
     }
+    button(d2d, hits, Rect::new(b.x, r.y + r.h + 12.0, 150.0, 28.0), "Reset settings", Btn::Secondary, UiAction::ResetSettings);
+    d2d.draw_text("Restores every option to its default. Tasks, shelf and links are kept.", b.x + 162.0, r.y + r.h + 12.0, b.w - 162.0, 28.0, TEXT_MUTED, &d2d.font_tiny, 0);
 }
 
 #[cfg(test)]

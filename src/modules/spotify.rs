@@ -389,6 +389,7 @@ fn authorize(client_id: &str, stop: &AtomicBool) -> Result<Token, String> {
 enum Api {
     Ok(u32, String),
     Unauthorized,
+    #[allow(dead_code)]
     Failed(String),
 }
 

@@ -1525,6 +1525,14 @@ impl WindowInner {
                 );
                 crate::modules::command::launch(&url);
             }
+            UiAction::ResetSettings => {
+                self.cfg = AppConfig::default();
+                self.cfg.save();
+                let cfg = self.cfg.clone();
+                self.sm.apply_targets(&cfg);
+                let t = self.last_media_accent;
+                self.sync_accent(t);
+            }
             UiAction::OpenLogs => {
                 let dir = crate::config::app_data_dir().join("logs");
                 let _ = std::fs::create_dir_all(&dir);
