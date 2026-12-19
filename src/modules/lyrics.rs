@@ -171,6 +171,24 @@ fn evict_cache(dir: Option<&std::path::Path>, max: usize) {
     }
 }
 
+/// Characters Windows forbids in file names are dropped so "AC/DC" maps to "ACDC".
+pub fn override_file_name(artist: &str, title: &str) -> String {
+    let bad = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+    let clean = |s: &str| s.chars().filter(|c| !bad.contains(c) && !c.is_control()).collect::<String>().trim().to_string();
+    format!("{} - {}.lrc", clean(artist), clean(title))
+}
+
+fn override_lyrics(key: &str, title: &str, artist: &str) -> Option<LyricsResult> {
+    let path = app_data_dir().join("lyrics").join(override_file_name(artist, title));
+    let raw = fs::read_to_string(path).ok()?;
+    let synced = parse_lrc(&raw);
+    let plain: Vec<String> = if synced.is_empty() { raw.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect() } else { Vec::new() };
+    if synced.is_empty() && plain.is_empty() {
+        return None;
+    }
+    Some(LyricsResult { track_key: key.to_string(), synced, plain, loading: false, error: String::new() })
+}
+
 fn cache_path(track_key: &str) -> PathBuf {
     let dir = app_data_dir().join("lyrics_cache");
     let _ = fs::create_dir_all(&dir);
@@ -370,6 +388,11 @@ pub fn fetch_lyrics_async(
         return;
     }
     std::thread::spawn(move || {
+        // A hand-made `Artist - Title.lrc` in %LOCALAPPDATA%\Islet\lyrics wins over every online source.
+        if let Some(res) = override_lyrics(&key, &title, &artist) {
+            let _ = tx.send(res);
+            return;
+        }
         let cpath = cache_path(&key);
         if let Ok(cached) = fs::read_to_string(&cpath) {
             if let Some(res) = decode_lrclib_json(&key, &cached) {
@@ -662,5 +685,15 @@ mod tests {
         assert_eq!(active_line_index(&l, 9.0), Some(0));
         assert_eq!(active_line_index(&l, 10.0), Some(1));
         assert_eq!(active_line_index(&[], 3.0), None);
+    }
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::override_file_name;
+    #[test]
+    fn names_are_filesystem_safe() {
+        assert_eq!(override_file_name("AC/DC", "Back In Black"), "ACDC - Back In Black.lrc");
+        assert_eq!(override_file_name(" A ", "What?"), "A - What.lrc");
     }
 }

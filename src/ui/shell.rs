@@ -126,6 +126,7 @@ pub enum UiAction {
     ToggleDeviceAlerts,
     ToggleQuietHours,
     CopyDebugInfo,
+    ReportProblem,
     LaunchShortcut(usize),
     RemoveShortcut(u64),
     AddShortcut,
@@ -3134,6 +3135,7 @@ fn settings_about(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: R
     let y = top.y + top.h + 10.0 + h + 18.0;
     section_label(d2d, b.x, y, b.w, "ABOUT");
     button(d2d, hits, Rect::new(b.x + b.w - 160.0, y - 6.0, 160.0, 26.0), "Copy debug info", Btn::Secondary, UiAction::CopyDebugInfo);
+    button(d2d, hits, Rect::new(b.x + b.w - 160.0 - 8.0 - 150.0, y - 6.0, 150.0, 26.0), "Report a problem", Btn::Secondary, UiAction::ReportProblem);
     let lines = [
         ("A lightweight Dynamic Island for Windows 10 and 11.", TEXT_PRIMARY),
         ("Pure Rust with Direct2D and DirectWrite. No Electron, no web views.", TEXT_SECONDARY),

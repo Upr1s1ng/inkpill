@@ -1499,6 +1499,18 @@ impl WindowInner {
                     }
                 }
             }
+            UiAction::ReportProblem => {
+                // Opens a pre-filled GitHub issue in the browser; nothing is sent until the user submits it.
+                let monitors = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS) };
+                let crash = std::fs::read_to_string(crate::config::app_data_dir().join("crash.log")).unwrap_or_default();
+                let body = crate::util::debug_report(env!("CARGO_PKG_VERSION"), monitors, self.dpi / 96.0, &self.cfg.summary(), &crash);
+                let url = format!(
+                    "https://github.com/Upr1s1ng/islet/issues/new?title={}&body={}",
+                    crate::modules::lyrics::url_encode("Bug: "),
+                    crate::modules::lyrics::url_encode(&format!("**What happened?**\n\n\n---\n{body}"))
+                );
+                crate::modules::command::launch(&url);
+            }
             UiAction::CopyDebugInfo => {
                 let monitors = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS) };
                 let crash = std::fs::read_to_string(crate::config::app_data_dir().join("crash.log")).unwrap_or_default();
