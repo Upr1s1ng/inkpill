@@ -1795,6 +1795,13 @@ impl WindowInner {
             play_chime();
         }
         self.poll_system_events();
+        // Idle: hand cold pages back to the OS so the working set stays small.
+        // Pages fault back in on demand, so this is invisible to the user.
+        if self.slow_ticks.is_multiple_of(20) && matches!(self.sm.state, NotchState::Collapsed | NotchState::Hidden) {
+            unsafe {
+                let _ = windows::Win32::System::Threading::SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+            }
+        }
         if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD && self.slow_ticks.is_multiple_of(2) {
             self.app_sessions = self.audio.list_app_sessions();
         }
