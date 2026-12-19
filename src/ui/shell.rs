@@ -2565,7 +2565,7 @@ fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mu
     let mr = Rect::new(b.x, b.y + 56.0, b.w, mix_h);
     card(d2d, mr);
     d2d.draw_text("App volume", mr.x + 14.0, mr.y + 6.0, 200.0, 20.0, TEXT_MUTED, &d2d.font_tiny, 0);
-    let st = format!("CPU {}%   RAM {}%", (data.sys.cpu * 100.0).round() as i32, (data.sys.ram * 100.0).round() as i32);
+    let st = format!("CPU {}%   RAM {}%   C: {}%", (data.sys.cpu * 100.0).round() as i32, (data.sys.ram * 100.0).round() as i32, (data.sys.disk * 100.0).round() as i32);
     d2d.draw_text(&st, mr.x + mr.w - 214.0, mr.y + 6.0, 200.0, 20.0, TEXT_MUTED, &d2d.font_tiny, 2);
     let row_h = 32.0;
     let rows = ((mr.h - 30.0) / row_h).floor().max(1.0) as usize;

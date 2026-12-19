@@ -9,12 +9,15 @@ use windows::Win32::System::Threading::GetSystemTimes;
 pub struct SysStats {
     pub cpu: f32,
     pub ram: f32,
+    /// Used fraction of the system drive (0 when unknown).
+    pub disk: f32,
 }
 
 #[derive(Default)]
 pub struct StatsSampler {
     prev: Option<(u64, u64)>,
     pub last: SysStats,
+    disk_tick: u32,
 }
 
 fn ft(f: FILETIME) -> u64 {
@@ -46,7 +49,30 @@ impl StatsSampler {
         if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() {
             self.last.ram = m.dwMemoryLoad as f32 / 100.0;
         }
+        self.disk_tick += 1;
+        if self.disk_tick % 15 == 1 {
+            self.last.disk = system_drive_used();
+        }
         self.last
+    }
+}
+
+/// Used fraction of C:\ (drive letters other than C are not tracked).
+fn system_drive_used() -> f32 {
+    use windows::core::w;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let (mut free, mut total) = (0u64, 0u64);
+    if unsafe { GetDiskFreeSpaceExW(w!("C:\\"), Some(&mut free), Some(&mut total), None) }.is_err() {
+        return 0.0;
+    }
+    used_fraction(free, total)
+}
+
+pub fn used_fraction(free: u64, total: u64) -> f32 {
+    if total == 0 {
+        0.0
+    } else {
+        1.0 - (free.min(total) as f32 / total as f32)
     }
 }
 
@@ -58,6 +84,12 @@ mod tests {
         assert_eq!(cpu_load((0, 0), (50, 100)), 0.5);
         assert_eq!(cpu_load((10, 10), (10, 10)), 0.0);
         assert_eq!(cpu_load((0, 0), (200, 100)), 0.0);
+    }
+    #[test]
+    fn disk_math() {
+        assert_eq!(used_fraction(25, 100), 0.75);
+        assert_eq!(used_fraction(0, 0), 0.0);
+        assert_eq!(used_fraction(200, 100), 0.0);
     }
     #[test]
     fn sampler_runs() {
