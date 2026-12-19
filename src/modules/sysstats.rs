@@ -11,6 +11,9 @@ pub struct SysStats {
     pub ram: f32,
     /// Used fraction of the system drive (0 when unknown).
     pub disk: f32,
+    /// Network throughput in bytes per second (down, up), all physical interfaces.
+    pub net_down: f32,
+    pub net_up: f32,
 }
 
 #[derive(Default)]
@@ -18,6 +21,7 @@ pub struct StatsSampler {
     prev: Option<(u64, u64)>,
     pub last: SysStats,
     disk_tick: u32,
+    net_prev: Option<(u64, u64, std::time::Instant)>,
 }
 
 fn ft(f: FILETIME) -> u64 {
@@ -49,11 +53,54 @@ impl StatsSampler {
         if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() {
             self.last.ram = m.dwMemoryLoad as f32 / 100.0;
         }
+        if let Some((rx, tx)) = net_octets() {
+            let now = std::time::Instant::now();
+            if let Some((prx, ptx, t)) = self.net_prev {
+                let dt = now.duration_since(t).as_secs_f32().max(0.05);
+                self.last.net_down = rx.saturating_sub(prx) as f32 / dt;
+                self.last.net_up = tx.saturating_sub(ptx) as f32 / dt;
+            }
+            self.net_prev = Some((rx, tx, now));
+        }
         self.disk_tick += 1;
         if self.disk_tick % 15 == 1 {
             self.last.disk = system_drive_used();
         }
         self.last
+    }
+}
+
+/// Total received / sent octets over interfaces that are up and not loopback.
+fn net_octets() -> Option<(u64, u64)> {
+    use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    if unsafe { GetIfTable2(&mut table) }.is_err() || table.is_null() {
+        return None;
+    }
+    let (mut rx, mut tx) = (0u64, 0u64);
+    unsafe {
+        let t = &*table;
+        let rows = std::slice::from_raw_parts(t.Table.as_ptr(), t.NumEntries as usize);
+        for r in rows {
+            // OperStatus 1 = up; type 24 = software loopback; skip tunnels/filters without a MAC.
+            if r.OperStatus.0 == 1 && r.Type != 24 && r.PhysicalAddressLength > 0 {
+                rx += r.InOctets;
+                tx += r.OutOctets;
+            }
+        }
+        FreeMibTable(table as *const _);
+    }
+    Some((rx, tx))
+}
+
+/// "1.2 MB/s" style rate.
+pub fn fmt_rate(bps: f32) -> String {
+    if bps >= 1_048_576.0 {
+        format!("{:.1} MB/s", bps / 1_048_576.0)
+    } else if bps >= 1024.0 {
+        format!("{:.0} KB/s", bps / 1024.0)
+    } else {
+        format!("{:.0} B/s", bps)
     }
 }
 
@@ -84,6 +131,12 @@ mod tests {
         assert_eq!(cpu_load((0, 0), (50, 100)), 0.5);
         assert_eq!(cpu_load((10, 10), (10, 10)), 0.0);
         assert_eq!(cpu_load((0, 0), (200, 100)), 0.0);
+    }
+    #[test]
+    fn rate_format() {
+        assert_eq!(fmt_rate(500.0), "500 B/s");
+        assert_eq!(fmt_rate(2048.0), "2 KB/s");
+        assert_eq!(fmt_rate(3_145_728.0), "3.0 MB/s");
     }
     #[test]
     fn disk_math() {
