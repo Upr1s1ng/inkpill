@@ -140,3 +140,24 @@ pub fn write_atomic(path: impl AsRef<std::path::Path>, contents: impl AsRef<[u8]
     std::fs::write(&tmp, contents)?;
     std::fs::rename(&tmp, path)
 }
+
+#[cfg(test)]
+mod fuzz_smoke {
+    /// Adversarial inputs must never panic any hand-written parser.
+    #[test]
+    fn parsers_never_panic() {
+        let seeds = [
+            "", " ", "(", ")))", "((1+", "1/0", "0/0", "1e999999", "99999999999999999999999*9999999999999", "1,5+2,5", "-", "--5", "%", "5%of", "1 usd to", "to to to",
+            "in 999999999999999999999h", "in -5m", "tomorrow 25:99", "😀 café 日本語 مرحبا", "[00:00.00]", "[99:99.999]x[", "[offset:abc]", "\u{0}\u{1}", "{\"a\":", "[1,2", "\"\\u12", "\"\\ud800\"",
+            "t 0m", "t 99999999999h", "sw", "open ", "? ", "2^2^2^2^2^2^2^2", "5!", "√",
+        ];
+        for s in seeds {
+            let _ = crate::json_mini::parse(s);
+            let _ = crate::modules::command::eval(s);
+            let _ = crate::modules::command::parse(s, &[]);
+            let _ = crate::modules::lyrics::parse_lrc(s);
+            let _ = crate::modules::tasks::parse_due(s);
+            let _ = crate::modules::updater::is_newer(s, "0.1.0");
+        }
+    }
+}
