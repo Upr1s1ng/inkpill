@@ -26,3 +26,15 @@ jobs:
           $size = (Get-Item target/release/islet.exe).Length
           Write-Host "islet.exe: $size bytes"
           if ($size -gt 3MB) { throw "islet.exe is over the 3 MB budget" }
+
+  audit:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
