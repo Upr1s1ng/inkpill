@@ -99,7 +99,7 @@ fn fetch(city: &str) -> Option<String> {
     let (lat, lon, name) = parse_geo(&geo)?;
     let fc = winhttp_get(
         "api.open-meteo.com",
-        &format!("/v1/forecast?latitude={lat:.3}&longitude={lon:.3}&current=temperature_2m,weather_code,wind_speed_10m&timezone=auto"),
+        &format!("/v1/forecast?latitude={lat:.3}&longitude={lon:.3}&current=temperature_2m,weather_code,wind_speed_10m&hourly=precipitation_probability&forecast_hours=7&timezone=auto"),
     )
     .ok()?;
     format_forecast(&name, &fc)
@@ -119,18 +119,36 @@ pub fn parse_geo(body: &str) -> Option<(f64, f64, String)> {
     Some((lat, lon, o.get("name")?.as_str()?.to_string()))
 }
 
+/// Hours until the hourly precipitation probability first reaches 60% (0 = this hour).
+pub fn rain_soon(root: &json_mini::JsonVal) -> Option<usize> {
+    let h = root.as_obj()?.get("hourly")?.as_obj()?;
+    match h.get("precipitation_probability")? {
+        json_mini::JsonVal::Arr(a) => a.iter().position(|v| v.as_f64().is_some_and(|p| p >= 60.0)),
+        _ => None,
+    }
+}
+
 pub fn format_forecast(name: &str, body: &str) -> Option<String> {
     let root = json_mini::parse(body).ok()?;
     let cur = root.as_obj()?.get("current")?.as_obj()?;
     let t = cur.get("temperature_2m")?.as_f64()?;
     let code = cur.get("weather_code").and_then(|v| v.as_f64()).unwrap_or(-1.0) as i64;
     let wind = cur.get("wind_speed_10m").and_then(|v| v.as_f64()).unwrap_or(0.0);
-    Some(format!("{name}: {t:.0}\u{b0}C · {} · wind {wind:.0} km/h", code_text(code)))
+    let rain = rain_soon(&root).map(|h| if h == 0 { " · rain now".to_string() } else { format!(" · rain likely in {h}h") }).unwrap_or_default();
+    Some(format!("{name}: {t:.0}\u{b0}C · {} · wind {wind:.0} km/h{rain}", code_text(code)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rain_soon_detected() {
+        let b = r#"{"current":{"temperature_2m":28.0,"weather_code":3},"hourly":{"precipitation_probability":[5,10,70,90]}}"#;
+        assert!(format_forecast("X", b).unwrap().ends_with("rain likely in 2h"));
+        let dry = r#"{"current":{"temperature_2m":28.0},"hourly":{"precipitation_probability":[5,10]}}"#;
+        assert!(!format_forecast("X", dry).unwrap().contains("rain"));
+    }
 
     #[test]
     fn parses_geo_and_forecast() {
