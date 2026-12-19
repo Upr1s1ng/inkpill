@@ -171,6 +171,9 @@ fn fetch_latest() -> Result<Option<(String, String, String)>, String> {
             let Some(m) = a.as_obj() else { continue };
             let name = m.get("name").and_then(JsonVal::as_str).unwrap_or("");
             let url = m.get("browser_download_url").and_then(JsonVal::as_str).unwrap_or("");
+            if !trusted_asset_url(url) {
+                continue;
+            }
             match name {
                 "islet.exe" => exe = url.to_string(),
                 // Releases up to v0.1.3 only had this name; keep it as the fallback.
@@ -184,6 +187,13 @@ fn fetch_latest() -> Result<Option<(String, String, String)>, String> {
         return Err("Release has no islet.exe".into());
     }
     Ok(Some((tag.trim_start_matches(['v', 'V']).to_string(), exe, sums)))
+}
+
+/// Only GitHub-hosted https asset URLs are ever downloaded (the API reply is untrusted input).
+pub fn trusted_asset_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !host.contains('@') && !host.contains(':') && (host == "github.com" || host == "objects.githubusercontent.com" || host.ends_with(".githubusercontent.com"))
 }
 
 fn parse_ver(s: &str) -> Vec<u64> {
@@ -201,7 +211,7 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
 
 fn curl(url: &str, out: &Path) -> Result<(), String> {
     let status = Command::new("curl.exe")
-        .args(["-fsSL", "--max-time", "180", "-A", "IsletUpdater", "-o"])
+        .args(["-fsSL", "--proto", "=https", "--max-time", "180", "--max-filesize", "100000000", "-A", "IsletUpdater", "-o"])
         .arg(out)
         .arg(url)
         .creation_flags(NO_WINDOW)
@@ -256,6 +266,10 @@ fn download_and_swap(exe_url: &str, sums_url: &str) -> Result<(), String> {
         let _ = std::fs::remove_file(&new);
         return Err("Checksum mismatch, update discarded".into());
     }
+    if std::fs::read(&new).map(|b| b.len() < 4096 || &b[..2] != b"MZ").unwrap_or(true) {
+        let _ = std::fs::remove_file(&new);
+        return Err("Download is not a valid program".into());
+    }
     // Swap: running exe -> notch.old.exe, new file into the original path.
     let old = old_exe_path(&exe);
     let _ = std::fs::remove_file(&old);
@@ -288,6 +302,16 @@ mod tests {
         assert!(!is_newer("v0.1.0", "0.1.0"));
         assert!(!is_newer("0.0.9", "0.1.0"));
         assert!(!is_newer("v0.1.0-beta", "0.1.0"));
+    }
+
+    #[test]
+    fn asset_urls_are_pinned_to_github() {
+        assert!(trusted_asset_url("https://github.com/Upr1s1ng/islet/releases/download/v1/islet.exe"));
+        assert!(trusted_asset_url("https://objects.githubusercontent.com/x"));
+        assert!(!trusted_asset_url("http://github.com/x"));
+        assert!(!trusted_asset_url("https://github.com@evil.com/x"));
+        assert!(!trusted_asset_url("https://evil.com/github.com"));
+        assert!(!trusted_asset_url("https://githubusercontent.com.evil.com/x"));
     }
 
     #[test]

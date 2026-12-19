@@ -103,6 +103,13 @@ const TIMER_CLIP_RETRY_ID: usize = 6;
 static MISSED_MEDIA: AtomicBool = AtomicBool::new(false);
 static MISSED_DOWNLOADS: AtomicBool = AtomicBool::new(false);
 static MISSED_DEVICES: AtomicBool = AtomicBool::new(false);
+static MISSED_BRIGHT: AtomicBool = AtomicBool::new(false);
+static MISSED_RATES: AtomicBool = AtomicBool::new(false);
+static MISSED_UPDATE: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// USB events parsed while the window state was borrowed (the raw lparam is only valid inside the call).
+    static MISSED_USB: RefCell<Vec<DeviceEvent>> = const { RefCell::new(Vec::new()) };
+}
 /// How long the album accent takes to cross-fade when the track changes.
 const ACCENT_FADE_SECS: f32 = 0.6;
 /// Duration of the title / cover swap when the track or player changes.
@@ -1892,6 +1899,21 @@ impl WindowInner {
     }
 
     /// Bluetooth / network events from the watcher threads.
+    /// A new release was found: peek once per version, and refresh Settings.
+    fn on_update_state(&mut self) {
+        let w = self;
+        if let UpStatus::Available(v) = w.updater.snapshot().status {
+            if w.update_announced != v {
+                w.update_announced = v.clone();
+                let cfg = w.cfg.clone();
+                w.sm.show_peek(PeekKind::Download, "Update available", format!("Islet v{v} · open Settings to install"), &cfg);
+            }
+        }
+        if w.visible {
+            w.paint();
+        }
+    }
+
     fn on_devices(&mut self) {
         let events = self.devices.drain();
         // Drain even when alerts are off so the queue never grows.
@@ -2263,6 +2285,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_MEDIA_UPDATE => Some(&MISSED_MEDIA),
             WM_DOWNLOAD_DONE => Some(&MISSED_DOWNLOADS),
             WM_DEVICES_UPDATE => Some(&MISSED_DEVICES),
+            WM_BRIGHT_UPDATE => Some(&MISSED_BRIGHT),
+            WM_RATES_READY => Some(&MISSED_RATES),
+            WM_UPDATE_STATE => Some(&MISSED_UPDATE),
+            WM_DEVICECHANGE => {
+                if let Some(ev) = devices::usb_event(wparam.0, lparam.0) {
+                    MISSED_USB.with(|q| q.borrow_mut().push(ev));
+                    SetTimer(Some(hwnd), TIMER_REPLAY_ID, 150, None);
+                }
+                return LRESULT(1);
+            }
             _ => None,
         };
         if let Some(flag) = missed {
@@ -2336,17 +2368,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_UPDATE_STATE => {
-            // A new release was found: peek once per version, and refresh Settings.
-            if let UpStatus::Available(v) = w.updater.snapshot().status {
-                if w.update_announced != v {
-                    w.update_announced = v.clone();
-                    let cfg = w.cfg.clone();
-                    w.sm.show_peek(PeekKind::Download, "Update available", format!("Islet v{v} · open Settings to install"), &cfg);
-                }
-            }
-            if w.visible {
-                w.paint();
-            }
+            w.on_update_state();
             LRESULT(0)
         }
         WM_RATES_READY => {
@@ -2656,6 +2678,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     }
                     if MISSED_DEVICES.swap(false, Ordering::Relaxed) {
                         w.on_devices();
+                    }
+                    if MISSED_BRIGHT.swap(false, Ordering::Relaxed) {
+                        w.on_brightness_update();
+                    }
+                    if MISSED_RATES.swap(false, Ordering::Relaxed) && w.visible {
+                        w.paint();
+                    }
+                    if MISSED_UPDATE.swap(false, Ordering::Relaxed) {
+                        w.on_update_state();
+                    }
+                    for ev in MISSED_USB.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+                        w.on_usb_event(ev);
                     }
                 }
                 // A queued frame can be lost (e.g. dropped by the borrow guard during a
