@@ -168,7 +168,7 @@ fn evict_cache(dir: Option<&std::path::Path>, max: usize) {
     if files.len() <= max {
         return;
     }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, p) in files.into_iter().skip(max) {
         let _ = fs::remove_file(p);
     }
@@ -582,17 +582,14 @@ fn fetch_chain(key: &str, title: &str, artist: &str, album: &str, duration: f64)
     ];
     let mut plain_fallback: Option<(String, LyricsResult)> = None;
     for path in &searches {
-        match winhttp_get("lrclib.net", path) {
-            Ok(body) => {
-                net_ok = true;
-                if let Some((raw, res)) = best_lrclib(key, &body, duration, &main_artist) {
-                    if !res.synced.is_empty() {
-                        return Ok(Some((raw, res)));
-                    }
-                    plain_fallback.get_or_insert((raw, res));
+        if let Ok(body) = winhttp_get("lrclib.net", path) {
+            net_ok = true;
+            if let Some((raw, res)) = best_lrclib(key, &body, duration, &main_artist) {
+                if !res.synced.is_empty() {
+                    return Ok(Some((raw, res)));
                 }
+                plain_fallback.get_or_insert((raw, res));
             }
-            Err(_) => {}
         }
     }
     let first = winhttp_get("lrclib.net", &query);

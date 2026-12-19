@@ -542,6 +542,10 @@ fn another_instance_has_window() -> bool {
 
 impl WindowInner {
     /// Is (px, py) (DIPs) on the visible island shape?
+    fn settings_share_path() -> Option<std::path::PathBuf> {
+        std::env::var_os("USERPROFILE").map(|u| std::path::PathBuf::from(u).join("Desktop").join("islet-settings.json"))
+    }
+
     fn pointer_on_island(&self, px: f32, py: f32) -> bool {
         let (cw, _) = self.canvas_dip();
         let w = self.sm.width.value;
@@ -1540,6 +1544,27 @@ impl WindowInner {
                 let t = self.last_media_accent;
                 self.sync_accent(t);
             }
+            UiAction::ExportSettings => {
+                self.cfg.save();
+                let from = crate::config::app_data_dir().join("config.json");
+                let ok = Self::settings_share_path().is_some_and(|to| std::fs::copy(from, to).is_ok());
+                let (t, s) = if ok { ("Settings exported", "islet-settings.json on your Desktop") } else { ("Export failed", "Couldn't write to the Desktop") };
+                self.sm.show_peek(PeekKind::Notice, t, s.to_string(), &cfg);
+            }
+            UiAction::ImportSettings => {
+                match Self::settings_share_path().filter(|p| p.exists()) {
+                    Some(p) => {
+                        self.cfg = AppConfig::load_from(&p);
+                        self.cfg.save();
+                        let cfg = self.cfg.clone();
+                        self.sm.apply_targets(&cfg);
+                        let t = self.last_media_accent;
+                        self.sync_accent(t);
+                        self.sm.show_peek(PeekKind::Notice, "Settings imported", "from islet-settings.json".to_string(), &cfg);
+                    }
+                    None => self.sm.show_peek(PeekKind::Notice, "Nothing to import", "Put islet-settings.json on your Desktop".to_string(), &cfg),
+                }
+            }
             UiAction::OpenLogs => {
                 let dir = crate::config::app_data_dir().join("logs");
                 let _ = std::fs::create_dir_all(&dir);
@@ -2302,7 +2327,7 @@ fn make_notch_icon() -> HICON {
     // The app icon linked into the exe (assets/icon.res); the drawn pill below is the fallback.
     unsafe {
         if let Ok(h) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) {
-            if let Ok(icon) = windows::Win32::UI::WindowsAndMessaging::LoadIconW(Some(h.into()), windows::core::PCWSTR(1 as *const u16)) {
+            if let Ok(icon) = windows::Win32::UI::WindowsAndMessaging::LoadIconW(Some(h.into()), windows::core::PCWSTR(std::ptr::dangling::<u16>())) {
                 return icon;
             }
         }

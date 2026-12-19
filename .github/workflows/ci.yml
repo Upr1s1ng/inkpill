@@ -18,7 +18,7 @@ jobs:
       - name: Tests
         run: cargo test
       - name: Clippy
-        run: cargo clippy --all-targets
+        run: cargo clippy --all-targets -- -D warnings
       - name: Release build and size budget
         shell: pwsh
         run: |

@@ -210,7 +210,12 @@ impl AppConfig {
     }
 
     pub fn load() -> Self {
-        let path = app_data_dir().join("config.json");
+        Self::load_from(&app_data_dir().join("config.json"))
+    }
+
+    /// Loads settings from any config file (used by Import settings).
+    pub fn load_from(path: &std::path::Path) -> Self {
+        let path = path.to_path_buf();
         let Ok(raw) = fs::read_to_string(&path) else {
             return Self::default();
         };

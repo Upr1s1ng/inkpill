@@ -134,6 +134,8 @@ pub enum UiAction {
     OpenDataFolder,
     OpenLogs,
     ResetSettings,
+    ExportSettings,
+    ImportSettings,
     LaunchShortcut(usize),
     RemoveShortcut(u64),
     AddShortcut,
@@ -1042,7 +1044,7 @@ pub fn wrap_lyric(d2d: &D2dRenderer, text: &str, font: &windows::Win32::Graphics
             continue;
         }
         let worst = d2d.measure_text(a, font).max(d2d.measure_text(b, font));
-        if best.map_or(true, |(w, _)| worst < w) {
+        if best.is_none_or(|(w, _)| worst < w) {
             best = Some((worst, i));
         }
     }
@@ -1730,7 +1732,7 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
         let shown: Vec<_> = cells.iter().enumerate().filter(|(i, _)| rings_on[*i]).map(|(_, c)| c).collect();
         let cw = (rg.w - 16.0) / shown.len().max(1) as f32;
         for (i, (f, c, v, l, a)) in shown.iter().enumerate() {
-            stat_ring(d2d, hits, Rect::new(rg.x + 10.0 + i as f32 * cw, rg.cy() - 17.0, cw - 8.0, 34.0), *f, *c, v, l, a.clone());
+            stat_ring(d2d, hits, Rect::new(rg.x + 10.0 + i as f32 * cw, rg.cy() - 17.0, cw - 8.0, 34.0), *f, *c, v, l, *a);
         }
     }
 
@@ -2852,7 +2854,7 @@ pub fn draw_settings_window(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData
         } else if hov {
             d2d.fill_round_rect(r.x, r.y, r.w, r.h, 12.0, rgba(255, 255, 255, 0.06));
         }
-        let col = if active { TEXT_PRIMARY } else if hov { TEXT_PRIMARY } else { TEXT_SECONDARY };
+        let col = if active || hov { TEXT_PRIMARY } else { TEXT_SECONDARY };
         settings_page_icon(i, d2d, r.x + 24.0, r.cy(), col);
         d2d.draw_text(name, r.x + 46.0, r.y, r.w - 52.0, r.h, col, if active { &d2d.font_semibold } else { &d2d.font_small }, 0);
         hits.push(r, UiAction::SettingsPage(i as u8));
@@ -3225,6 +3227,10 @@ fn settings_about(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: R
     }
     button(d2d, hits, Rect::new(b.x, r.y + r.h + 12.0, 150.0, 28.0), "Reset settings", Btn::Secondary, UiAction::ResetSettings);
     d2d.draw_text("Restores every option to its default. Tasks, shelf and links are kept.", b.x + 162.0, r.y + r.h + 12.0, b.w - 162.0, 28.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    let y2 = r.y + r.h + 52.0;
+    button(d2d, hits, Rect::new(b.x, y2, 150.0, 28.0), "Export settings", Btn::Secondary, UiAction::ExportSettings);
+    button(d2d, hits, Rect::new(b.x + 160.0, y2, 150.0, 28.0), "Import settings", Btn::Secondary, UiAction::ImportSettings);
+    d2d.draw_text("Desktop\\islet-settings.json, no tokens", b.x + 322.0, y2, b.w - 322.0, 28.0, TEXT_MUTED, &d2d.font_tiny, 0);
 }
 
 #[cfg(test)]

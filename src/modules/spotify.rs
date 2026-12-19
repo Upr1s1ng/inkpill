@@ -181,7 +181,7 @@ fn load_client_id() -> Option<String> {
 }
 
 fn save_client_id(id: &str) {
-    let _ = crate::util::write_atomic(&id_path(), &format!("{{\"client_id\":\"{id}\"}}"));
+    let _ = crate::util::write_atomic(id_path(), format!("{{\"client_id\":\"{id}\"}}"));
 }
 
 fn load_token() -> Option<Token> {
