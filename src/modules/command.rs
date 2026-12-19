@@ -106,6 +106,7 @@ pub fn parse(input: &str, shortcuts: &[AppShortcut]) -> Option<Command> {
     }
     parse_timer(s)
         .or_else(|| parse_power(s))
+        .or_else(|| parse_tool(s))
         .or_else(|| parse_open(s, shortcuts))
         .or_else(|| parse_convert(s))
         .or_else(|| parse_percent_of(s))
@@ -690,6 +691,221 @@ pub fn eval(s: &str) -> Option<(f64, bool)> {
     (p.p == p.t.len() && v.is_finite()).then_some((v, p.ops > 0))
 }
 
+/// A tool result that is copied on Enter (shown like a calculation).
+fn copy_command(title: String, copy: String) -> Command {
+    let mut c = Command::new(CmdKind::Calc, title, "Enter to copy");
+    c.copy = Some(copy);
+    c
+}
+
+/// Small utilities: colours, emoji, ids, passwords, number bases, base64.
+fn parse_tool(s: &str) -> Option<Command> {
+    let (w, rest) = split_word(s);
+    let rest = rest.trim();
+    match w.to_ascii_lowercase().as_str() {
+        "color" | "colour" | "hex" if !rest.is_empty() && w != "hex" => parse_color(rest),
+        "uuid" | "guid" if rest.is_empty() => {
+            let u = random_uuid();
+            Some(copy_command(u.clone(), u))
+        }
+        "pw" | "password" => {
+            let n = if rest.is_empty() { 16 } else { rest.parse::<usize>().ok()? };
+            if !(4..=64).contains(&n) {
+                return None;
+            }
+            let p = random_password(n);
+            Some(copy_command(p.clone(), p))
+        }
+        "b64" | "base64" if !rest.is_empty() => {
+            let e = base64_encode(rest.as_bytes());
+            Some(copy_command(e.clone(), e))
+        }
+        "unb64" | "b64d" if !rest.is_empty() => {
+            let d = base64_decode(rest)?;
+            Some(copy_command(d.clone(), d))
+        }
+        _ => parse_emoji(s).or_else(|| parse_base(s)),
+    }
+}
+
+/// `255 to hex`, `0xff to dec`, `1010 to dec`, `42 to bin`.
+fn parse_base(s: &str) -> Option<Command> {
+    let low = s.to_ascii_lowercase();
+    let (left, right) = low.split_once(" to ")?;
+    let (left, right) = (left.trim(), right.trim());
+    let n: u64 = if let Some(h) = left.strip_prefix("0x") {
+        u64::from_str_radix(h, 16).ok()?
+    } else if let Some(b) = left.strip_prefix("0b") {
+        u64::from_str_radix(b, 2).ok()?
+    } else if left.chars().all(|c| c.is_ascii_digit()) && !left.is_empty() {
+        left.parse().ok()?
+    } else {
+        return None;
+    };
+    let out = match right {
+        "hex" => format!("0x{:X}", n),
+        "bin" | "binary" => format!("0b{:b}", n),
+        "oct" | "octal" => format!("0o{:o}", n),
+        "dec" | "decimal" if left.starts_with("0x") || left.starts_with("0b") => n.to_string(),
+        _ => return None,
+    };
+    Some(copy_command(format!("= {out}"), out))
+}
+
+fn parse_hex_color(t: &str) -> Option<(u8, u8, u8)> {
+    let h = t.strip_prefix('#').unwrap_or(t);
+    let v = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    if !h.is_ascii() {
+        return None;
+    }
+    match h.len() {
+        6 => Some((v(0)?, v(2)?, v(4)?)),
+        3 => {
+            let d = |i: usize| u8::from_str_radix(&h[i..i + 1], 16).ok().map(|x| x * 17);
+            Some((d(0)?, d(1)?, d(2)?))
+        }
+        _ => None,
+    }
+}
+
+fn parse_rgb_color(t: &str) -> Option<(u8, u8, u8)> {
+    let inner = t.strip_prefix("rgb(")?.strip_suffix(')')?;
+    let p: Vec<u8> = inner.split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+    (p.len() == 3).then(|| (p[0], p[1], p[2]))
+}
+
+pub fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (u32, u32, u32) {
+    let (r, g, b) = (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    let l = (mx + mn) / 2.0;
+    let d = mx - mn;
+    if d == 0.0 {
+        return (0, 0, (l * 100.0).round() as u32);
+    }
+    let sat = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if mx == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if mx == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } * 60.0;
+    (h.round() as u32 % 360, (sat * 100.0).round() as u32, (l * 100.0).round() as u32)
+}
+
+fn parse_color(rest: &str) -> Option<Command> {
+    let t = rest.trim().to_ascii_lowercase();
+    let (r, g, b) = parse_hex_color(&t).or_else(|| parse_rgb_color(&t))?;
+    let (h, sa, l) = rgb_to_hsl(r, g, b);
+    let hex = format!("#{:02X}{:02X}{:02X}", r, g, b);
+    let title = format!("{hex}  rgb({r}, {g}, {b})  hsl({h}, {sa}%, {l}%)");
+    let copy = if t.starts_with("rgb(") { hex } else { format!("rgb({r}, {g}, {b})") };
+    Some(copy_command(title, copy))
+}
+
+const EMOJI: &[(&str, &str)] = &[
+    ("smile", "\u{1F604}"), ("grin", "\u{1F601}"), ("joy", "\u{1F602}"), ("wink", "\u{1F609}"),
+    ("heart", "\u{2764}\u{FE0F}"), ("fire", "\u{1F525}"), ("thumbsup", "\u{1F44D}"),
+    ("thumbsdown", "\u{1F44E}"), ("clap", "\u{1F44F}"), ("party", "\u{1F389}"),
+    ("think", "\u{1F914}"), ("cry", "\u{1F622}"), ("sob", "\u{1F62D}"), ("cool", "\u{1F60E}"),
+    ("eyes", "\u{1F440}"), ("pray", "\u{1F64F}"), ("ok", "\u{1F44C}"), ("100", "\u{1F4AF}"),
+    ("star", "\u{2B50}"), ("check", "\u{2705}"), ("x", "\u{274C}"), ("warning", "\u{26A0}\u{FE0F}"),
+    ("rocket", "\u{1F680}"), ("skull", "\u{1F480}"), ("sparkles", "\u{2728}"),
+    ("shrug", "\u{1F937}"), ("wave", "\u{1F44B}"), ("muscle", "\u{1F4AA}"), ("sun", "\u{2600}\u{FE0F}"),
+    ("moon", "\u{1F319}"), ("coffee", "\u{2615}"), ("pizza", "\u{1F355}"), ("music", "\u{1F3B5}"),
+    ("game", "\u{1F3AE}"), ("bug", "\u{1F41B}"), ("lock", "\u{1F512}"), ("bulb", "\u{1F4A1}"),
+];
+
+/// `:fire` -> the emoji (prefix match, first hit).
+fn parse_emoji(s: &str) -> Option<Command> {
+    let q = s.strip_prefix(':')?.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let (name, e) = EMOJI
+        .iter()
+        .find(|(n, _)| *n == q)
+        .or_else(|| EMOJI.iter().find(|(n, _)| n.starts_with(&q)))?;
+    Some(copy_command(format!("{e}  :{name}"), (*e).to_string()))
+}
+
+fn random_bytes<const N: usize>() -> [u8; N] {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let mut out = [0u8; N];
+    let mut i = 0;
+    while i < N {
+        let mut h = RandomState::new().build_hasher();
+        h.write_usize(i);
+        for b in h.finish().to_le_bytes() {
+            if i < N {
+                out[i] = b;
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn random_uuid() -> String {
+    let mut b = random_bytes::<16>();
+    b[6] = (b[6] & 0x0F) | 0x40;
+    b[8] = (b[8] & 0x3F) | 0x80;
+    let h: Vec<String> = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat())
+}
+
+fn random_password(n: usize) -> String {
+    const SET: &[u8] = b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*-_";
+    let mut out = String::new();
+    let mut buf = Vec::new();
+    while out.len() < n {
+        if buf.is_empty() {
+            buf = random_bytes::<64>().to_vec();
+        }
+        let b = buf.pop().unwrap_or(0) as usize;
+        // Reject the biased tail so every symbol is equally likely.
+        if b < 256 - 256 % SET.len() {
+            out.push(SET[b % SET.len()] as char);
+        }
+    }
+    out
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn base64_encode(data: &[u8]) -> String {
+    let mut out = String::new();
+    for ch in data.chunks(3) {
+        let n = (ch[0] as u32) << 16 | (*ch.get(1).unwrap_or(&0) as u32) << 8 | *ch.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= ch.len() {
+                out.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+pub fn base64_decode(s: &str) -> Option<String> {
+    let mut bits = 0u32;
+    let mut n = 0;
+    let mut out = Vec::new();
+    for c in s.trim_end_matches('=').bytes() {
+        let v = B64.iter().position(|&x| x == c)? as u32;
+        bits = bits << 6 | v;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n & 0xFF) as u8);
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn calc_command(v: f64) -> Command {
     let raw = fmt_sig(v, 12);
     let mut c = Command::new(CmdKind::Calc, format!("= {}", group(&raw)), "Enter to copy");
@@ -1136,6 +1352,26 @@ mod tests {
 
 #[cfg(test)]
 mod open_guard_tests {
+    use super::*;
+    #[test]
+    fn tools() {
+        let c = parse_tool("color #ff8800").unwrap();
+        assert_eq!(c.copy.as_deref(), Some("rgb(255, 136, 0)"));
+        assert!(c.title.contains("hsl(32, 100%, 50%)"));
+        assert_eq!(parse_tool("color rgb(255,0,0)").unwrap().copy.as_deref(), Some("#FF0000"));
+        assert_eq!(parse_tool(":fire").unwrap().copy.as_deref(), Some("\u{1F525}"));
+        assert_eq!(parse_tool("255 to hex").unwrap().copy.as_deref(), Some("0xFF"));
+        assert_eq!(parse_tool("0xff to dec").unwrap().copy.as_deref(), Some("255"));
+        assert_eq!(parse_tool("pw 20").unwrap().copy.unwrap().len(), 20);
+        assert!(parse_tool("pw 2").is_none());
+        let u = parse_tool("uuid").unwrap().copy.unwrap();
+        assert_eq!(u.len(), 36);
+        assert_eq!(&u[14..15], "4");
+        assert_eq!(base64_encode(b"Hello"), "SGVsbG8=");
+        assert_eq!(base64_decode("SGVsbG8=").as_deref(), Some("Hello"));
+        assert_eq!(parse_tool("b64 hi").unwrap().copy.as_deref(), Some("aGk="));
+    }
+
     use super::scheme_allowed;
     #[test]
     fn schemes() {

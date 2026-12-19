@@ -52,6 +52,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 | `20 usd to eur`, `£50 to jpy` | currency conversion (≈30 currencies, ECB rates) |
 | `t 20m`, `timer 1h30m tea` | starts a quick timer |
 | `sw` | starts the stopwatch |
+| `color #ff8800`, `:fire`, `255 to hex`, `uuid`, `pw 20`, `b64 text` | colour converter, emoji, number bases, id/password generator, base64 (Enter copies) |
 | `open notepad`, `open github.com` | launches a pinned app, alias, site or path |
 | `? anything` | forces a web search |
 
