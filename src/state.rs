@@ -208,6 +208,15 @@ pub fn in_quiet_window(now: u32, start: u32, end: u32) -> bool {
     if start <= end { now >= start && now < end } else { now >= start || now < end }
 }
 
+/// Quiet-hours presets as (start, end) minutes since midnight.
+pub fn quiet_bounds(window: u8) -> (u32, u32) {
+    match window {
+        1 => (23 * 60, 8 * 60),
+        2 => (0, 6 * 60),
+        _ => (22 * 60, 7 * 60),
+    }
+}
+
 impl PeekKind {
     /// Peeks that answer a user action or warn about power; never silenced by quiet hours.
     pub fn essential(&self) -> bool {
@@ -460,7 +469,8 @@ impl NotchStateMachine {
         }
         if cfg.quiet_hours && !kind.essential() {
             let t = crate::util::local_now();
-            if in_quiet_window(t.wHour as u32 * 60 + t.wMinute as u32, 22 * 60, 7 * 60) {
+            let (qs, qe) = quiet_bounds(cfg.quiet_window);
+            if in_quiet_window(t.wHour as u32 * 60 + t.wMinute as u32, qs, qe) {
                 return;
             }
         }
@@ -709,6 +719,13 @@ mod quiet_tests {
         assert!(!in_quiet_window(12 * 60, 22 * 60, 7 * 60));
         assert!(!in_quiet_window(7 * 60, 22 * 60, 7 * 60));
         assert!(in_quiet_window(60, 0, 120));
+    }
+    #[test]
+    fn quiet_presets() {
+        assert_eq!(quiet_bounds(0), (1320, 420));
+        assert_eq!(quiet_bounds(1), (1380, 480));
+        assert_eq!(quiet_bounds(2), (0, 360));
+        assert_eq!(quiet_bounds(9), (1320, 420));
     }
     #[test]
     fn essentials() {

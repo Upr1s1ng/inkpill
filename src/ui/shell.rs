@@ -145,6 +145,7 @@ pub enum UiAction {
     ToggleOpenClick,
     ToggleFastAnimation,
     SetStatusRing(u8),
+    SetQuietWindow(u8),
     ToggleChimes,
     SetWaterGoal(u32),
 }
@@ -2921,7 +2922,7 @@ fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHit
     choice_row(d2d, hits, r, "Alerts stay", "How long a peek stays on screen", 270.0, &["0.5×", "0.75×", "1×", "1.5×", "2×"], cur, |i| UiAction::SetPeekStay(stays[i]));
     let y = b.y + r.h + 18.0;
     section_label(d2d, b.x, y, b.w, "SHOW ALERTS FOR");
-    toggle_card(
+    let tc_h = toggle_card(
         d2d,
         hits,
         b.x,
@@ -2931,11 +2932,14 @@ fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHit
             ("Volume & brightness", "A slider peek when you change either", cfg.hud_enabled, UiAction::ToggleHud),
             ("Downloads", "Finished downloads, with an Open button", cfg.download_alerts, UiAction::ToggleDownloadAlerts),
             ("USB, Bluetooth & network", "Plug-ins, connections, VPN and going offline", cfg.device_alerts, UiAction::ToggleDeviceAlerts),
-            ("Quiet hours", "Between 22:00 and 07:00 only volume, battery and media peeks show", cfg.quiet_hours, UiAction::ToggleQuietHours),
+            ("Quiet hours", "In the quiet window only volume, battery and media peeks show", cfg.quiet_hours, UiAction::ToggleQuietHours),
             ("Reminder sounds", "A soft chime with timers and water reminders", cfg.chimes_enabled, UiAction::ToggleChimes),
             ("Mute / deafen badge", "A badge beside the island while you're muted in a call", cfg.mute_indicator, UiAction::ToggleMuteIndicator),
         ],
     );
+    let qr = Rect::new(b.x, y + 22.0 + tc_h + 10.0, b.w, 56.0);
+    glass(d2d, qr, 18.0, 1.0);
+    choice_row(d2d, hits, qr, "Quiet window", "When quiet hours apply", 230.0, &["22–07", "23–08", "00–06"], cfg.quiet_window.min(2) as usize, |i| UiAction::SetQuietWindow(i as u8));
 }
 
 fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {

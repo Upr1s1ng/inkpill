@@ -1737,6 +1737,10 @@ impl WindowInner {
                 self.cfg.fast_animation = !self.cfg.fast_animation;
                 self.cfg.save();
             }
+            UiAction::SetQuietWindow(i) => {
+                self.cfg.quiet_window = i.min(2);
+                self.cfg.save();
+            }
             UiAction::SetStatusRing(i) => {
                 self.cfg.status_ring = i.min(2);
                 self.cfg.save();

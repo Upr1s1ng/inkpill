@@ -77,6 +77,7 @@ pub struct AppConfig {
     pub mascot_idle_secs: u64,
     pub open_click: bool,
     pub fast_animation: bool,
+    pub quiet_window: u8, // 0 = 22-07, 1 = 23-08, 2 = 00-06
     pub status_ring: u8, // 0 = Water, 1 = Tasks, 2 = Off
     pub chimes_enabled: bool,
     pub daily_goal_ml: u32,
@@ -140,6 +141,7 @@ impl Default for AppConfig {
             mascot_idle_secs: 40,
             open_click: false,
             fast_animation: false,
+            quiet_window: 0,
             status_ring: 0,
             chimes_enabled: true,
             daily_goal_ml: 2000,
@@ -285,6 +287,9 @@ impl AppConfig {
         if let Some(b) = map.get("fast_animation").and_then(JsonVal::as_bool) {
             cfg.fast_animation = b;
         }
+        if let Some(n) = map.get("quiet_window").and_then(JsonVal::as_f64) {
+            cfg.quiet_window = (n as u8).min(2);
+        }
         if let Some(n) = map.get("status_ring").and_then(JsonVal::as_f64) {
             cfg.status_ring = (n as u8).min(2);
         }
@@ -345,6 +350,7 @@ impl AppConfig {
         map.insert("auto_update".into(), JsonVal::Bool(self.auto_update));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
+        map.insert("quiet_window".into(), JsonVal::Num(self.quiet_window as f64));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
         map.insert("chimes_enabled".into(), JsonVal::Bool(self.chimes_enabled));
         map.insert("daily_goal_ml".into(), JsonVal::Num(self.daily_goal_ml as f64));
