@@ -1103,6 +1103,7 @@ impl WindowInner {
             drag_active: self.drag_active,
             sensors: self.sensors,
             sys: self.stats.last,
+            top_proc: self.stats.top.clone(),
         };
         self.d2d.begin_draw();
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, cw, &mut self.hits);

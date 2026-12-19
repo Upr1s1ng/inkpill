@@ -320,6 +320,8 @@ pub struct ShellData<'a> {
     /// Microphone / camera currently in use by some app.
     pub sensors: SensorUse,
     pub sys: crate::modules::sysstats::SysStats,
+    /// Busiest process (exe name, share of total CPU), while the Controls tab samples.
+    pub top_proc: Option<(String, f32)>,
 }
 
 impl ShellData<'_> {
@@ -2570,6 +2572,10 @@ fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mu
     d2d.draw_text(&st, mr.x + mr.w - 314.0, mr.y + 6.0, 300.0, 20.0, TEXT_MUTED, &d2d.font_tiny, 2);
     let net = format!("\u{2193} {}   \u{2191} {}", crate::modules::sysstats::fmt_rate(data.sys.net_down), crate::modules::sysstats::fmt_rate(data.sys.net_up));
     d2d.draw_text(&net, mr.x + 14.0 + 80.0, mr.y + 6.0, 220.0, 20.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    if let Some((name, f)) = &data.top_proc {
+        let t = format!("Busiest: {} {}%", name.trim_end_matches(".exe"), (f * 100.0).round() as i32);
+        d2d.draw_text(&t, mr.x + mr.w - 200.0, mr.y + mr.h - 20.0, 186.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 2);
+    }
     let row_h = 32.0;
     let rows = ((mr.h - 30.0) / row_h).floor().max(1.0) as usize;
     hits.scroll_area = Some(mr);

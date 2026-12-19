@@ -22,6 +22,52 @@ pub struct StatsSampler {
     pub last: SysStats,
     disk_tick: u32,
     net_prev: Option<(u64, u64, std::time::Instant)>,
+    proc_prev: std::collections::HashMap<u32, u64>,
+    proc_t: Option<std::time::Instant>,
+    /// Busiest process since the last sample: (exe name, CPU fraction of the whole machine).
+    pub top: Option<(String, f32)>,
+}
+
+/// The process that used the most CPU between two readings (`now` = pid, name, CPU time in
+/// 100 ns units). `dt` is the wall time between them, `ncpu` the logical processor count.
+pub fn top_by_delta(prev: &std::collections::HashMap<u32, u64>, now: &[(u32, String, u64)], dt: f32, ncpu: u32) -> Option<(String, f32)> {
+    if dt <= 0.0 {
+        return None;
+    }
+    let mut best: Option<(String, f32)> = None;
+    for (pid, name, t) in now {
+        let Some(p) = prev.get(pid) else { continue };
+        let frac = t.saturating_sub(*p) as f32 / 1e7 / dt / ncpu.max(1) as f32;
+        if frac > 0.0 && best.as_ref().is_none_or(|b| frac > b.1) {
+            best = Some((name.clone(), frac.min(1.0)));
+        }
+    }
+    best
+}
+
+fn process_times() -> Vec<(u32, String, u64)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut out = Vec::new();
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return out };
+    let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut ok = unsafe { Process32FirstW(snap, &mut e) }.is_ok();
+    while ok {
+        if e.th32ProcessID > 4 {
+            if let Ok(h) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, e.th32ProcessID) } {
+                let (mut c, mut x, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+                if unsafe { GetProcessTimes(h, &mut c, &mut x, &mut k, &mut u) }.is_ok() {
+                    let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                    out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..len]), ft(k) + ft(u)));
+                }
+                let _ = unsafe { CloseHandle(h) };
+            }
+        }
+        ok = unsafe { Process32NextW(snap, &mut e) }.is_ok();
+    }
+    let _ = unsafe { CloseHandle(snap) };
+    out
 }
 
 fn ft(f: FILETIME) -> u64 {
@@ -62,6 +108,14 @@ impl StatsSampler {
             }
             self.net_prev = Some((rx, tx, now));
         }
+        let now_t = std::time::Instant::now();
+        let procs = process_times();
+        if let Some(t) = self.proc_t {
+            let ncpu = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1);
+            self.top = top_by_delta(&self.proc_prev, &procs, now_t.duration_since(t).as_secs_f32(), ncpu);
+        }
+        self.proc_prev = procs.iter().map(|(p, _, t)| (*p, *t)).collect();
+        self.proc_t = Some(now_t);
         self.disk_tick += 1;
         if self.disk_tick % 15 == 1 {
             self.last.disk = system_drive_used();
@@ -143,6 +197,17 @@ mod tests {
         assert_eq!(used_fraction(25, 100), 0.75);
         assert_eq!(used_fraction(0, 0), 0.0);
         assert_eq!(used_fraction(200, 100), 0.0);
+    }
+    #[test]
+    fn top_process() {
+        let mut prev = std::collections::HashMap::new();
+        prev.insert(10u32, 0u64);
+        prev.insert(11u32, 0u64);
+        let now = vec![(10, "a.exe".to_string(), 10_000_000u64), (11, "b.exe".to_string(), 30_000_000), (12, "new.exe".to_string(), 99)];
+        let (n, f) = top_by_delta(&prev, &now, 1.0, 4).unwrap();
+        assert_eq!(n, "b.exe");
+        assert!((f - 0.75).abs() < 1e-4);
+        assert!(top_by_delta(&prev, &now, 0.0, 4).is_none());
     }
     #[test]
     fn sampler_runs() {
