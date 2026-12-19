@@ -1593,12 +1593,6 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
             let (sp, accent) = (data.spotify, data.accent());
             let ry = art.y + 63.0;
             let x0 = tx + tw - 11.0;
-            icon_button(d2d, hits, x0 - 54.0, ry, 11.0, sp.shuffle, UiAction::SpShuffle, |d, x, y, c| {
-                draw_icon_shuffle(d, x, y, 6.0, if sp.shuffle { accent } else { c })
-            });
-            icon_button(d2d, hits, x0 - 27.0, ry, 11.0, sp.repeat > 0, UiAction::SpRepeat, |d, x, y, c| {
-                draw_icon_repeat(d, x, y, 6.0, if sp.repeat > 0 { accent } else { c }, sp.repeat == 2)
-            });
             let liked = sp.liked == Some(true);
             icon_button(d2d, hits, x0, ry, 11.0, liked, UiAction::SpLike, |d, x, y, c| {
                 draw_icon_heart(d, x, y, 5.6, if liked { ROSE } else { c }, liked)
@@ -1641,6 +1635,15 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
         }
         hits.push(play, UiAction::MediaTogglePlay);
         icon_button(d2d, hits, mid + 48.0, cy, 16.0, false, UiAction::MediaNext, |d, x, y, c| draw_icon_next(d, x, y, 6.0, c));
+        if data.sp_ctl {
+            let (sp, accent) = (data.spotify, data.accent());
+            icon_button(d2d, hits, left.x + 30.0, cy, 13.0, sp.shuffle, UiAction::SpShuffle, |d, x, y, c| {
+                draw_icon_shuffle(d, x, y, 6.0, if sp.shuffle { accent } else { c })
+            });
+            icon_button(d2d, hits, left.x + left.w - 30.0, cy, 13.0, sp.repeat > 0, UiAction::SpRepeat, |d, x, y, c| {
+                draw_icon_repeat(d, x, y, 6.0, if sp.repeat > 0 { accent } else { c }, sp.repeat == 2)
+            });
+        }
     } else {
         let t = local_now();
         let frac = (t.wHour as f32 * 60.0 + t.wMinute as f32) / 1440.0;
