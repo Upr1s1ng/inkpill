@@ -601,7 +601,13 @@ impl WindowInner {
         let pw = (cw * s).ceil() as i32;
         let ph = (ch * s).ceil() as i32;
         self.canvas_px = (pw, ph);
-        let x = self.mon_rect.left + ((self.mon_rect.right - self.mon_rect.left) - pw) / 2;
+        let mon_w = self.mon_rect.right - self.mon_rect.left;
+        let shift = match self.cfg.h_position {
+            1 => -(mon_w as f32 * 0.3) as i32,
+            2 => (mon_w as f32 * 0.3) as i32,
+            _ => 0,
+        };
+        let x = (self.mon_rect.left + (mon_w - pw) / 2 + shift).clamp(self.mon_rect.left, (self.mon_rect.right - pw).max(self.mon_rect.left));
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, self.mon_rect.top, pw, ph, SWP_NOACTIVATE);
         }
@@ -1884,6 +1890,11 @@ impl WindowInner {
             UiAction::SetLyricSize(i) => {
                 self.cfg.lyric_size = i.min(2);
                 crate::state::LYRIC_SIZE.store(self.cfg.lyric_size, std::sync::atomic::Ordering::Relaxed);
+                self.cfg.save();
+                self.relayout();
+            }
+            UiAction::SetHPosition(i) => {
+                self.cfg.h_position = i.min(2);
                 self.cfg.save();
                 self.relayout();
             }

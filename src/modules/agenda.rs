@@ -2,8 +2,8 @@
 //!
 //! Put an export (Outlook, Google, Apple...) at `%LOCALAPPDATA%\Islet\calendar.ics`, or write
 //! another path into `%LOCALAPPDATA%\Islet\calendar_path.txt`. Command bar: `next` / `agenda`
-//! shows the next event with a countdown, `join` opens its meeting link. Single events only;
-//! recurring rules (RRULE) are not expanded.
+//! shows the next event with a countdown, `join` opens its meeting link. Recurring events are
+//! expanded for FREQ=DAILY/WEEKLY (INTERVAL, BYDAY, COUNT, UNTIL); other rules show only the first start.
 
 use crate::config::app_data_dir;
 use crate::modules::cmdtools::days_from_civil;
@@ -65,15 +65,104 @@ fn find_link(text: &str) -> Option<String> {
         .map(|w| w.trim_end_matches(['>', ')', '"']).to_string())
 }
 
+struct Rule {
+    weekly: bool,
+    interval: i64,
+    days: Vec<i64>,
+    count: Option<i64>,
+    until: Option<i64>,
+}
+
+fn parse_rule(val: &str, offset: i64) -> Option<Rule> {
+    let mut r = Rule { weekly: false, interval: 1, days: Vec::new(), count: None, until: None };
+    let mut freq = false;
+    for part in val.split(';') {
+        let (k, v) = part.split_once('=')?;
+        match k {
+            "FREQ" => match v {
+                "DAILY" => freq = true,
+                "WEEKLY" => {
+                    freq = true;
+                    r.weekly = true;
+                }
+                _ => return None,
+            },
+            "INTERVAL" => r.interval = v.parse::<i64>().ok()?.clamp(1, 52),
+            "COUNT" => r.count = v.parse().ok(),
+            "UNTIL" => r.until = parse_dt(v, offset).map(|t| if v.contains('T') { t } else { t + 86_399 }),
+            "BYDAY" => {
+                r.days = v
+                    .split(',')
+                    .filter_map(|d| ["MO", "TU", "WE", "TH", "FR", "SA", "SU"].iter().position(|x| d.ends_with(x)).map(|i| i as i64))
+                    .collect()
+            }
+            _ => {}
+        }
+    }
+    freq.then_some(r)
+}
+
+/// Occurrences of a rule starting at `start`, restricted to `[from, to]` (local-epoch seconds).
+fn expand(start: i64, r: &Rule, from: i64, to: i64) -> Vec<i64> {
+    let day0 = start.div_euclid(86_400);
+    let tod = start.rem_euclid(86_400);
+    let wd0 = (day0 + 3).rem_euclid(7); // 1970-01-01 was a Thursday; Monday = 0
+    let mut out = Vec::new();
+    let mut n = 0i64;
+    // Without COUNT there is no need to walk the years before the window.
+    let first = if r.count.is_none() { ((from - start) / 86_400 - 14).max(0) } else { 0 };
+    let last = ((to.max(start) - start) / 86_400 + 1).min(first + 3000);
+    for d in first..=last {
+        let day = day0 + d;
+        let hit = if r.weekly {
+            let weeks = (day - (day0 - wd0)).div_euclid(7);
+            let wd = (day + 3).rem_euclid(7);
+            let allowed = if r.days.is_empty() { wd == wd0 } else { r.days.contains(&wd) };
+            allowed && weeks % r.interval == 0
+        } else {
+            d % r.interval == 0
+        };
+        if !hit {
+            continue;
+        }
+        let t = day * 86_400 + tod;
+        if r.until.is_some_and(|u| t > u) {
+            break;
+        }
+        n += 1;
+        if r.count.is_some_and(|c| n > c) {
+            break;
+        }
+        if t >= from && t <= to {
+            out.push(t);
+        }
+    }
+    out
+}
+
 pub fn parse_ics(raw: &str, offset: i64) -> Vec<Event> {
+    parse_ics_at(raw, offset, local_epoch_now())
+}
+
+/// Parses events; recurring ones are expanded to the occurrences from a day ago to 60 days ahead of `now`.
+pub fn parse_ics_at(raw: &str, offset: i64, now: i64) -> Vec<Event> {
     let mut events = Vec::new();
-    let mut cur: Option<(Option<i64>, String, String)> = None;
+    let mut cur: Option<(Option<i64>, String, String, Option<Rule>)> = None;
     for line in unfold(raw) {
         if line == "BEGIN:VEVENT" {
-            cur = Some((None, String::new(), String::new()));
+            cur = Some((None, String::new(), String::new(), None));
         } else if line == "END:VEVENT" {
-            if let Some((Some(start), title, blob)) = cur.take() {
-                events.push(Event { start, title: if title.is_empty() { "(no title)".into() } else { title }, link: find_link(&blob) });
+            if let Some((Some(start), title, blob, rule)) = cur.take() {
+                let title = if title.is_empty() { "(no title)".to_string() } else { title };
+                let link = find_link(&blob);
+                match rule {
+                    Some(r) => {
+                        for t in expand(start, &r, now - 86_400, now + 60 * 86_400) {
+                            events.push(Event { start: t, title: title.clone(), link: link.clone() });
+                        }
+                    }
+                    None => events.push(Event { start, title, link }),
+                }
             }
             cur = None;
         } else if let Some(c) = cur.as_mut() {
@@ -81,6 +170,7 @@ pub fn parse_ics(raw: &str, offset: i64) -> Vec<Event> {
             let name = key.split(';').next().unwrap_or("");
             match name {
                 "DTSTART" => c.0 = parse_dt(val, offset),
+                "RRULE" => c.3 = parse_rule(val, offset),
                 "SUMMARY" => c.1 = val.replace("\\,", ",").replace("\\;", ";"),
                 "LOCATION" | "DESCRIPTION" | "URL" => {
                     c.2.push(' ');
@@ -174,10 +264,27 @@ mod tests {
     }
 
     #[test]
-    fn announces_once() {
-        assert_eq!(countdown(0), "now");
-        let mut last = 0;
-        let ev = parse_ics(ICS, 0);
-        let _ = (&ev, &mut last);
+    fn expands_weekly_byday_with_count() {
+        let raw = "BEGIN:VEVENT\nDTSTART:20261221T090000\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4\nSUMMARY:Gym\nEND:VEVENT\n";
+        let now = parse_dt("20261220T000000", 0).unwrap();
+        let ev = parse_ics_at(raw, 0, now);
+        // 21 Dec 2026 is a Monday: Mon 21, Wed 23, Mon 28, Wed 30.
+        assert_eq!(ev.len(), 4);
+        assert_eq!(ev[1].start - ev[0].start, 2 * 86_400);
+        assert_eq!(ev[2].start - ev[0].start, 7 * 86_400);
+    }
+
+    #[test]
+    fn expands_daily_until() {
+        let raw = "BEGIN:VEVENT\nDTSTART:20261221T090000\nRRULE:FREQ=DAILY;INTERVAL=2;UNTIL=20261227T000000\nSUMMARY:Pills\nEND:VEVENT\n";
+        let now = parse_dt("20261220T000000", 0).unwrap();
+        let ev = parse_ics_at(raw, 0, now);
+        assert_eq!(ev.len(), 3); // 21, 23, 25
+    }
+
+    #[test]
+    fn unsupported_rule_keeps_first_start() {
+        let raw = "BEGIN:VEVENT\nDTSTART:20261221T090000\nRRULE:FREQ=MONTHLY\nSUMMARY:Rent\nEND:VEVENT\n";
+        assert_eq!(parse_ics_at(raw, 0, 0).len(), 1);
     }
 }

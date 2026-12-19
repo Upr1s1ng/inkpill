@@ -87,6 +87,8 @@ pub struct AppConfig {
     pub lyric_size: u8,
     /// Island corner roundness: 0 sharp, 1 default, 2 round.
     pub roundness: u8,
+    /// Horizontal placement: 0 centre, 1 left, 2 right.
+    pub h_position: u8,
     pub status_ring: u8, // 0 = Water, 1 = Tasks, 2 = Off
     pub chimes_enabled: bool,
     pub daily_goal_ml: u32,
@@ -161,6 +163,7 @@ impl Default for AppConfig {
             ui_size: 1,
             lyric_size: 1,
             roundness: 1,
+            h_position: 0,
             status_ring: 0,
             chimes_enabled: true,
             daily_goal_ml: 2000,
@@ -339,6 +342,9 @@ impl AppConfig {
         if let Some(n) = map.get("lyric_size").and_then(JsonVal::as_f64) {
             cfg.lyric_size = (n as u8).min(2);
         }
+        if let Some(n) = map.get("h_position").and_then(JsonVal::as_f64) {
+            cfg.h_position = (n as u8).min(2);
+        }
         if let Some(n) = map.get("roundness").and_then(JsonVal::as_f64) {
             cfg.roundness = (n as u8).min(2);
         }
@@ -416,6 +422,7 @@ impl AppConfig {
         map.insert("ui_size".into(), JsonVal::Num(self.ui_size as f64));
         map.insert("lyric_size".into(), JsonVal::Num(self.lyric_size as f64));
         map.insert("roundness".into(), JsonVal::Num(self.roundness as f64));
+        map.insert("h_position".into(), JsonVal::Num(self.h_position as f64));
         map.insert("accent_theme".into(), JsonVal::Num(self.accent_theme as f64));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
         map.insert("chimes_enabled".into(), JsonVal::Bool(self.chimes_enabled));
