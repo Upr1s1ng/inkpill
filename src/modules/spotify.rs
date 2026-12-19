@@ -49,6 +49,8 @@ pub struct SpotifyState {
     pub repeat: u8,
     /// Id of the playing track (for the like button).
     pub track_id: String,
+    /// Id of the playlist the current track is playing from (empty for albums, search, radio...).
+    pub context_playlist: String,
     pub liked: Option<bool>,
     /// The user's playlists (fetched on demand) and the ones they pinned.
     pub playlists: Vec<Playlist>,
@@ -110,6 +112,14 @@ pub fn cover_for(p: &Playlist) -> Option<Arc<CoverImg>> {
 }
 
 /// Pinned playlists first, then the rest, each with its pinned flag (what the drawer lists).
+/// Name of the playlist the current track is playing from, when it is one of the user's.
+pub fn playing_from(s: &SpotifyState) -> Option<String> {
+    if s.context_playlist.is_empty() {
+        return None;
+    }
+    s.pins.iter().chain(s.playlists.iter()).find(|p| p.id == s.context_playlist).map(|p| p.name.clone())
+}
+
 pub fn playlist_rows(s: &SpotifyState) -> Vec<(Playlist, bool)> {
     let mut v: Vec<(Playlist, bool)> = s.pins.iter().map(|p| (p.clone(), true)).collect();
     for p in &s.playlists {
@@ -445,6 +455,13 @@ fn parse_extras(body: &str) -> (bool, u8, String) {
     (shuffle, repeat, id)
 }
 
+/// Playlist id from the player's `context` (`spotify:playlist:ID`), empty otherwise.
+fn parse_context_playlist(body: &str) -> String {
+    let Ok(v) = json_mini::parse(body) else { return String::new() };
+    let uri = jget(&v, "context").and_then(|c| jget(c, "uri")).and_then(JsonVal::as_str).unwrap_or("");
+    uri.strip_prefix("spotify:playlist:").unwrap_or("").to_string()
+}
+
 /// (volume 0..1, device name) of the active device, `Ok(None)` when nothing is active.
 fn parse_player(body: &str) -> Option<(f32, String)> {
     let v = json_mini::parse(body).ok()?;
@@ -775,6 +792,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
                             None => g.volume = None,
                         }
                         let (sh, rp, id) = parse_extras(&body);
+                        g.context_playlist = parse_context_playlist(&body);
                         g.shuffle = sh;
                         g.repeat = rp;
                         if id != g.track_id {
@@ -860,6 +878,8 @@ mod tests {
         let b = r#"{"shuffle_state":true,"repeat_state":"track","item":{"id":"abc123"},"device":{}}"#;
         assert_eq!(parse_extras(b), (true, 2, "abc123".to_string()));
         assert_eq!(parse_extras("{}"), (false, 0, String::new()));
+        assert_eq!(parse_context_playlist(r#"{"context":{"type":"playlist","uri":"spotify:playlist:37i9"}}"#), "37i9");
+        assert_eq!(parse_context_playlist(r#"{"context":{"uri":"spotify:album:x"}}"#), "");
         let p = r#"{"items":[{"id":"p1","name":"Mix"},null,{"id":"p2","name":"Gym"}]}"#;
         let v = parse_playlists(p);
         assert_eq!(v.len(), 2);

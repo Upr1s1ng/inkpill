@@ -94,9 +94,9 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         AppAudioSession { pid: 2, name: "Discord".into(), volume: 0.55, muted: false },
         AppAudioSession { pid: 3, name: "Chrome".into(), volume: 0.3, muted: true },
     ];
-    let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into(), shuffle: true, repeat: 1, track_id: "x".into(), liked: Some(true), playlists: ["Road Trip", "Focus Flow", "Late Night Drive", "Gym"].iter().map(|n| crate::modules::spotify::Playlist { id: n.to_string(), name: n.to_string(), image: String::new() }).collect(), pins: vec![crate::modules::spotify::Playlist { id: "Focus Flow".into(), name: "Focus Flow".into(), image: String::new() }], playlists_loaded: true, ..Default::default() };
+    let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into(), shuffle: true, repeat: 1, track_id: "x".into(), context_playlist: "Late Night Drive".into(), liked: Some(true), playlists: ["Road Trip", "Focus Flow", "Late Night Drive", "Gym"].iter().map(|n| crate::modules::spotify::Playlist { id: n.to_string(), name: n.to_string(), image: String::new() }).collect(), pins: vec![crate::modules::spotify::Playlist { id: "Focus Flow".into(), name: "Focus Flow".into(), image: String::new() }], playlists_loaded: true, ..Default::default() };
     let update = crate::modules::updater::UpdateState { status: crate::modules::updater::UpStatus::Available("0.1.5".into()) };
-    let vu = |id: &str, name: &str, volume: f32, me: bool, sm: bool| crate::modules::discord::VoiceUser { id: id.into(), name: name.into(), volume, muted: false, self_mute: sm, self_deaf: false, is_me: me, avatar: String::new() };
+    let vu = |id: &str, name: &str, volume: f32, me: bool, sm: bool| crate::modules::discord::VoiceUser { id: id.into(), name: name.into(), volume, muted: false, self_mute: sm, self_deaf: false, is_me: me, speaking: id == "2", avatar: String::new() };
     let discord = DiscordVoiceState {
         discord_running: true,
         in_call: true,
@@ -146,7 +146,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             lyrics: &lyrics,
             show_lyrics,
             show_lists: name.contains("lists"),
-            sp_ctl: name.starts_with("tab_music"),
+            sp_ctl: name.starts_with("tab_music") || name.contains("home"),
             src_vol: Some((0.72, false)),
             settings_page: name.strip_prefix("settings_window_p").and_then(|p| p.parse().ok()).unwrap_or(0),
             prev_art: if name.contains("swap") { art_bmp.as_ref() } else { None },

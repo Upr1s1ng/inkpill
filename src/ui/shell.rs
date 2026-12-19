@@ -1577,10 +1577,31 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
         hits.push(art, UiAction::SelectTab(ExpandedTab::Media));
         let tx = art.x + art.w + 12.0;
         let tw = left.x + left.w - tx - 12.0;
-        d2d.draw_text(&data.media.source_name, tx, art.y + 1.0, tw, 14.0, data.accent(), &d2d.font_tiny, 0);
+        let from = if data.sp_ctl { crate::modules::spotify::playing_from(data.spotify) } else { None };
+        let src_line = match &from {
+            Some(n) => format!("{}  ·  {}", data.media.source_name, n),
+            None => data.media.source_name.clone(),
+        };
+        let src_line = fit_text(d2d, &src_line, &d2d.font_tiny, tw);
+        d2d.draw_text(&src_line, tx, art.y + 1.0, tw, 14.0, data.accent(), &d2d.font_tiny, 0);
         draw_swap_text(d2d, data, &data.media.title, data.prev_title, tx, art.y + 15.0, tw, 22.0, TEXT_PRIMARY, &d2d.font_bold, 0);
         draw_swap_text(d2d, data, &data.media.artist, data.prev_artist, tx, art.y + 38.0, tw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
         draw_spectrum(d2d, tx, art.y + 64.0, 5, 3.0, 2.6, 12.0, data.anim_t, data.media.is_playing, data.accent());
+        if data.sp_ctl {
+            let (sp, accent) = (data.spotify, data.accent());
+            let ry = art.y + 63.0;
+            let x0 = tx + tw - 11.0;
+            icon_button(d2d, hits, x0 - 54.0, ry, 11.0, sp.shuffle, UiAction::SpShuffle, |d, x, y, c| {
+                draw_icon_shuffle(d, x, y, 6.0, if sp.shuffle { accent } else { c })
+            });
+            icon_button(d2d, hits, x0 - 27.0, ry, 11.0, sp.repeat > 0, UiAction::SpRepeat, |d, x, y, c| {
+                draw_icon_repeat(d, x, y, 6.0, if sp.repeat > 0 { accent } else { c }, sp.repeat == 2)
+            });
+            let liked = sp.liked == Some(true);
+            icon_button(d2d, hits, x0, ry, 11.0, liked, UiAction::SpLike, |d, x, y, c| {
+                draw_icon_heart(d, x, y, 5.6, if liked { ROSE } else { c }, liked)
+            });
+        }
 
         let sl = Rect::new(left.x + 16.0, art.y + art.h + 10.0, left.w - 32.0, 10.0);
         let pos = data.media.live_position_secs();
@@ -1889,8 +1910,15 @@ fn draw_playlist_drawer(d2d: &D2dRenderer, data: &ShellData<'_>, lr: Rect, accen
             Some(b) => d2d.draw_bitmap_rounded(&b, cov.x, cov.y, cov.w, cov.h, 9.0, 1.0),
             None => draw_icon_music(d2d, cov.cx(), cov.cy(), cs * 0.2, with_alpha(TEXT_SECONDARY, 0.8)),
         }
+        let now = !sp.context_playlist.is_empty() && p.id == sp.context_playlist;
+        if now {
+            d2d.draw_round_rect(cov.x, cov.y, cov.w, cov.h, 9.0, accent, 2.0);
+            // Playing badge: bottom-left of the cover, animated bars while audio runs.
+            d2d.fill_circle(cov.x + 14.0, cov.y + cov.h - 14.0, 10.5, rgba(0, 0, 0, 0.68));
+            draw_spectrum(d2d, cov.x + 9.0, cov.y + cov.h - 14.0, 3, 2.4, 1.8, 8.0, data.anim_t, data.media.is_playing, accent);
+        }
         let name = fit_text(d2d, &p.name, &d2d.font_small, t.w - 8.0);
-        d2d.draw_text(&name, t.x + 4.0, cov.y + cov.h + 2.0, t.w - 8.0, 18.0, if hov { TEXT_PRIMARY } else { TEXT_SECONDARY }, &d2d.font_small, 1);
+        d2d.draw_text(&name, t.x + 4.0, cov.y + cov.h + 2.0, t.w - 8.0, 18.0, if now { accent } else if hov { TEXT_PRIMARY } else { TEXT_SECONDARY }, &d2d.font_small, 1);
         hits.push(t, UiAction::SpPlay(n));
         // Pin badge in the cover's top-right corner (always shown when pinned, else on hover).
         let pin = Rect::new(cov.x + cov.w - 22.0, cov.y + 3.0, 19.0, 19.0);
@@ -1920,13 +1948,18 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
     let rx = art.x + art.w + 20.0;
     let rw = b.x + b.w - rx;
     // Source chip (click to switch players)
-    let src_label = if m.session_count > 1 {
+    let mut src_label = if m.session_count > 1 {
         format!("{}  ·  {} players", m.source_name, m.session_count)
     } else {
         m.source_name.clone()
     };
+    if let Some(n) = data.sp_ctl.then(|| crate::modules::spotify::playing_from(data.spotify)).flatten() {
+        src_label = format!("{}  ·  from {}", src_label, n);
+    }
+    let chip_cap = if data.sp_ctl { rw - 130.0 } else { rw };
+    let src_label = fit_text(d2d, &src_label, &d2d.font_tiny, chip_cap - 34.0);
     let chip_w = d2d.measure_text(&src_label, &d2d.font_tiny) + 34.0;
-    let chip = Rect::new(rx, b.y, chip_w.min(if data.sp_ctl { rw - 130.0 } else { rw }), 20.0);
+    let chip = Rect::new(rx, b.y, chip_w.min(chip_cap), 20.0);
     d2d.fill_round_rect(chip.x, chip.y, chip.w, chip.h, 10.0, with_alpha(accent, if hits.hovered(chip) { 0.28 } else { 0.16 }));
     d2d.fill_circle(chip.x + 11.0, chip.cy(), 3.0, accent);
     d2d.draw_text(&src_label, chip.x + 20.0, chip.y, chip.w - 24.0, chip.h, accent, &d2d.font_tiny, 0);
@@ -2682,7 +2715,7 @@ fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut
     d2d.draw_text("Sliders change how loud someone is for you only", pr.x + 14.0, pr.y + 6.0, pr.w - 28.0, 18.0, TEXT_MUTED, &d2d.font_tiny, 2);
     // Grid of tiles: avatar + name on top, that person's volume underneath.
     let list = Rect::new(pr.x + 10.0, pr.y + 26.0, pr.w - 20.0, pr.h - 32.0);
-    let (cols, gap, tile_h) = (3usize, 8.0_f32, 56.0_f32);
+    let (cols, gap, tile_h) = (if dc.users.len() <= 4 { 2usize } else { 3usize }, 8.0_f32, 66.0_f32);
     let tile_w = (list.w - gap * (cols as f32 - 1.0)) / cols as f32;
     let total_rows = dc.users.len().div_ceil(cols);
     let vis_rows = (((list.h + gap) / (tile_h + gap)).floor() as usize).max(1);
@@ -2696,12 +2729,20 @@ fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut
         }
         let t = Rect::new(list.x + col as f32 * (tile_w + gap), list.y + (row - first_row) as f32 * (tile_h + gap), tile_w, tile_h);
         let mono = name_color(&u.name);
-        card_tinted(d2d, t, mono, 0.10);
-        let av = Rect::new(t.x + 8.0, t.y + 7.0, 26.0, 26.0);
-        d2d.fill_circle(av.cx(), av.cy(), 13.0, with_alpha(mono, if !u.is_me && hits.hovered(av) { 0.45 } else { 0.26 }));
+        card_tinted(d2d, t, if u.speaking { EMERALD } else { mono }, if u.speaking { 0.16 } else { 0.10 });
+        if u.speaking {
+            d2d.draw_round_rect(t.x + 0.5, t.y + 0.5, t.w - 1.0, t.h - 1.0, 12.0, with_alpha(EMERALD, 0.55), 1.2);
+        }
+        let av = Rect::new(t.x + 10.0, t.y + 8.0, 32.0, 32.0);
+        d2d.fill_circle(av.cx(), av.cy(), 16.0, with_alpha(mono, if !u.is_me && hits.hovered(av) { 0.45 } else { 0.26 }));
         let pic = avatar_bitmap(d2d, u);
         if let Some(b) = &pic {
-            d2d.draw_bitmap_rounded(b, av.x, av.y, av.w, av.h, 13.0, if u.muted && !u.is_me { 0.35 } else { 1.0 });
+            d2d.draw_bitmap_rounded(b, av.x, av.y, av.w, av.h, 16.0, if u.muted && !u.is_me { 0.35 } else { 1.0 });
+        }
+        // Discord-style speaking ring: a green circle around the avatar while they talk.
+        if u.speaking {
+            d2d.fill_glow(av.cx(), av.cy(), 24.0, 24.0, with_alpha(EMERALD, 0.30));
+            d2d.draw_circle(av.cx(), av.cy(), 18.5, EMERALD, 2.4);
         }
         if u.muted && !u.is_me {
             draw_icon_speaker(d2d, av.cx(), av.cy(), 6.0, ROSE, true);
@@ -2720,18 +2761,18 @@ fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut
             draw_icon_mic(d2d, t.x + t.w - 16.0, av.cy(), 6.0, ROSE, true);
         }
         let shown = if u.is_me { format!("{} (you)", u.name) } else { u.name.clone() };
-        let shown = fit_text(d2d, &shown, &d2d.font_small, t.w - 50.0 - icon_w);
-        d2d.draw_text(&shown, t.x + 40.0, av.y, t.w - 44.0 - icon_w, av.h, if u.muted { TEXT_MUTED } else { TEXT_PRIMARY }, &d2d.font_small, 0);
+        let shown = fit_text(d2d, &shown, &d2d.font_small, t.w - 60.0 - icon_w);
+        d2d.draw_text(&shown, t.x + 50.0, av.y, t.w - 54.0 - icon_w, av.h, if u.muted { TEXT_MUTED } else { TEXT_PRIMARY }, &d2d.font_small, 0);
         if u.is_me {
-            d2d.draw_text("Use Mic / Speakers above", t.x + 10.0, t.y + 36.0, t.w - 20.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+            d2d.draw_text(if u.speaking { "Speaking" } else { "Use Mic / Speakers above" }, t.x + 12.0, t.y + 44.0, t.w - 24.0, 16.0, if u.speaking { EMERALD } else { TEXT_MUTED }, &d2d.font_tiny, 0);
             continue;
         }
-        let sl = Rect::new(t.x + 12.0, t.y + 43.0, t.w - 24.0 - 38.0, 10.0);
+        let sl = Rect::new(t.x + 12.0, t.y + 50.0, t.w - 24.0 - 38.0, 10.0);
         slider_thin(d2d, hits, sl, u.volume / 200.0, if u.muted { TEXT_MUTED } else { mono }, SLIDER_DC_USER, i as u32);
         // Tick at 100 %: Discord's normal level.
         d2d.fill_rect(sl.x + sl.w * 0.5 - 0.5, sl.cy() - 4.0, 1.0, 8.0, rgba(255, 255, 255, 0.28));
         let txt = if u.muted { "Muted".to_string() } else { format!("{}%", u.volume.round() as i32) };
-        d2d.draw_text(&txt, t.x + t.w - 46.0, t.y + 36.0, 38.0, 22.0, TEXT_SECONDARY, &d2d.font_tiny, 2);
+        d2d.draw_text(&txt, t.x + t.w - 46.0, t.y + 44.0, 38.0, 22.0, TEXT_SECONDARY, &d2d.font_tiny, 2);
     }
 }
 

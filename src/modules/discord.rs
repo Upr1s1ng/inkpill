@@ -11,12 +11,15 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows::core::Interface;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::Pipes::PeekNamedPipe;
 use windows::Win32::Media::Audio::{
     eCapture, AudioSessionStateActive, AudioSessionStateExpired, EDataFlow, IAudioSessionControl2,
     IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
@@ -59,6 +62,8 @@ pub struct VoiceUser {
     pub self_mute: bool,
     pub self_deaf: bool,
     pub is_me: bool,
+    /// Currently talking (from Discord's SPEAKING_START / SPEAKING_STOP events).
+    pub speaking: bool,
     /// Discord avatar hash (empty = default avatar).
     pub avatar: String,
 }
@@ -140,6 +145,11 @@ impl DiscordVoiceState {
     }
 }
 
+/// Id of the channel in a `GET_SELECTED_VOICE_CHANNEL` reply (empty when not in one).
+fn channel_id(v: &JsonVal) -> String {
+    jget(v, "data").and_then(|d| jget(d, "id")).and_then(JsonVal::as_str).unwrap_or("").to_string()
+}
+
 /// Parses a `GET_SELECTED_VOICE_CHANNEL` reply: channel name and everyone connected to it.
 fn parse_channel(v: &JsonVal, my_id: &str) -> (Option<String>, Vec<VoiceUser>) {
     let Some(d) = jget(v, "data") else { return (None, Vec::new()) };
@@ -164,6 +174,7 @@ fn parse_channel(v: &JsonVal, my_id: &str) -> (Option<String>, Vec<VoiceUser>) {
                 self_mute: flag("self_mute") || flag("mute"),
                 self_deaf: flag("self_deaf") || flag("deaf"),
                 is_me: id == my_id,
+                speaking: false,
                 avatar: pick(u, "avatar").unwrap_or_default(),
             });
         }
@@ -393,14 +404,65 @@ struct Rpc {
     nonce: u64,
     /// The pipe broke or Discord closed it: the session must end (a mere rejected command must not).
     dead: bool,
+    /// Ids of the people talking right now, kept current from dispatched speaking events.
+    speaking: std::collections::HashSet<String>,
+    /// Channel whose speaking events we are subscribed to.
+    subbed: String,
 }
 
 impl Rpc {
     /// Sends a command and waits for its reply, skipping unrelated dispatch events.
     fn call(&mut self, cmd: &str, args: &str) -> Result<JsonVal, String> {
+        self.call_evt(cmd, None, args)
+    }
+
+    /// Tracks SPEAKING_START / SPEAKING_STOP dispatches; returns true when the set changed.
+    fn note_event(&mut self, v: &JsonVal) -> bool {
+        let evt = jget(v, "evt").and_then(JsonVal::as_str).unwrap_or("");
+        let uid = jget(v, "data").and_then(|d| jget(d, "user_id")).and_then(JsonVal::as_str);
+        match (evt, uid) {
+            ("SPEAKING_START", Some(u)) => self.speaking.insert(u.to_string()),
+            ("SPEAKING_STOP", Some(u)) => self.speaking.remove(u),
+            _ => false,
+        }
+    }
+
+    /// Reads whatever frames are already waiting on the pipe (never blocks when it is empty).
+    fn drain_events(&mut self) -> bool {
+        let mut changed = false;
+        loop {
+            let mut avail = 0u32;
+            let h = HANDLE(self.f.as_raw_handle());
+            if unsafe { PeekNamedPipe(h, None, 0, None, Some(&mut avail), None) }.is_err() {
+                self.dead = true;
+                return changed;
+            }
+            if avail < 8 {
+                return changed;
+            }
+            match read_frame(&mut self.f) {
+                Ok((1, body)) => {
+                    if let Ok(v) = json_mini::parse(&body) {
+                        changed |= self.note_event(&v);
+                    }
+                }
+                Ok((3, body)) => {
+                    let _ = write_frame(&mut self.f, 4, &body);
+                }
+                Ok((2, _)) | Err(_) => {
+                    self.dead = true;
+                    return changed;
+                }
+                Ok(_) => {}
+            }
+        }
+    }
+
+    fn call_evt(&mut self, cmd: &str, evt: Option<&str>, args: &str) -> Result<JsonVal, String> {
         self.nonce += 1;
         let n = format!("n{}", self.nonce);
-        let msg = format!("{{\"cmd\":\"{cmd}\",\"args\":{args},\"nonce\":\"{n}\"}}");
+        let evt_part = evt.map(|e| format!(",\"evt\":\"{e}\"")).unwrap_or_default();
+        let msg = format!("{{\"cmd\":\"{cmd}\"{evt_part},\"args\":{args},\"nonce\":\"{n}\"}}");
         if let Err(e) = write_frame(&mut self.f, 1, &msg) {
             self.dead = true;
             return Err(e.to_string());
@@ -423,6 +485,7 @@ impl Rpc {
                 }
                 1 => {
                     let Ok(v) = json_mini::parse(&body) else { continue };
+                    self.note_event(&v);
                     if jget(&v, "nonce").and_then(JsonVal::as_str) == Some(n.as_str()) {
                         if jget(&v, "evt").and_then(JsonVal::as_str) == Some("ERROR") {
                             let m = jget(&v, "data").and_then(|d| jget(d, "message")).and_then(JsonVal::as_str).unwrap_or("rejected");
@@ -504,7 +567,7 @@ fn session(
         set_rpc(RpcStatus::Offline);
         return Ok(());
     };
-    let mut rpc = Rpc { f, nonce: 0, dead: false };
+    let mut rpc = Rpc { f, nonce: 0, dead: false, speaking: Default::default(), subbed: String::new() };
     write_frame(&mut rpc.f, 0, &format!("{{\"v\":1,\"client_id\":\"{id}\"}}")).map_err(|e| e.to_string())?;
     // READY (or a CLOSE explaining why not, e.g. an invalid client id).
     loop {
@@ -569,11 +632,31 @@ fn session(
     let refresh = |rpc: &mut Rpc| -> Result<(), String> {
         let v = rpc.call("GET_VOICE_SETTINGS", "{}")?;
         apply(&v);
+        let mut chan_reply = JsonVal::Null;
         let (channel, users) = match rpc.call("GET_SELECTED_VOICE_CHANNEL", "{}") {
-            Ok(v) => parse_channel(&v, &my_id),
+            Ok(v) => {
+                let r = parse_channel(&v, &my_id);
+                chan_reply = v;
+                r
+            }
             Err(e) if rpc.dead => return Err(e),
             Err(_) => (None, Vec::new()),
         };
+        // Follow the channel with the speaking subscriptions (Discord drops them on leave).
+        let cid = channel_id(&chan_reply);
+        if cid != rpc.subbed {
+            rpc.speaking.clear();
+            if !cid.is_empty() {
+                for evt in ["SPEAKING_START", "SPEAKING_STOP"] {
+                    let _ = rpc.call_evt("SUBSCRIBE", Some(evt), &format!("{{\"channel_id\":\"{cid}\"}}"));
+                }
+            }
+            rpc.subbed = cid;
+        }
+        let mut users = users;
+        for u in &mut users {
+            u.speaking = rpc.speaking.contains(&u.id);
+        }
         if let Ok(mut g) = st.lock() {
             g.channel = channel;
             g.users = users;
@@ -581,11 +664,12 @@ fn session(
         Ok(())
     };
     refresh(&mut rpc)?;
+    let mut last_refresh = std::time::Instant::now();
     while !stop.load(Ordering::Relaxed) {
         if reset.swap(false, Ordering::Relaxed) {
             return Ok(());
         }
-        match rx.recv_timeout(Duration::from_millis(700)) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(first) => {
                 let mut batch = vec![first];
                 while let Ok(c) = rx.try_recv() {
@@ -608,8 +692,25 @@ fn session(
                     }
                 }
                 refresh(&mut rpc)?;
+                last_refresh = std::time::Instant::now();
             }
-            Err(RecvTimeoutError::Timeout) => refresh(&mut rpc)?,
+            Err(RecvTimeoutError::Timeout) => {
+                // Cheap path every 100 ms: pick up speaking events; the full poll stays at 700 ms.
+                let changed = rpc.drain_events();
+                if rpc.dead {
+                    return Err("Discord closed the connection".into());
+                }
+                if last_refresh.elapsed() >= Duration::from_millis(700) {
+                    refresh(&mut rpc)?;
+                    last_refresh = std::time::Instant::now();
+                } else if changed {
+                    if let Ok(mut g) = st.lock() {
+                        for u in &mut g.users {
+                            u.speaking = rpc.speaking.contains(&u.id);
+                        }
+                    }
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
@@ -835,7 +936,7 @@ mod tests {
     fn discord_rpc_live() {
         let (id, _secret) = load_creds().expect("creds");
         let f = open_pipe().expect("pipe");
-        let mut rpc = Rpc { f, nonce: 0, dead: false };
+        let mut rpc = Rpc { f, nonce: 0, dead: false, speaking: Default::default(), subbed: String::new() };
         write_frame(&mut rpc.f, 0, &format!("{{\"v\":1,\"client_id\":\"{id}\"}}")).unwrap();
         loop {
             let (op, body) = read_frame(&mut rpc.f).unwrap();
