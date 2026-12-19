@@ -1525,6 +1525,11 @@ impl WindowInner {
                 );
                 crate::modules::command::launch(&url);
             }
+            UiAction::OpenLogs => {
+                let dir = crate::config::app_data_dir().join("logs");
+                let _ = std::fs::create_dir_all(&dir);
+                crate::modules::command::launch(&dir.to_string_lossy());
+            }
             UiAction::OpenDataFolder => {
                 crate::modules::command::launch(&crate::config::app_data_dir().to_string_lossy());
             }

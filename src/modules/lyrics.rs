@@ -14,6 +14,9 @@ use windows::Win32::Networking::WinHttp::{
 use crate::config::app_data_dir;
 use crate::json_mini::{self, JsonVal};
 
+/// Hard cap on any HTTP response body we buffer (a hostile or broken server can't balloon memory).
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct LrcLine {
     pub time_secs: f64,
@@ -348,6 +351,9 @@ fn winhttp_raw(
                     break;
                 }
                 body.extend_from_slice(&buf[..read as usize]);
+                if body.len() > MAX_RESPONSE_BYTES {
+                    break;
+                }
             }
         }
         let _ = WinHttpCloseHandle(h_req);
