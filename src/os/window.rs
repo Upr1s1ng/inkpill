@@ -1511,6 +1511,9 @@ impl WindowInner {
                 );
                 crate::modules::command::launch(&url);
             }
+            UiAction::OpenDataFolder => {
+                crate::modules::command::launch(&crate::config::app_data_dir().to_string_lossy());
+            }
             UiAction::CopyDebugInfo => {
                 let monitors = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS) };
                 let crash = std::fs::read_to_string(crate::config::app_data_dir().join("crash.log")).unwrap_or_default();
