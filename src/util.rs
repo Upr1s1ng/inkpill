@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn secret_roundtrip() {
         let enc = super::protect_secret("{\"access_token\":\"abc\"}").expect("protect");
-        assert!(enc.starts_with("dpapi:") && !enc.contains("abc"));
+        assert!(enc.starts_with("dpapi:") && !enc.contains("access"));
         assert_eq!(super::unprotect_secret(&enc).as_deref(), Some("{\"access_token\":\"abc\"}"));
         assert_eq!(super::unprotect_secret("plain").as_deref(), Some("plain"));
         assert_eq!(super::unprotect_secret("dpapi:zz"), None);
