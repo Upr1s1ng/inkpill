@@ -322,6 +322,8 @@ pub struct ShellData<'a> {
     pub sys: crate::modules::sysstats::SysStats,
     /// Busiest process (exe name, share of total CPU), while the Controls tab samples.
     pub top_proc: Option<(String, f32)>,
+    /// Task id and 0..1 progress of the completion pop.
+    pub task_pop: Option<(u64, f32)>,
 }
 
 impl ShellData<'_> {
@@ -2185,9 +2187,19 @@ fn draw_tasks_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
         let hov = hits.hovered(row);
         d2d.fill_round_rect(row.x, row.y, row.w, row.h, 12.0, if hov { CARD_BG_HOVER } else { CARD_BG });
         let cbx = row.x + 18.0;
-        if t.done {
-            d2d.fill_circle(cbx, row.cy(), 8.0, EMERALD);
-            draw_icon_check(d2d, cbx, row.cy(), 4.5, ICON_ON_WHITE);
+        let pop = data.task_pop.filter(|(id, _)| *id == t.id).map(|(_, p)| p);
+        if let Some(p) = pop {
+            // Expanding ring that fades out around the checkbox.
+            let e = 1.0 - (1.0 - p) * (1.0 - p);
+            let mut c = EMERALD;
+            c.a = 0.7 * (1.0 - p);
+            d2d.draw_circle(cbx, row.cy(), 8.0 + 10.0 * e, c, 1.6);
+        }
+        if t.done || pop.is_some() {
+            // Overshoot scale: 0.6 -> 1.25 -> 1.
+            let s = pop.map(|p| if p < 0.5 { 0.6 + 1.3 * p } else { 1.25 - 0.5 * (p - 0.5) }).unwrap_or(1.0);
+            d2d.fill_circle(cbx, row.cy(), 8.0 * s, EMERALD);
+            draw_icon_check(d2d, cbx, row.cy(), 4.5 * s, ICON_ON_WHITE);
         } else {
             d2d.draw_circle(cbx, row.cy(), 7.5, if hov { TEXT_SECONDARY } else { TEXT_MUTED }, 1.4);
         }

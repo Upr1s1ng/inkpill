@@ -125,6 +125,7 @@ impl WindowInner {
             sensors: self.sensors,
             sys: self.stats.last,
             top_proc: None,
+            task_pop: None,
         };
         let Some(d2d) = self.settings_d2d.as_ref() else { return };
         d2d.begin_draw();

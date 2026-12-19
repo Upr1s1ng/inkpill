@@ -200,6 +200,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             drag_active: name.contains("drag"),
             sys: crate::modules::sysstats::SysStats { cpu: 0.27, ram: 0.58, disk: 0.64, net_down: 2_400_000.0, net_up: 180_000.0 },
             top_proc: Some(("chrome.exe".to_string(), 0.12)),
+            task_pop: None,
             sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },
         };
         let mut hits = UiHitMap::default();

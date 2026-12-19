@@ -273,6 +273,8 @@ struct WindowInner {
     /// Outgoing cover + when it started fading out (cross-fade on track / player change).
     prev_art: Option<ID2D1Bitmap>,
     art_swap_t0: Instant,
+    /// Task just ticked off: (id, when) drives the check "pop" in the Tasks tab.
+    task_pop: Option<(u64, Instant)>,
     /// Outgoing title/artist text and when the swap began.
     prev_title: String,
     prev_artist: String,
@@ -491,6 +493,7 @@ impl NotchWindow {
             art_cache: None,
             prev_art: None,
             art_swap_t0: Instant::now() - Duration::from_secs(10),
+            task_pop: None,
             prev_title: String::new(),
             prev_artist: String::new(),
             swap_t0: Instant::now() - Duration::from_secs(10),
@@ -633,6 +636,7 @@ impl WindowInner {
         let need = self.visible
             && (self.accent_settling()
                 || self.swapping()
+                || (self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Tasks && self.task_pop_state().is_some())
                 || match self.sm.state {
                     NotchState::Collapsed => playing && !counting,
                     NotchState::Peek => self.sm.peek.as_ref().map(|p| p.kind == PeekKind::Media).unwrap_or(false),
@@ -649,6 +653,7 @@ impl WindowInner {
         // 60 fps while the collapsed lyric ticker is up so line slides look smooth.
         let ms = if need
             && (self.swapping()
+                || self.task_pop_state().is_some()
                 || (self.sm.state == NotchState::Collapsed
                     && lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
                     && line_transition_near(&self.lyrics_res.synced, self.media_snap.live_position_secs())))
@@ -891,6 +896,13 @@ impl WindowInner {
         (self.art_swap_t0.elapsed().as_secs_f32() / SWAP_SECS).clamp(0.0, 1.0)
     }
 
+    /// (task id, 0..1 progress) while the completion pop plays.
+    fn task_pop_state(&self) -> Option<(u64, f32)> {
+        let (id, t0) = self.task_pop?;
+        let p = t0.elapsed().as_secs_f32() / 0.45;
+        (p < 1.0).then_some((id, p))
+    }
+
     fn swapping(&self) -> bool {
         self.swap_progress() < 1.0 || self.art_swap_progress() < 1.0
     }
@@ -1104,6 +1116,7 @@ impl WindowInner {
             sensors: self.sensors,
             sys: self.stats.last,
             top_proc: self.stats.top.clone(),
+            task_pop: self.task_pop_state(),
         };
         self.d2d.begin_draw();
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, cw, &mut self.hits);
@@ -1776,7 +1789,16 @@ impl WindowInner {
                 let raw = std::mem::take(&mut self.task_input);
                 self.tasks.add_quick(&raw);
             }
-            UiAction::ToggleTask(id) => self.tasks.toggle_done(id),
+            UiAction::ToggleTask(id) => {
+                let was_done = self.tasks.items.iter().find(|t| t.id == id).map(|t| t.done);
+                let due_before = self.tasks.items.iter().find(|t| t.id == id).and_then(|t| t.due_ts);
+                self.tasks.toggle_done(id);
+                let now = self.tasks.items.iter().find(|t| t.id == id);
+                // A completion (done now, or a repeating task rolled forward) plays the pop.
+                if was_done == Some(false) && now.map(|t| t.done || t.due_ts != due_before).unwrap_or(false) {
+                    self.task_pop = Some((id, Instant::now()));
+                }
+            }
             UiAction::DeleteTask(id) => self.tasks.delete(id),
             UiAction::ClearCompletedTasks => self.tasks.clear_completed(),
             UiAction::TimerToggle => self.countdown_mut().toggle(),
