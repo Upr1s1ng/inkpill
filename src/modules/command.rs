@@ -66,6 +66,9 @@ pub fn search_query(input: &str) -> &str {
 
 /// Opens a path, URL, protocol (`ms-settings:`) or program. True on success.
 pub fn launch(target: &str) -> bool {
+    if target.trim().is_empty() {
+        return false;
+    }
     let t = HSTRING::from(target);
     let r = unsafe { ShellExecuteW(Some(HWND::default()), PCWSTR::null(), &t, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
     r.0 as isize > 32
@@ -250,8 +253,20 @@ fn resolve_open(query: &str, shortcuts: &[AppShortcut]) -> (String, String) {
     if looks_like_domain(&lq) {
         return (q.to_string(), format!("https://{q}"));
     }
-    // 4. Whatever was typed: a URL, a path or a program name.
-    (q.to_string(), q.to_string())
+    // 4. Whatever was typed: a URL, a path or a program name (unknown URL schemes are refused).
+    let target = if scheme_allowed(q) { q.to_string() } else { String::new() };
+    (q.to_string(), target)
+}
+
+/// Typed text may be a path or program, or a URL with a known-safe scheme; `javascript:`,
+/// `ms-msdt:`, `search-ms:` and friends are not launched.
+fn scheme_allowed(t: &str) -> bool {
+    let Some((scheme, _)) = t.split_once(':') else { return true };
+    // `C:\dir` (single letter) and anything with a path separator first is a file path.
+    if scheme.len() == 1 || scheme.contains(['/', '\\']) || scheme.contains(char::is_whitespace) {
+        return true;
+    }
+    matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https" | "mailto" | "ms-settings" | "steam" | "spotify" | "discord")
 }
 
 fn looks_like_domain(s: &str) -> bool {
@@ -1055,5 +1070,20 @@ mod tests {
         assert_eq!(target("open readme.txt").as_deref(), Some("readme.txt"));
         assert_eq!(target("open"), None);
         assert_eq!(parse("open settings", &pins).unwrap().title, "Open Settings");
+    }
+}
+
+#[cfg(test)]
+mod open_guard_tests {
+    use super::scheme_allowed;
+    #[test]
+    fn schemes() {
+        assert!(scheme_allowed("notepad"));
+        assert!(scheme_allowed("C:\\Windows"));
+        assert!(scheme_allowed("https://x.com"));
+        assert!(scheme_allowed("ms-settings:display"));
+        assert!(!scheme_allowed("javascript:alert(1)"));
+        assert!(!scheme_allowed("ms-msdt:/id x"));
+        assert!(!scheme_allowed("search-ms:query=a"));
     }
 }

@@ -157,6 +157,20 @@ pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
     (0.0..0.45).contains(&since) || until_next < 0.5
 }
 
+/// Keep only the `max` most recently written cache files.
+fn evict_cache(dir: Option<&std::path::Path>, max: usize) {
+    let Some(dir) = dir else { return };
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut files: Vec<_> = rd.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    if files.len() <= max {
+        return;
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in files.into_iter().skip(max) {
+        let _ = fs::remove_file(p);
+    }
+}
+
 fn cache_path(track_key: &str) -> PathBuf {
     let dir = app_data_dir().join("lyrics_cache");
     let _ = fs::create_dir_all(&dir);
@@ -367,6 +381,7 @@ pub fn fetch_lyrics_async(
             Ok(Some((raw, res))) => {
                 // Only real lyrics are cached, never 404 / error bodies.
                 let _ = crate::util::write_atomic(&cpath, &raw);
+                evict_cache(cpath.parent(), 600);
                 let _ = tx.send(res);
             }
             Ok(None) => {

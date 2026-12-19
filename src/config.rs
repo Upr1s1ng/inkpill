@@ -191,6 +191,8 @@ impl AppConfig {
             return Self::default();
         };
         let Ok(JsonVal::Obj(map)) = json_mini::parse(&raw) else {
+            // Keep the unreadable file for the user instead of silently overwriting it on the next save.
+            let _ = fs::copy(&path, path.with_file_name("config.bad.json"));
             return Self::default();
         };
         let mut cfg = Self::default();
