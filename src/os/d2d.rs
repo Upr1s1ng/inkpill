@@ -376,6 +376,7 @@ impl D2dRenderer {
 
     /// Returns the shared solid brush recolored to `color`.
     pub fn brush(&self, color: D2D1_COLOR_F) -> windows::core::Result<ID2D1SolidColorBrush> {
+        let color = crate::ui::theme::themed(color);
         let mut slot = self.solid.borrow_mut();
         if let Some(b) = slot.as_ref() {
             unsafe { b.SetColor(&color) };
@@ -388,6 +389,7 @@ impl D2dRenderer {
 
     /// Cached two-stop gradient collection for the pair of colours.
     fn stop_collection(&self, c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) -> windows::core::Result<ID2D1GradientStopCollection> {
+        let (c0, c1) = (crate::ui::theme::themed(c0), crate::ui::theme::themed(c1));
         let key = [c0.r.to_bits(), c0.g.to_bits(), c0.b.to_bits(), c0.a.to_bits(), c1.r.to_bits(), c1.g.to_bits(), c1.b.to_bits(), c1.a.to_bits()];
         let mut map = self.stops.borrow_mut();
         if let Some(c) = map.get(&key) {

@@ -1897,6 +1897,11 @@ impl WindowInner {
                 self.cfg.save();
                 self.relayout();
             }
+            UiAction::SetTheme(i) => {
+                self.cfg.theme = i.min(2);
+                self.cfg.apply_globals();
+                self.cfg.save();
+            }
             UiAction::SetHPosition(i) => {
                 self.cfg.h_position = i.min(2);
                 self.cfg.save();
@@ -1971,6 +1976,9 @@ impl WindowInner {
             };
             if ok {
                 crate::state::REDUCED_MOTION.store(!on.as_bool(), Ordering::Relaxed);
+            }
+            if self.cfg.theme == 2 {
+                self.cfg.apply_globals();
             }
         }
         if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD {

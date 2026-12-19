@@ -50,6 +50,10 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
     std::fs::create_dir_all(dir).ok();
     let mut cfg = AppConfig::default();
+    if std::env::var_os("ISLET_SNAP_LIGHT").is_some() {
+        cfg.theme = 1;
+        cfg.apply_globals();
+    }
     let dpi = 144.0f32;
     let scale = dpi / 96.0;
     let cw = (cfg.expanded_width + 48.0).max(crate::ui::shell::SETTINGS_W);

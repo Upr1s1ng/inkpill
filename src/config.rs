@@ -89,6 +89,8 @@ pub struct AppConfig {
     pub roundness: u8,
     /// Horizontal placement: 0 centre, 1 left, 2 right.
     pub h_position: u8,
+    /// Colour theme: 0 dark, 1 light, 2 follow Windows.
+    pub theme: u8,
     pub status_ring: u8, // 0 = Water, 1 = Tasks, 2 = Off
     pub chimes_enabled: bool,
     pub daily_goal_ml: u32,
@@ -164,6 +166,7 @@ impl Default for AppConfig {
             lyric_size: 1,
             roundness: 1,
             h_position: 0,
+            theme: 0,
             status_ring: 0,
             chimes_enabled: true,
             daily_goal_ml: 2000,
@@ -220,6 +223,7 @@ impl AppConfig {
         use std::sync::atomic::Ordering::Relaxed;
         crate::state::LYRIC_SIZE.store(self.lyric_size, Relaxed);
         crate::state::ROUNDNESS.store(self.roundness, Relaxed);
+        crate::state::LIGHT_THEME.store(self.theme == 1 || (self.theme == 2 && crate::state::windows_uses_light()), Relaxed);
     }
 
     /// One-line, secret-free summary of the settings for bug reports.
@@ -342,6 +346,9 @@ impl AppConfig {
         if let Some(n) = map.get("lyric_size").and_then(JsonVal::as_f64) {
             cfg.lyric_size = (n as u8).min(2);
         }
+        if let Some(n) = map.get("theme").and_then(JsonVal::as_f64) {
+            cfg.theme = (n as u8).min(2);
+        }
         if let Some(n) = map.get("h_position").and_then(JsonVal::as_f64) {
             cfg.h_position = (n as u8).min(2);
         }
@@ -423,6 +430,7 @@ impl AppConfig {
         map.insert("lyric_size".into(), JsonVal::Num(self.lyric_size as f64));
         map.insert("roundness".into(), JsonVal::Num(self.roundness as f64));
         map.insert("h_position".into(), JsonVal::Num(self.h_position as f64));
+        map.insert("theme".into(), JsonVal::Num(self.theme as f64));
         map.insert("accent_theme".into(), JsonVal::Num(self.accent_theme as f64));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
         map.insert("chimes_enabled".into(), JsonVal::Bool(self.chimes_enabled));

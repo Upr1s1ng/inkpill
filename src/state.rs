@@ -109,6 +109,26 @@ pub enum MascotMood {
 
 /// Critically damped spring for snappy transitions that settle cleanly to 0 velocity.
 /// Set from the Windows "Show animations" setting; springs snap while true.
+/// Whether Windows apps are set to the light theme (registry AppsUseLightTheme).
+pub fn windows_uses_light() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ};
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), Some(0), KEY_READ, &mut k).is_err() {
+            return false;
+        }
+        let mut v = 0u32;
+        let mut n = 4u32;
+        let ok = RegQueryValueExW(k, w!("AppsUseLightTheme"), None, None, Some(&mut v as *mut u32 as *mut u8), Some(&mut n)).is_ok();
+        let _ = RegCloseKey(k);
+        ok && v == 1
+    }
+}
+
+/// True while the light theme is active (resolved from `cfg.theme`, 2 = follow Windows).
+pub static LIGHT_THEME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Lyric text size (0 small, 1 regular, 2 large) and island corner roundness (0 sharp, 1 default, 2 round).
 pub static LYRIC_SIZE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 pub static ROUNDNESS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);

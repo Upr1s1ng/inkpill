@@ -27,6 +27,25 @@ pub fn mix(a: D2D1_COLOR_F, b: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
     }
 }
 
+/// Applies the active theme to a colour on its way to the GPU. Dark is the identity; Light flips
+/// the lightness of neutral colours (backgrounds, glass, text) and leaves saturated accents alone.
+pub fn themed(c: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    if !crate::state::LIGHT_THEME.load(std::sync::atomic::Ordering::Relaxed) {
+        return c;
+    }
+    light_of(c)
+}
+
+pub fn light_of(c: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    let (mx, mn) = (c.r.max(c.g).max(c.b), c.r.min(c.g).min(c.b));
+    if mx >= 0.2 && (mx - mn) / mx > 0.35 {
+        return c;
+    }
+    let l = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    let v = 0.04 + 0.93 * (1.0 - l);
+    D2D1_COLOR_F { r: v - 0.012, g: v, b: (v + 0.012).min(1.0), a: c.a }
+}
+
 // Island surface: true black so the top-edge notch melts into the bezel.
 pub const BG_TOP: D2D1_COLOR_F = rgba(0, 0, 0, 1.0);
 pub const BG_BOTTOM: D2D1_COLOR_F = rgba(6, 7, 14, 0.995);

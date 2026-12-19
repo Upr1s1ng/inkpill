@@ -160,6 +160,7 @@ pub enum UiAction {
     SetLyricSize(u8),
     SetRoundness(u8),
     SetHPosition(u8),
+    SetTheme(u8),
     ToggleChimes,
     SetWaterGoal(u32),
 }
@@ -2846,7 +2847,7 @@ fn avatar_bitmap(d2d: &D2dRenderer, u: &crate::modules::discord::VoiceUser) -> O
 
 /// Settings window size in DIPs (client area).
 pub const SETTINGS_W: f32 = 760.0;
-pub const SETTINGS_H: f32 = 780.0;
+pub const SETTINGS_H: f32 = 836.0;
 const SIDEBAR_W: f32 = 196.0;
 
 /// (label, subtitle) of each settings page, in sidebar order.
@@ -3052,7 +3053,7 @@ fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHit
 fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
     let styles = [NotchStyle::TopEdge, NotchStyle::FloatingPill, NotchStyle::Minimal];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);
-    let top = Rect::new(b.x, b.y, b.w, 56.0 * 7.0);
+    let top = Rect::new(b.x, b.y, b.w, 56.0 * 8.0);
     glass(d2d, top, 18.0, 1.0);
     let r1 = Rect::new(top.x, top.y, top.w, 56.0);
     choice_row(d2d, hits, r1, "Style", "Shape and position of the island", 230.0, &["Notch", "Pill", "Minimal"], si, |i| UiAction::SetStyle(styles[i]));
@@ -3074,6 +3075,9 @@ fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut U
     let r7 = Rect::new(top.x, top.y + 336.0, top.w, 56.0);
     row_divider(d2d, r7);
     choice_row(d2d, hits, r7, "Position", "Where the island sits along the top edge", 230.0, &["Centre", "Left", "Right"], cfg.h_position.min(2) as usize, |i| UiAction::SetHPosition(i as u8));
+    let r8 = Rect::new(top.x, top.y + 392.0, top.w, 56.0);
+    row_divider(d2d, r8);
+    choice_row(d2d, hits, r8, "Theme", "Dark, light, or follow Windows", 230.0, &["Dark", "Light", "Auto"], cfg.theme.min(2) as usize, |i| UiAction::SetTheme(i as u8));
 
     let mut y = top.y + top.h;
     let rows_h = toggle_card(
