@@ -99,6 +99,14 @@ pub fn fmt_duration(secs: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn secret_roundtrip() {
+        let enc = super::protect_secret("{\"access_token\":\"abc\"}").expect("protect");
+        assert!(enc.starts_with("dpapi:") && !enc.contains("abc"));
+        assert_eq!(super::unprotect_secret(&enc).as_deref(), Some("{\"access_token\":\"abc\"}"));
+        assert_eq!(super::unprotect_secret("plain").as_deref(), Some("plain"));
+        assert_eq!(super::unprotect_secret("dpapi:zz"), None);
+    }
     use super::*;
 
     #[test]
@@ -139,6 +147,59 @@ pub fn write_atomic(path: impl AsRef<std::path::Path>, contents: impl AsRef<[u8]
     tmp.push(".tmp");
     std::fs::write(&tmp, contents)?;
     std::fs::rename(&tmp, path)
+}
+
+const SECRET_PREFIX: &str = "dpapi:";
+
+/// Encrypts `text` for the current Windows user (DPAPI) and returns `dpapi:<hex>`.
+pub fn protect_secret(text: &str) -> Option<String> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
+    let input = CRYPT_INTEGER_BLOB { cbData: text.len() as u32, pbData: text.as_ptr() as *mut u8 };
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptProtectData(&input, None, None, None, None, 0, &mut out).ok()?;
+        let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(out.pbData as *mut _)));
+        let mut s = String::from(SECRET_PREFIX);
+        for b in bytes {
+            s.push_str(&format!("{b:02x}"));
+        }
+        Some(s)
+    }
+}
+
+/// Reverses [`protect_secret`]; text without the prefix is returned as-is (legacy plaintext files).
+pub fn unprotect_secret(stored: &str) -> Option<String> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+    let stored = stored.trim();
+    let Some(hex) = stored.strip_prefix(SECRET_PREFIX) else {
+        return Some(stored.to_string());
+    };
+    if hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut data: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect();
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_mut_ptr() };
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptUnprotectData(&input, None, None, None, None, 0, &mut out).ok()?;
+        let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(out.pbData as *mut _)));
+        String::from_utf8(bytes).ok()
+    }
+}
+
+/// Reads a secret file (DPAPI-protected or legacy plaintext).
+pub fn read_secret(path: impl AsRef<std::path::Path>) -> Option<String> {
+    unprotect_secret(&std::fs::read_to_string(path).ok()?)
+}
+
+/// Writes a secret file protected with DPAPI (falls back to plaintext only if encryption fails).
+pub fn write_secret(path: impl AsRef<std::path::Path>, text: &str) {
+    let body = protect_secret(text).unwrap_or_else(|| text.to_string());
+    let _ = write_atomic(path, body);
 }
 
 #[cfg(test)]

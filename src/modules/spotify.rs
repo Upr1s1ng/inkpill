@@ -175,7 +175,7 @@ fn save_client_id(id: &str) {
 }
 
 fn load_token() -> Option<Token> {
-    let v = json_mini::parse(&fs::read_to_string(token_path()).ok()?).ok()?;
+    let v = json_mini::parse(&crate::util::read_secret(token_path())?).ok()?;
     Some(Token {
         access: jget(&v, "access_token")?.as_str()?.to_string(),
         refresh: jget(&v, "refresh_token")?.as_str()?.to_string(),
@@ -188,7 +188,7 @@ fn save_token(t: &Token) {
         "{{\"access_token\":\"{}\",\"refresh_token\":\"{}\",\"expires_at\":{}}}",
         t.access, t.refresh, t.expires_at
     );
-    let _ = crate::util::write_atomic(&token_path(), &body);
+    crate::util::write_secret(token_path(), &body);
 }
 
 // ---- PKCE helpers -----------------------------------------------------------

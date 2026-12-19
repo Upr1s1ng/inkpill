@@ -12,4 +12,4 @@ Islet runs locally and has no telemetry, accounts or analytics. It makes only th
 | Discord (local pipe `discord-ipc-N`) | Only if you link Discord | Local RPC to your own Discord client; nothing leaves the PC except Discord's own OAuth exchange |
 | Web search | Only when you press Enter on a search | Your query, opened in your browser |
 
-Data stored in `%LOCALAPPDATA%\Islet`: config, tasks, shelf, lyric cache, link tokens, `crash.log` (panic messages only). Nothing is uploaded automatically.
+Data stored in `%LOCALAPPDATA%\Islet`: config, tasks, shelf, lyric cache, link tokens (encrypted with Windows DPAPI for your user account), `crash.log` (panic messages only). Nothing is uploaded automatically.
