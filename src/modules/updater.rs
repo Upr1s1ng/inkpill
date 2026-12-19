@@ -290,9 +290,38 @@ fn download_and_swap(exe_url: &str, sums_url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What to tell the user at start-up: `prev` is the version recorded on the last run.
+pub fn whats_new(prev: Option<&str>, current: &str) -> Option<(String, String)> {
+    match prev.map(str::trim).filter(|p| !p.is_empty()) {
+        None => Some(("Welcome to Islet".into(), "Hover the island to explore".into())),
+        Some(p) if is_newer(current, p) => Some((format!("Updated to v{current}"), format!("from v{}", p.trim_start_matches(['v', 'V'])))),
+        _ => None,
+    }
+}
+
+/// Reads and refreshes the stored version, returning the peek to show (if any).
+pub fn whats_new_once() -> Option<(String, String)> {
+    let path = crate::config::app_data_dir().join("last_version.txt");
+    let cur = env!("CARGO_PKG_VERSION");
+    let prev = std::fs::read_to_string(&path).ok();
+    let out = whats_new(prev.as_deref(), cur);
+    if prev.as_deref().map(str::trim) != Some(cur) {
+        let _ = crate::util::write_atomic(&path, cur);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whats_new_cases() {
+        assert_eq!(whats_new(None, "0.1.36").unwrap().0, "Welcome to Islet");
+        assert_eq!(whats_new(Some("0.1.35\n"), "0.1.36").unwrap().0, "Updated to v0.1.36");
+        assert!(whats_new(Some("0.1.36"), "0.1.36").is_none());
+        assert!(whats_new(Some("0.2.0"), "0.1.36").is_none());
+    }
 
     #[test]
     fn version_compare() {

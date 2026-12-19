@@ -1797,6 +1797,12 @@ impl WindowInner {
         }
         let cfg = self.cfg.clone();
         self.check_fullscreen();
+        if self.slow_ticks == 3 {
+            if let Some((t, sub)) = crate::modules::updater::whats_new_once() {
+                let cfg = self.cfg.clone();
+                self.sm.show_peek(PeekKind::Notice, t, sub, &cfg);
+            }
+        }
         if self.slow_ticks.is_multiple_of(2) {
             if let Some(name) = self.audio.refresh_device() {
                 let hp = looks_like_headphones(&name);
