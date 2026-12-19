@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Tests
+        run: cargo test
+      - name: Clippy
+        run: cargo clippy --all-targets
+      - name: Release build and size budget
+        shell: pwsh
+        run: |
+          cargo build --release
+          $size = (Get-Item target/release/islet.exe).Length
+          Write-Host "islet.exe: $size bytes"
+          if ($size -gt 3MB) { throw "islet.exe is over the 3 MB budget" }

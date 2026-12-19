@@ -1,0 +1,27 @@
+# Islet architecture
+
+Pure Rust on the `windows` crate: Direct2D/DirectWrite drawing, Win32 window, no web views.
+
+| Area | Files | Role |
+| :-- | :-- | :-- |
+| Entry | `src/main.rs` | panic hook, CLI (`--snapshot`, `--notify`, `--progress`), message loop |
+| Window | `src/os/window.rs`, `src/os/window/settings_win.rs` | layered non-activating topmost window, wndproc, timers, worker-message handling; standalone Settings window |
+| Rendering | `src/os/d2d.rs`, `src/ui/shell.rs`, `src/ui/icons.rs`, `src/ui/theme.rs` | Direct2D wrapper, all UI drawing as pure functions of `ShellData` that also fill a `UiHitMap` |
+| State | `src/state.rs` | `NotchState` machine (Hidden/Collapsed/Peek/Expanded), `SpringValue` physics, `PeekKind`, `show_peek` |
+| Config | `src/config.rs`, `src/json_mini.rs` | tiny JSON reader/writer, `%LOCALAPPDATA%\Islet\config.json` |
+| Modules | `src/modules/*` | one file per feature: media (SMTC), lyrics, Spotify/Discord, audio, brightness, downloads, devices, privacy, live (named pipe), sysstats, … |
+| Snapshots | `src/snapshot.rs` | `islet.exe --snapshot <dir>` renders every UI state offscreen to PNG (used for visual QA and README shots) |
+
+## Rules that keep it stable
+
+- **Worker threads never touch UI.** They post `WM_APP+N` messages; the wndproc drains a channel.
+  While the window state is borrowed (menus, drags) a message can be missed, so each one has a
+  `MISSED_*` flag replayed from `TIMER_REPLAY_ID`.
+- **Never steal focus or fight a game.** `WS_EX_NOACTIVATE`; do not re-raise topmost from the foreground hook or while a fullscreen app is foreground.
+- **Idle is free.** Slow/fast timers do almost nothing when collapsed; the working set is trimmed every 20 s.
+- **UI is data in, actions out.** Draw functions take `&ShellData`; clicks resolve to `UiAction`, handled in `WindowInner::handle_action`.
+- **Pure logic gets unit tests** (parsers, maths, due dates, LRC, version compare, quiet-hours window, …). `cargo test -- --ignored` runs live probes that need real devices or network.
+
+## Releases
+
+Push a `vX.Y.Z` tag: `release.yml` runs tests, builds, signs, and publishes `islet.exe` (+ identical `notch.exe` for old clients) and `SHA256SUMS.txt`. The in-app updater reads the latest release. Bump the version in `Cargo.toml`, `app.manifest` and `msix/AppxManifest.xml`.
