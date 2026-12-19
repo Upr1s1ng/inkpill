@@ -1418,6 +1418,13 @@ impl WindowInner {
                 self.focus_mode = FocusMode::Stopwatch;
                 (PeekKind::Timer, "Stopwatch running", "Open the Focus tab to lap".to_string())
             }
+            CmdKind::Power(a) => {
+                if a.run() {
+                    (PeekKind::Notice, a.label(), String::new())
+                } else {
+                    (PeekKind::Notice, "Couldn't run", a.label().to_string())
+                }
+            }
             CmdKind::Open { ref target } => {
                 if command::launch(target) {
                     (PeekKind::Copied, "", String::new())
@@ -1828,6 +1835,9 @@ impl WindowInner {
 
     fn on_slow_timer(&mut self) {
         self.slow_ticks += 1;
+        if self.slow_ticks.is_multiple_of(3) && self.tasks.sync_from_md() {
+            self.paint();
+        }
         if self.slow_ticks.is_multiple_of(5) {
             let mut on = windows::core::BOOL(1);
             let ok = unsafe {

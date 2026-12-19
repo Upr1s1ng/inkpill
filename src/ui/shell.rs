@@ -1804,6 +1804,7 @@ fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitM
         CmdKind::Timer { .. } => SKY,
         CmdKind::Stopwatch => AMBER,
         CmdKind::Open { .. } => VIOLET,
+        CmdKind::Power(_) => ROSE,
     };
     let hov = ready && hits.hovered(r);
     d2d.fill_round_rect(r.x, r.y, r.w, r.h, 14.0, if hov { rgba(30, 34, 50, 0.99) } else { rgba(18, 20, 30, 0.985) });
@@ -1818,6 +1819,10 @@ fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitM
         CmdKind::Timer { .. } => draw_icon_timer_dial(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Stopwatch => draw_icon_stopwatch(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Open { .. } => draw_icon_widgets(d2d, badge.cx(), badge.cy(), 7.5, col),
+        CmdKind::Power(_) => {
+            d2d.draw_arc_ring(badge.cx(), badge.cy(), 6.5, -60.0, 300.0, col, 2.0);
+            d2d.fill_rect(badge.cx() - 1.0, badge.cy() - 8.0, 2.0, 8.0, col);
+        }
     }
 
     let title = cmd.title.strip_prefix("= ").unwrap_or(&cmd.title);

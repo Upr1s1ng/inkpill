@@ -24,6 +24,59 @@ pub enum CmdKind {
     Timer { secs: u64, label: String },
     Stopwatch,
     Open { target: String },
+    Power(PowerAction),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PowerAction {
+    Lock,
+    Sleep,
+    Restart,
+    Shutdown,
+    SignOut,
+}
+
+impl PowerAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lock => "Lock this PC",
+            Self::Sleep => "Sleep",
+            Self::Restart => "Restart in 10 s",
+            Self::Shutdown => "Shut down in 10 s",
+            Self::SignOut => "Sign out",
+        }
+    }
+
+    /// Runs the action. Restart / shutdown wait 10 s so `shutdown /a` can still cancel them.
+    pub fn run(self) -> bool {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        let args: &[&str] = match self {
+            Self::Lock => &["user32.dll,LockWorkStation"],
+            Self::Sleep => &["powrprof.dll,SetSuspendState", "0,1,0"],
+            Self::Restart => return shutdown(&["/r", "/t", "10"]),
+            Self::Shutdown => return shutdown(&["/s", "/t", "10"]),
+            Self::SignOut => return shutdown(&["/l"]),
+        };
+        std::process::Command::new("rundll32.exe").args(args).creation_flags(NO_WINDOW).spawn().is_ok()
+    }
+}
+
+fn shutdown(args: &[&str]) -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("shutdown.exe").args(args).creation_flags(0x0800_0000).spawn().is_ok()
+}
+
+fn parse_power(s: &str) -> Option<Command> {
+    let a = match s.to_ascii_lowercase().as_str() {
+        "lock" => PowerAction::Lock,
+        "sleep" => PowerAction::Sleep,
+        "restart" | "reboot" => PowerAction::Restart,
+        "shutdown" | "shut down" | "power off" => PowerAction::Shutdown,
+        "sign out" | "signout" | "log out" | "logout" => PowerAction::SignOut,
+        _ => return None,
+    };
+    Some(Command::new(CmdKind::Power(a), a.label().into(), "Enter to run"))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +105,7 @@ pub fn parse(input: &str, shortcuts: &[AppShortcut]) -> Option<Command> {
         return None;
     }
     parse_timer(s)
+        .or_else(|| parse_power(s))
         .or_else(|| parse_open(s, shortcuts))
         .or_else(|| parse_convert(s))
         .or_else(|| parse_percent_of(s))
@@ -872,6 +926,13 @@ mod tests {
 
     fn sc(name: &str, target: &str) -> AppShortcut {
         AppShortcut { id: 1, name: name.into(), target: target.into() }
+    }
+
+    #[test]
+    fn power_words() {
+        assert_eq!(parse_power("Lock").map(|c| c.kind), Some(CmdKind::Power(PowerAction::Lock)));
+        assert_eq!(parse_power("shut down").map(|c| c.kind), Some(CmdKind::Power(PowerAction::Shutdown)));
+        assert!(parse_power("lock screen now").is_none());
     }
 
     #[test]

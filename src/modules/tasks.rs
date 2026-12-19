@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::app_data_dir;
@@ -106,6 +107,47 @@ impl TaskItem {
             None => self.due_label.clone(),
         }
     }
+}
+
+static MD_SEEN: AtomicU64 = AtomicU64::new(0);
+
+fn md_stamp(p: &std::path::Path) -> u64 {
+    fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// `- [ ] title` / `- [x] title`, one per task, with the due label after an em dash.
+pub fn to_markdown(items: &[TaskItem]) -> String {
+    let mut out = String::new();
+    for t in items {
+        out.push_str(&format!("- [{}] {}\n", if t.done { "x" } else { " " }, t.title));
+    }
+    out
+}
+
+/// Checklist lines of a markdown file as (done, title).
+pub fn parse_markdown(text: &str) -> Vec<(bool, String)> {
+    let mut v = Vec::new();
+    for line in text.lines() {
+        let l = line.trim_start();
+        let l = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).unwrap_or(l);
+        let (done, rest) = if let Some(r) = l.strip_prefix("[ ]") {
+            (false, r)
+        } else if let Some(r) = l.strip_prefix("[x]").or_else(|| l.strip_prefix("[X]")) {
+            (true, r)
+        } else {
+            continue;
+        };
+        let title = rest.trim();
+        if !title.is_empty() {
+            v.push((done, title.to_string()));
+        }
+    }
+    v
 }
 
 pub struct TaskManager {
@@ -303,12 +345,49 @@ impl TaskManager {
         let path = app_data_dir().join("tasks.json");
         let _ = crate::util::write_atomic(path, json_mini::to_string_pretty(&JsonVal::Arr(arr)));
 
-        let mut lines = Vec::new();
-        for t in &self.items {
-            let mark = if t.done { "x" } else { " " };
-            lines.push(format!("[{}] {}", mark, t.title));
+        let md = app_data_dir().join("tasks.md");
+        let _ = crate::util::write_atomic(&md, to_markdown(&self.items));
+        MD_SEEN.store(md_stamp(&md), Ordering::Relaxed);
+    }
+
+    /// Picks up edits made to `tasks.md` in a text editor: new checklist lines become tasks,
+    /// ticked / unticked boxes update existing ones. Never deletes. True when anything changed.
+    pub fn sync_from_md(&mut self) -> bool {
+        let md = app_data_dir().join("tasks.md");
+        let stamp = md_stamp(&md);
+        if stamp == 0 || stamp == MD_SEEN.load(Ordering::Relaxed) {
+            return false;
         }
-        let _ = crate::util::write_atomic(app_data_dir().join("tasks.txt"), lines.join("\n"));
+        MD_SEEN.store(stamp, Ordering::Relaxed);
+        let Ok(text) = fs::read_to_string(&md) else {
+            return false;
+        };
+        let changed = self.merge_markdown(&text);
+        if changed {
+            self.save();
+        }
+        changed
+    }
+
+    fn merge_markdown(&mut self, text: &str) -> bool {
+        let mut changed = false;
+        for (done, title) in parse_markdown(text) {
+            let found = self.items.iter().position(|t| t.title.eq_ignore_ascii_case(&title));
+            match found {
+                Some(i) => {
+                    if self.items[i].done != done && self.items[i].repeat == Repeat::None {
+                        self.items[i].done = done;
+                        changed = true;
+                    }
+                }
+                None if !done => {
+                    self.add_quick(&title);
+                    changed = true;
+                }
+                None => {}
+            }
+        }
+        changed
     }
 
     pub fn add_quick(&mut self, raw: &str) {
@@ -437,6 +516,13 @@ impl TaskManager {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn markdown_roundtrip() {
+        let md = "# my list\n- [ ] Buy milk\n- [x] Call Alex\n* [X] Old one\nplain text\n- [ ]\n";
+        let v = super::parse_markdown(md);
+        assert_eq!(v, vec![(false, "Buy milk".to_string()), (true, "Call Alex".to_string()), (true, "Old one".to_string())]);
+    }
+
     use super::*;
 
     #[test]
