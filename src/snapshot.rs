@@ -198,6 +198,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             scroll: 0,
             scroll2: 0,
             drag_active: name.contains("drag"),
+            sys: crate::modules::sysstats::SysStats { cpu: 0.27, ram: 0.58 },
             sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },
         };
         let mut hits = UiHitMap::default();

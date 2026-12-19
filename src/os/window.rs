@@ -184,6 +184,7 @@ struct WindowInner {
     settings_page: u8,
     src_vol: Option<(f32, bool)>,
     src_vol_hold: Instant,
+    stats: crate::modules::sysstats::StatsSampler,
     glide: Option<Glide>,
     /// A self-posted animation frame is queued (vsync-paced loop; the timer is only a fallback).
     frame_pending: bool,
@@ -410,6 +411,7 @@ impl NotchWindow {
             settings_page: 0,
             src_vol: None,
             src_vol_hold: Instant::now(),
+            stats: Default::default(),
             glide: None,
             frame_pending: false,
             ambient_chain: false,
@@ -1063,6 +1065,7 @@ impl WindowInner {
             scroll2: self.scroll2,
             drag_active: self.drag_active,
             sensors: self.sensors,
+            sys: self.stats.last,
         };
         self.d2d.begin_draw();
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, cw, &mut self.hits);
@@ -1775,6 +1778,10 @@ impl WindowInner {
             if ok {
                 crate::state::REDUCED_MOTION.store(!on.as_bool(), Ordering::Relaxed);
             }
+        }
+        if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD {
+            self.stats.sample();
+            self.paint();
         }
         let cfg = self.cfg.clone();
         self.check_fullscreen();

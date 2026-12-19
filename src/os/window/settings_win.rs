@@ -123,6 +123,7 @@ impl WindowInner {
             scroll2: 0,
             drag_active: false,
             sensors: self.sensors,
+            sys: self.stats.last,
         };
         let Some(d2d) = self.settings_d2d.as_ref() else { return };
         d2d.begin_draw();
