@@ -241,6 +241,7 @@ struct WindowInner {
     last_usb: Option<(DeviceEvent, Instant)>,
     /// Album accent cross-fade: colour we started from, colour we are heading to, and when it began.
     accent_from: (u8, u8, u8),
+    last_media_accent: Option<(u8, u8, u8)>,
     accent_to: (u8, u8, u8),
     accent_t0: Instant,
     shortcuts: ShortcutManager,
@@ -458,6 +459,7 @@ impl NotchWindow {
             focus_mode: FocusMode::Pomodoro,
             devices: DeviceMonitor::spawn(hwnd, WM_DEVICES_UPDATE),
             last_usb: None,
+            last_media_accent: None,
             accent_from: DEFAULT_ACCENT,
             accent_to: DEFAULT_ACCENT,
             accent_t0: now,
@@ -839,8 +841,16 @@ impl WindowInner {
     }
 
     /// Starts a cross-fade when the cover colour changes (new track, or its art arriving late).
-    fn sync_accent(&mut self, target: Option<(u8, u8, u8)>) {
-        let target = target.unwrap_or(DEFAULT_ACCENT);
+    fn sync_accent(&mut self, target_in: Option<(u8, u8, u8)>) {
+        let target = match self.cfg.accent_theme {
+            1 => (77, 171, 255),
+            2 => (160, 120, 255),
+            3 => (255, 92, 138),
+            4 => (48, 232, 160),
+            5 => (255, 196, 46),
+            _ => target_in.unwrap_or(DEFAULT_ACCENT),
+        };
+        self.last_media_accent = target_in;
         if target != self.accent_to {
             self.accent_from = self.accent_rgb();
             self.accent_to = target;
@@ -1756,6 +1766,12 @@ impl WindowInner {
             UiAction::SetQuietWindow(i) => {
                 self.cfg.quiet_window = i.min(2);
                 self.cfg.save();
+            }
+            UiAction::SetAccentTheme(i) => {
+                self.cfg.accent_theme = i.min(5);
+                self.cfg.save();
+                let t = self.last_media_accent;
+                self.sync_accent(t);
             }
             UiAction::SetStatusRing(i) => {
                 self.cfg.status_ring = i.min(2);
