@@ -327,6 +327,15 @@ impl ShellData<'_> {
     }
 }
 
+/// "40% · Export" -> Some(0.4); anything else -> None.
+fn leading_percent(s: &str) -> Option<f32> {
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() || !s[digits.len()..].starts_with('%') {
+        return None;
+    }
+    digits.parse::<f32>().ok().map(|n| (n / 100.0).clamp(0.0, 1.0))
+}
+
 fn clock_hhmm() -> String {
     let t = local_now();
     format!("{:02}:{:02}", t.wHour, t.wMinute)
@@ -1291,6 +1300,11 @@ fn draw_peek(
         PeekKind::Download => {
             badge(d2d, lead, EMERALD);
             draw_icon_download(d2d, lead.cx(), lead.cy(), 8.5, EMERALD);
+            if let Some(f) = leading_percent(&p.subtitle) {
+                let rad = lead.w * 0.5 + 1.5;
+                d2d.draw_circle(lead.cx(), lead.cy(), rad, rgba(255, 255, 255, 0.10), 2.5);
+                d2d.draw_arc_ring(lead.cx(), lead.cy(), rad, -90.0, f * 360.0, EMERALD, 2.5);
+            }
             // Whole peek reveals the file in Explorer; the pill opens it.
             hits.push(Rect::new(x, y, w, h), UiAction::RevealDownload);
             let open = Rect::new(x + w - 70.0, cy - 14.0, 56.0, 28.0);
@@ -3214,5 +3228,19 @@ fn settings_about(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: R
     glass(d2d, r, 18.0, 1.0);
     for (i, (t, c)) in lines.iter().enumerate() {
         d2d.draw_text(t, r.x + 20.0, r.y + 10.0 + i as f32 * 26.0, r.w - 40.0, 26.0, *c, &d2d.font_small, 0);
+    }
+}
+
+#[cfg(test)]
+mod percent_tests {
+    use super::leading_percent;
+
+    #[test]
+    fn parses_leading_percent() {
+        assert_eq!(leading_percent("40% · Export"), Some(0.4));
+        assert_eq!(leading_percent("100%"), Some(1.0));
+        assert_eq!(leading_percent("250%"), Some(1.0));
+        assert_eq!(leading_percent("Saved to Downloads"), None);
+        assert_eq!(leading_percent("%"), None);
     }
 }
