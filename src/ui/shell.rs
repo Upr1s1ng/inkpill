@@ -127,6 +127,8 @@ pub enum UiAction {
     ToggleDeviceAlerts,
     ToggleQuietHours,
     TogglePowerAlerts,
+    ToggleReminderAlerts,
+    ToggleKeyAlerts,
     CopyDebugInfo,
     ReportProblem,
     OpenDataFolder,
@@ -2797,7 +2799,7 @@ fn avatar_bitmap(d2d: &D2dRenderer, u: &crate::modules::discord::VoiceUser) -> O
 
 /// Settings window size in DIPs (client area).
 pub const SETTINGS_W: f32 = 760.0;
-pub const SETTINGS_H: f32 = 640.0;
+pub const SETTINGS_H: f32 = 780.0;
 const SIDEBAR_W: f32 = 196.0;
 
 /// (label, subtitle) of each settings page, in sidebar order.
@@ -2983,6 +2985,8 @@ fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHit
             ("Downloads", "Finished downloads, with an Open button", cfg.download_alerts, UiAction::ToggleDownloadAlerts),
             ("USB, Bluetooth & network", "Plug-ins, connections, VPN and going offline", cfg.device_alerts, UiAction::ToggleDeviceAlerts),
             ("Charger & battery", "Plugged in, unplugged and fully charged (low battery always shows)", cfg.power_alerts, UiAction::TogglePowerAlerts),
+            ("Reminders", "Water, task and timer banners", cfg.reminder_alerts, UiAction::ToggleReminderAlerts),
+            ("Caps Lock & layout", "When you toggle Caps Lock or switch keyboard layout", cfg.key_alerts, UiAction::ToggleKeyAlerts),
             ("Quiet hours", "In the quiet window only volume, battery and media peeks show", cfg.quiet_hours, UiAction::ToggleQuietHours),
             ("Reminder sounds", "A soft chime with timers and water reminders", cfg.chimes_enabled, UiAction::ToggleChimes),
             ("Mute / deafen badge", "A badge beside the island while you're muted in a call", cfg.mute_indicator, UiAction::ToggleMuteIndicator),

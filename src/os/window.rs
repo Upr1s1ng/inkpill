@@ -1530,6 +1530,14 @@ impl WindowInner {
                 self.cfg.power_alerts = !self.cfg.power_alerts;
                 self.cfg.save();
             }
+            UiAction::ToggleReminderAlerts => {
+                self.cfg.reminder_alerts = !self.cfg.reminder_alerts;
+                self.cfg.save();
+            }
+            UiAction::ToggleKeyAlerts => {
+                self.cfg.key_alerts = !self.cfg.key_alerts;
+                self.cfg.save();
+            }
             UiAction::ToggleQuietHours => {
                 self.cfg.quiet_hours = !self.cfg.quiet_hours;
                 self.cfg.save();

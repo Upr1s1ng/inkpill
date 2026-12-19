@@ -470,6 +470,12 @@ impl NotchStateMachine {
         if !cfg.power_alerts && matches!(kind, PeekKind::Charging { .. }) {
             return;
         }
+        if !cfg.reminder_alerts && matches!(kind, PeekKind::Water | PeekKind::Task | PeekKind::Timer) {
+            return;
+        }
+        if !cfg.key_alerts && matches!(kind, PeekKind::CapsLock(_) | PeekKind::Layout) {
+            return;
+        }
         if cfg.quiet_hours && !kind.essential() {
             let t = crate::util::local_now();
             let (qs, qe) = quiet_bounds(cfg.quiet_window);

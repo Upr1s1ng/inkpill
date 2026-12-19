@@ -107,6 +107,10 @@ pub struct AppConfig {
     /// Quiet hours (22:00-07:00): only essential peeks are shown.
     pub quiet_hours: bool,
     pub power_alerts: bool,
+    /// Water, task and timer reminders.
+    pub reminder_alerts: bool,
+    /// Caps Lock and keyboard-layout peeks.
+    pub key_alerts: bool,
     /// Show the Discord mute / deafen card on the Home tab.
     pub home_discord: bool,
     /// Small mic / headset badge beside the island while muted or deafened in a call.
@@ -162,6 +166,8 @@ impl Default for AppConfig {
             device_alerts: true,
             quiet_hours: false,
             power_alerts: true,
+            reminder_alerts: true,
+            key_alerts: true,
             home_discord: false,
             mute_indicator: true,
             auto_update: true,
@@ -268,6 +274,12 @@ impl AppConfig {
         if let Some(b) = map.get("download_alerts").and_then(JsonVal::as_bool) {
             cfg.download_alerts = b;
         }
+        if let Some(b) = map.get("reminder_alerts").and_then(JsonVal::as_bool) {
+            cfg.reminder_alerts = b;
+        }
+        if let Some(b) = map.get("key_alerts").and_then(JsonVal::as_bool) {
+            cfg.key_alerts = b;
+        }
         if let Some(b) = map.get("power_alerts").and_then(JsonVal::as_bool) {
             cfg.power_alerts = b;
         }
@@ -350,6 +362,8 @@ impl AppConfig {
         map.insert("tab_order".into(), JsonVal::Str(self.tab_order.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")));
         map.insert("quiet_hours".into(), JsonVal::Bool(self.quiet_hours));
         map.insert("power_alerts".into(), JsonVal::Bool(self.power_alerts));
+        map.insert("reminder_alerts".into(), JsonVal::Bool(self.reminder_alerts));
+        map.insert("key_alerts".into(), JsonVal::Bool(self.key_alerts));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("home_discord".into(), JsonVal::Bool(self.home_discord));
         map.insert("mute_indicator".into(), JsonVal::Bool(self.mute_indicator));
