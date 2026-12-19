@@ -204,6 +204,9 @@ pub enum PeekKind {
 }
 
 /// True when `now` (minutes since midnight) lies in `[start, end)`, wrapping past midnight.
+/// Windows Focus Assist / Do Not Disturb is on (refreshed from the slow timer).
+pub static FOCUS_ASSIST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn in_quiet_window(now: u32, start: u32, end: u32) -> bool {
     if start <= end { now >= start && now < end } else { now >= start || now < end }
 }
@@ -474,6 +477,9 @@ impl NotchStateMachine {
             return;
         }
         if !cfg.key_alerts && matches!(kind, PeekKind::CapsLock(_) | PeekKind::Layout) {
+            return;
+        }
+        if cfg.quiet_hours && !kind.essential() && FOCUS_ASSIST.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
         if cfg.quiet_hours && !kind.essential() {

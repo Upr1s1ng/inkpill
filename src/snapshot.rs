@@ -138,6 +138,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         .find(|(n, _)| name.contains(n))
         .map(|(_, t)| *t);
         let command = cmd_text.and_then(|t| command::parse(t, &shortcuts));
+        let sys_hist: std::collections::VecDeque<(f32, f32)> = (0..60).map(|i| (0.2 + 0.15 * ((i as f32) * 0.4).sin().abs(), 0.55 + 0.02 * (i as f32 / 10.0))).collect();
         let data = ShellData {
             anim_t: 1.3,
             media,
@@ -199,6 +200,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             scroll2: 0,
             drag_active: name.contains("drag"),
             sys: crate::modules::sysstats::SysStats { cpu: 0.27, ram: 0.58, disk: 0.64, net_down: 2_400_000.0, net_up: 180_000.0 },
+            sys_hist: &sys_hist,
             top_proc: Some(("chrome.exe".to_string(), 0.12)),
             task_pop: None,
             sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },

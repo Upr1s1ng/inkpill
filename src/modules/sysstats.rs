@@ -16,6 +16,8 @@ pub struct SysStats {
     pub net_up: f32,
 }
 
+pub const HIST_LEN: usize = 60;
+
 #[derive(Default)]
 pub struct StatsSampler {
     prev: Option<(u64, u64)>,
@@ -26,6 +28,8 @@ pub struct StatsSampler {
     proc_t: Option<std::time::Instant>,
     /// Busiest process since the last sample: (exe name, CPU fraction of the whole machine).
     pub top: Option<(String, f32)>,
+    /// Last 60 (cpu, ram) samples for the sparkline.
+    pub hist: std::collections::VecDeque<(f32, f32)>,
 }
 
 /// The process that used the most CPU between two readings (`now` = pid, name, CPU time in
@@ -120,6 +124,10 @@ impl StatsSampler {
         if self.disk_tick % 15 == 1 {
             self.last.disk = system_drive_used();
         }
+        if self.hist.len() >= HIST_LEN {
+            self.hist.pop_front();
+        }
+        self.hist.push_back((self.last.cpu, self.last.ram));
         self.last
     }
 }

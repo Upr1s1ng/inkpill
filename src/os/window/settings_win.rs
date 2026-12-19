@@ -124,6 +124,7 @@ impl WindowInner {
             drag_active: false,
             sensors: self.sensors,
             sys: self.stats.last,
+            sys_hist: &self.stats.hist,
             top_proc: None,
             task_pop: None,
         };

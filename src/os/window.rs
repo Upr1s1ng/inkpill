@@ -217,6 +217,7 @@ struct WindowInner {
     win_event_hook: HWINEVENTHOOK,
     started: Instant,
     slow_ticks: u64,
+    agenda_announced: i64,
     drag: Option<(u8, u32)>,
     /// Button pressed on a shelf row (DIP position, index): moving far enough drags the file out.
     shelf_press: Option<(f32, f32, usize)>,
@@ -446,6 +447,7 @@ impl NotchWindow {
             win_event_hook: hook,
             started: now,
             slow_ticks: 0,
+            agenda_announced: 0,
             drag: None,
             shelf_press: None,
             tab_press: None,
@@ -1115,6 +1117,7 @@ impl WindowInner {
             drag_active: self.drag_active,
             sensors: self.sensors,
             sys: self.stats.last,
+            sys_hist: &self.stats.hist,
             top_proc: self.stats.top.clone(),
             task_pop: self.task_pop_state(),
         };
@@ -1464,6 +1467,13 @@ impl WindowInner {
                     (PeekKind::Notice, a.label(), String::new())
                 } else {
                     (PeekKind::Notice, "Couldn't run", a.label().to_string())
+                }
+            }
+            CmdKind::Focus { hwnd } => {
+                if crate::modules::winlist::focus(hwnd) {
+                    (PeekKind::Copied, "", String::new())
+                } else {
+                    (PeekKind::Notice, "Couldn't switch", "Window is not available".to_string())
                 }
             }
             CmdKind::Open { ref target } => {
@@ -1940,6 +1950,18 @@ impl WindowInner {
         }
         let cfg = self.cfg.clone();
         self.check_fullscreen();
+        if self.slow_ticks.is_multiple_of(5) {
+            let quiet = unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == windows::Win32::UI::Shell::QUNS_QUIET_TIME);
+            crate::state::FOCUS_ASSIST.store(quiet, std::sync::atomic::Ordering::Relaxed);
+        }
+        if self.slow_ticks == 1 {
+            crate::modules::weather::set_notify(self.hwnd.0 as isize, WM_RATES_READY);
+        }
+        if self.slow_ticks.is_multiple_of(10) {
+            if let Some((t, sub)) = crate::modules::agenda::due_soon(&mut self.agenda_announced) {
+                self.sm.show_peek(PeekKind::Notice, t, sub, &cfg);
+            }
+        }
         if self.slow_ticks == 3 {
             if let Some((t, sub)) = crate::modules::updater::whats_new_once() {
                 let cfg = self.cfg.clone();

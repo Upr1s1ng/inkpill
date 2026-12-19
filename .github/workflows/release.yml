@@ -154,9 +154,10 @@ jobs:
           Copy-Item "dist/islet.exe" "dist/notch.exe" -Force
           New-Item -ItemType Directory -Force -Path dist/bundle | Out-Null
           Copy-Item "dist/islet.exe" "dist/bundle/islet.exe" -Force
+          Copy-Item "packaging/install.ps1" "dist/bundle/install.ps1" -Force
           # Portable marker: Islet keeps its settings in .\data next to the exe (no install, no AppData).
           Set-Content -Path "dist/bundle/portable.txt" -Value "Delete this file to store settings in %LOCALAPPDATA%\Islet instead of the data folder next to islet.exe."
-          Set-Content -Path "dist/bundle/README.txt" -Value "Islet (portable) - no installer.`r`n1. Extract the whole zip anywhere.`r`n2. Run islet.exe.`r`nSettings are stored in the data folder next to islet.exe.`r`nSmartScreen: More info > Run anyway (only if the release is not signed)."
+          Set-Content -Path "dist/bundle/README.txt" -Value "Islet (portable) - no installer.`r`n1. Extract the whole zip anywhere.`r`n2. Run islet.exe, or run install.ps1 (-Autostart) to install per user.`r`nSettings are stored in the data folder next to islet.exe.`r`nSmartScreen: More info > Run anyway (only if the release is not signed)."
           Compress-Archive -Path "dist/bundle/*" -DestinationPath "dist/islet-portable-x64.zip" -Force
           Remove-Item -Recurse -Force dist/bundle, dist/sign_exe
 

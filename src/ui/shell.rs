@@ -320,6 +320,7 @@ pub struct ShellData<'a> {
     /// Microphone / camera currently in use by some app.
     pub sensors: SensorUse,
     pub sys: crate::modules::sysstats::SysStats,
+    pub sys_hist: &'a std::collections::VecDeque<(f32, f32)>,
     /// Busiest process (exe name, share of total CPU), while the Controls tab samples.
     pub top_proc: Option<(String, f32)>,
     /// Task id and 0..1 progress of the completion pop.
@@ -1804,6 +1805,20 @@ fn draw_home_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Re
     }
 }
 
+/// CPU (sky) and RAM (violet) history as thin bars, newest on the right.
+fn draw_sparkline(d2d: &D2dRenderer, hist: &std::collections::VecDeque<(f32, f32)>, x: f32, y: f32, w: f32, h: f32) {
+    let n = crate::modules::sysstats::HIST_LEN as f32;
+    let bw = w / n;
+    let off = crate::modules::sysstats::HIST_LEN - hist.len();
+    for (i, (cpu, ram)) in hist.iter().enumerate() {
+        let bx = x + (off + i) as f32 * bw;
+        let rh = (ram.clamp(0.0, 1.0) * h).max(1.0);
+        d2d.fill_rect(bx, y + h - rh, bw * 0.7, rh, with_alpha(VIOLET, 0.35));
+        let ch = (cpu.clamp(0.0, 1.0) * h).max(1.0);
+        d2d.fill_rect(bx, y + h - ch, bw * 0.7, ch, with_alpha(SKY, 0.9));
+    }
+}
+
 /// The inline answer under the search box: "= 1,056", "Start 20 min timer", "Open Notepad".
 fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitMap) {
     let ready = !cmd.hint.is_empty();
@@ -1811,7 +1826,7 @@ fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitM
         CmdKind::Calc | CmdKind::Convert => SKY,
         CmdKind::Timer { .. } => SKY,
         CmdKind::Stopwatch => AMBER,
-        CmdKind::Open { .. } => VIOLET,
+        CmdKind::Open { .. } | CmdKind::Focus { .. } => VIOLET,
         CmdKind::Power(_) => ROSE,
     };
     let hov = ready && hits.hovered(r);
@@ -1826,7 +1841,7 @@ fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitM
         }
         CmdKind::Timer { .. } => draw_icon_timer_dial(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Stopwatch => draw_icon_stopwatch(d2d, badge.cx(), badge.cy(), 7.5, col),
-        CmdKind::Open { .. } => draw_icon_widgets(d2d, badge.cx(), badge.cy(), 7.5, col),
+        CmdKind::Open { .. } | CmdKind::Focus { .. } => draw_icon_widgets(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Power(_) => {
             d2d.draw_arc_ring(badge.cx(), badge.cy(), 6.5, -60.0, 300.0, col, 2.0);
             d2d.fill_rect(badge.cx() - 1.0, badge.cy() - 8.0, 2.0, 8.0, col);
@@ -2588,6 +2603,7 @@ fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mu
         let t = format!("Busiest: {} {}%", name.trim_end_matches(".exe"), (f * 100.0).round() as i32);
         d2d.draw_text(&t, mr.x + mr.w - 200.0, mr.y + mr.h - 20.0, 186.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 2);
     }
+    draw_sparkline(d2d, data.sys_hist, mr.x + 14.0, mr.y + mr.h - 22.0, 120.0, 16.0);
     let row_h = 32.0;
     let rows = ((mr.h - 30.0) / row_h).floor().max(1.0) as usize;
     hits.scroll_area = Some(mr);

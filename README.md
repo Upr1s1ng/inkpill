@@ -56,6 +56,9 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 | `flip`, `roll 2d6`, `rand 1 100`, `lorem 20` | coin, dice, random number, placeholder text |
 | `upper/lower/title/slug text`, `count text`, `urlenc/urldec text` | text tools |
 | `epoch 1700000000`, `date +30d`, `days until 2027-01-01` | timestamps and date maths |
+| `win chrome` | window switcher: Enter brings the matching window to the front |
+| `next` / `agenda`, `join` | next event from `%LOCALAPPDATA%\Islet\calendar.ics` (or a path in `calendar_path.txt`); `join` opens its Teams/Zoom/Meet link; a peek appears 5 min before |
+| `weather colombo` | current weather for the city you type (Open-Meteo; only the city name is sent) |
 | `open notepad`, `open github.com` | launches a pinned app, alias, site or path |
 | `? anything` | forces a web search |
 

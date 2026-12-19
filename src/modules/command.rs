@@ -25,6 +25,7 @@ pub enum CmdKind {
     Stopwatch,
     Open { target: String },
     Power(PowerAction),
+    Focus { hwnd: isize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -703,6 +704,27 @@ fn parse_tool(s: &str) -> Option<Command> {
     let (w, rest) = split_word(s);
     let rest = rest.trim();
     match w.to_ascii_lowercase().as_str() {
+        "win" | "window" | "switch" if !rest.is_empty() => {
+            let (h, t) = crate::modules::winlist::filter(&crate::modules::winlist::list(), rest)?;
+            Some(Command::new(CmdKind::Focus { hwnd: h }, format!("Switch to {}", t.chars().take(44).collect::<String>()), "Enter to switch"))
+        }
+        "next" | "agenda" | "meeting" if rest.is_empty() => {
+            let (t, _) = crate::modules::agenda::summary();
+            Some(copy_command(t.clone(), t))
+        }
+        "join" if rest.is_empty() => {
+            let (t, link) = crate::modules::agenda::summary();
+            let link = link?;
+            Some(Command::new(CmdKind::Open { target: link }, format!("Join: {t}"), "Enter to join"))
+        }
+        "weather" if !rest.is_empty() => {
+            let (t, done) = crate::modules::weather::lookup_city(rest);
+            let mut c = copy_command(t.clone(), t);
+            if !done {
+                c.copy = None;
+            }
+            Some(c)
+        }
         "color" | "colour" | "hex" if !rest.is_empty() && w != "hex" => parse_color(rest),
         "uuid" | "guid" if rest.is_empty() => {
             let u = random_uuid();
