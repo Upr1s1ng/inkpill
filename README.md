@@ -209,3 +209,14 @@ This repository is **created and maintained with AI assistance**. Islet was buil
 ## License
 
 [MIT](LICENSE). Not affiliated with Apple, Discord, Spotify or Microsoft; names are used only to describe compatibility.
+
+## Live Activities (push peeks from scripts)
+
+While Islet runs, other programs can show a peek on the island:
+
+```powershell
+islet.exe --notify "Build finished" "all tests green"
+islet.exe --progress 40 "Exporting video"
+```
+
+These write one line to the local pipe `\\.\pipe\islet` (current user only, no remote clients), so any tool can do the same: `notify <title>|<subtitle>` or `progress <0-100> <label>`.

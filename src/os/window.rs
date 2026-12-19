@@ -131,6 +131,8 @@ const WM_DEVICES_UPDATE: u32 = WM_APP + 9;
 /// Exchange rates finished loading: repaint so "20 usd to eur" can show its answer.
 const WM_RATES_READY: u32 = WM_APP + 10;
 const WM_UPDATE_STATE: u32 = WM_APP + 11;
+const WM_LIVE_UPDATE: u32 = WM_APP + 12;
+static MISSED_LIVE: AtomicBool = AtomicBool::new(false);
 const WM_DEVICECHANGE: u32 = 0x0219;
 
 /// How far ahead of a lyric line the island starts resizing for it (seconds).
@@ -222,6 +224,7 @@ struct WindowInner {
     updater: Updater,
     update_announced: String,
     downloads: DownloadWatcher,
+    live: crate::modules::live::LiveFeed,
     last_download: Option<String>,
     /// Thumbnail of the last clipboard image (fingerprint, pixels) and its device bitmap.
     shot_thumb: Option<(u64, ClipImage)>,
@@ -441,6 +444,7 @@ impl NotchWindow {
             updater,
             update_announced: String::new(),
             downloads: DownloadWatcher::spawn(hwnd, WM_DOWNLOAD_DONE),
+            live: crate::modules::live::LiveFeed::spawn(hwnd, WM_LIVE_UPDATE),
             last_download: None,
             shot_thumb: None,
             shot_cache: None,
@@ -1876,6 +1880,29 @@ impl WindowInner {
         }
     }
 
+    /// Peeks pushed by other programs through the `\\.\pipe\islet` pipe.
+    fn on_live(&mut self) {
+        use crate::modules::live::LiveMsg;
+        let msgs = self.live.drain();
+        if msgs.is_empty() {
+            return;
+        }
+        let cfg = self.cfg.clone();
+        for m in msgs.into_iter().rev().take(1) {
+            match m {
+                LiveMsg::Notify { title, sub } => self.sm.show_peek(PeekKind::Notice, title, sub, &cfg),
+                LiveMsg::Progress { pct, label } => {
+                    let sub = if label.is_empty() { format!("{pct}%") } else { format!("{pct}% · {label}") };
+                    self.sm.show_peek(PeekKind::Download, if pct >= 100 { "Done" } else { "In progress" }, sub, &cfg);
+                }
+            }
+        }
+        self.tick();
+        if self.visible {
+            self.paint();
+        }
+    }
+
     fn on_downloads(&mut self) {
         let done = self.downloads.drain();
         if done.is_empty() || !self.cfg.download_alerts {
@@ -2288,6 +2315,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_BRIGHT_UPDATE => Some(&MISSED_BRIGHT),
             WM_RATES_READY => Some(&MISSED_RATES),
             WM_UPDATE_STATE => Some(&MISSED_UPDATE),
+            WM_LIVE_UPDATE => Some(&MISSED_LIVE),
             WM_DEVICECHANGE => {
                 if let Some(ev) = devices::usb_event(wparam.0, lparam.0) {
                     MISSED_USB.with(|q| q.borrow_mut().push(ev));
@@ -2365,6 +2393,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DEVICES_UPDATE => {
             w.on_devices();
+            LRESULT(0)
+        }
+        WM_LIVE_UPDATE => {
+            w.on_live();
             LRESULT(0)
         }
         WM_UPDATE_STATE => {
@@ -2684,6 +2716,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     }
                     if MISSED_RATES.swap(false, Ordering::Relaxed) && w.visible {
                         w.paint();
+                    }
+                    if MISSED_LIVE.swap(false, Ordering::Relaxed) {
+                        w.on_live();
                     }
                     if MISSED_UPDATE.swap(false, Ordering::Relaxed) {
                         w.on_update_state();

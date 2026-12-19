@@ -36,6 +36,9 @@ fn install_panic_hook() {
 fn main() {
     install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
+    if let Some(ok) = modules::live::run_cli(&args) {
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     if let Some(i) = args.iter().position(|a| a == "--snapshot") {
         let dir = args.get(i + 1).cloned().unwrap_or_else(|| "snapshots".into());
         if let Err(err) = snapshot::run(&dir) {

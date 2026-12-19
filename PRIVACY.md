@@ -6,6 +6,7 @@ Islet runs locally and has no telemetry, accounts or analytics. It makes only th
 | :-- | :-- | :-- |
 | `lrclib.net`, `music.163.com` | A song plays and lyrics are enabled | Track title, artist, album, duration |
 | `api.frankfurter.dev` | You type a currency conversion in the command bar | Currency codes only (cached 12 h) |
+| local pipe `\\.\pipe\islet` | Other programs push peeks (`--notify`, `--progress`) | Inbound only, local user, no remote clients |
 | `api.github.com`, `github.com` | Update check (every 12 h, can be turned off) and update download | Nothing personal; asset hash is verified |
 | `api.spotify.com`, `accounts.spotify.com` | Only if you link Spotify | OAuth (PKCE) tokens, playback commands |
 | Discord (local pipe `discord-ipc-N`) | Only if you link Discord | Local RPC to your own Discord client; nothing leaves the PC except Discord's own OAuth exchange |

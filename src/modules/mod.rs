@@ -6,6 +6,7 @@ pub mod command;
 pub mod devices;
 pub mod discord;
 pub mod downloads;
+pub mod live;
 pub mod lyrics;
 pub mod media;
 pub mod privacy;
