@@ -155,6 +155,7 @@ pub enum UiAction {
     SetStatusRing(u8),
     SetAccentTheme(u8),
     SetQuietWindow(u8),
+    SetHotkeyMods(u8),
     ToggleChimes,
     SetWaterGoal(u32),
 }
@@ -2957,7 +2958,9 @@ fn settings_general(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b:
     );
     let y = b.y + h + 18.0;
     section_label(d2d, b.x, y, b.w, "KEYBOARD SHORTCUTS");
-    let keys = [("Ctrl + Alt + N", "Open or close the island"), ("Ctrl + Alt + Space", "Search and command bar"), ("Ctrl + Alt + D", "Hide or show the island")];
+    let m = ["Ctrl + Alt", "Ctrl + Shift", "Win + Alt"][cfg.hotkey_mods.min(2) as usize];
+    let (kn, ks, kd) = (format!("{m} + N"), format!("{m} + Space"), format!("{m} + D"));
+    let keys = [(kn.as_str(), "Open or close the island"), (ks.as_str(), "Search and command bar"), (kd.as_str(), "Hide or show the island")];
     let r = Rect::new(b.x, y + 22.0, b.w, 36.0 * keys.len() as f32);
     glass(d2d, r, 18.0, 1.0);
     for (i, (k, d)) in keys.iter().enumerate() {
@@ -2970,6 +2973,9 @@ fn settings_general(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b:
         d2d.draw_text(k, row.x + 16.0, row.y + 6.0, kw, 24.0, TEXT_PRIMARY, &d2d.font_tiny, 1);
         d2d.draw_text(d, row.x + 16.0 + kw + 16.0, row.y, row.w - kw - 48.0, row.h, TEXT_SECONDARY, &d2d.font_small, 0);
     }
+    let mr = Rect::new(b.x, r.y + r.h + 10.0, b.w, 56.0);
+    glass(d2d, mr, 18.0, 1.0);
+    choice_row(d2d, hits, mr, "Shortcut keys", "Modifier keys", 300.0, &["Ctrl+Alt", "Ctrl+Shift", "Win+Alt"], cfg.hotkey_mods.min(2) as usize, |i| UiAction::SetHotkeyMods(i as u8));
 }
 
 fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {

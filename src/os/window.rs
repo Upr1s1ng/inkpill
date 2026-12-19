@@ -119,6 +119,24 @@ const DEFAULT_ACCENT: (u8, u8, u8) = (77, 171, 255);
 const HOTKEY_TOGGLE_HIDE: i32 = 1;
 const HOTKEY_SEARCH: i32 = 2;
 const HOTKEY_EXPAND: i32 = 3;
+
+/// (Re)registers the three global shortcuts with the chosen modifier preset.
+fn register_hotkeys(hwnd: HWND, preset: u8) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_SHIFT, MOD_WIN};
+    let m = match preset {
+        1 => MOD_CONTROL.0 | MOD_SHIFT.0,
+        2 => MOD_WIN.0 | MOD_ALT.0,
+        _ => MOD_CONTROL.0 | MOD_ALT.0,
+    } | MOD_NOREPEAT.0;
+    unsafe {
+        for id in [HOTKEY_TOGGLE_HIDE, HOTKEY_SEARCH, HOTKEY_EXPAND] {
+            let _ = UnregisterHotKey(Some(hwnd), id);
+        }
+        let _ = RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE_HIDE, HOT_KEY_MODIFIERS(m), b'D' as u32);
+        let _ = RegisterHotKey(Some(hwnd), HOTKEY_SEARCH, HOT_KEY_MODIFIERS(m), VK_SPACE.0 as u32);
+        let _ = RegisterHotKey(Some(hwnd), HOTKEY_EXPAND, HOT_KEY_MODIFIERS(m), b'N' as u32);
+    }
+}
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_ANIM_TICK: u32 = WM_APP + 2;
 const WM_MEDIA_UPDATE: u32 = WM_APP + 3;
@@ -494,10 +512,7 @@ impl NotchWindow {
         ACTIVE_WINDOW.with(|slot| *slot.borrow_mut() = Some(inner.clone()));
 
         unsafe {
-            let mods = |m: HOT_KEY_MODIFIERS| HOT_KEY_MODIFIERS(m.0 | MOD_NOREPEAT.0);
-            let _ = RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE_HIDE, mods(HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0)), b'D' as u32);
-            let _ = RegisterHotKey(Some(hwnd), HOTKEY_SEARCH, mods(HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0)), VK_SPACE.0 as u32);
-            let _ = RegisterHotKey(Some(hwnd), HOTKEY_EXPAND, mods(HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0)), b'N' as u32);
+            register_hotkeys(hwnd, inner.borrow().cfg.hotkey_mods);
             SetTimer(Some(hwnd), TIMER_SLOW_ID, 1000, None);
             SetTimer(Some(hwnd), TIMER_FAST_ID, 100, None);
         }
@@ -1807,6 +1822,11 @@ impl WindowInner {
             UiAction::ToggleFastAnimation => {
                 self.cfg.fast_animation = !self.cfg.fast_animation;
                 self.cfg.save();
+            }
+            UiAction::SetHotkeyMods(i) => {
+                self.cfg.hotkey_mods = i.min(2);
+                self.cfg.save();
+                register_hotkeys(self.hwnd, self.cfg.hotkey_mods);
             }
             UiAction::SetQuietWindow(i) => {
                 self.cfg.quiet_window = i.min(2);
