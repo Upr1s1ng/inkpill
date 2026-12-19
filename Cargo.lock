@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "islet"
-version = "0.1.41"
+version = "0.1.42"
 dependencies = [
  "embed-resource",
  "windows",

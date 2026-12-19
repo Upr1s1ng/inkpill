@@ -114,6 +114,7 @@ impl Updater {
                     }
                 }
                 Err(e) => {
+                    crate::log::warn(&format!("update install failed: {e}"));
                     i.status = UpStatus::Error(e);
                     drop(i);
                     notify(hwnd, msg);
@@ -149,7 +150,10 @@ fn run_check(inner: &Arc<Mutex<Inner>>, hwnd: isize, msg: u32) {
                 i.sums_url = sums;
             }
             Ok(None) => i.status = UpStatus::UpToDate,
-            Err(e) => i.status = UpStatus::Error(e),
+            Err(e) => {
+                crate::log::warn(&format!("update check failed: {e}"));
+                i.status = UpStatus::Error(e)
+            }
         }
     }
     notify(hwnd, msg);

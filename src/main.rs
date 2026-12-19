@@ -3,6 +3,7 @@
 
 mod config;
 mod json_mini;
+mod log;
 mod modules;
 mod os;
 mod snapshot;
@@ -36,6 +37,8 @@ fn install_panic_hook() {
 fn main() {
     install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
+    log::init(args.iter().any(|a| a == "--verbose"));
+    log::info("starting");
     if let Some(ok) = modules::live::run_cli(&args) {
         std::process::exit(if ok { 0 } else { 1 });
     }
