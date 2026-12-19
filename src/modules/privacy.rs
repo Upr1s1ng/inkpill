@@ -67,18 +67,53 @@ fn active(key: HKEY) -> bool {
 }
 
 fn capability_in_use(cap: &str) -> bool {
-    let Some(root) = open(HKEY_CURRENT_USER, &format!(r"{BASE}\{cap}")) else {
-        return false;
-    };
-    let hit = any_subkey(root, &mut |k, name| {
+    capability_app(cap).is_some()
+}
+
+/// Friendly name of an app currently using `cap` ("microphone" / "webcam"), if any.
+pub fn capability_app(cap: &str) -> Option<String> {
+    let root = open(HKEY_CURRENT_USER, &format!(r"{BASE}\{cap}"))?;
+    let mut found: Option<String> = None;
+    any_subkey(root, &mut |k, name| {
         if name.eq_ignore_ascii_case("NonPackaged") {
-            any_subkey(k, &mut |app, _| active(app))
+            any_subkey(k, &mut |app, n| {
+                let hit = active(app);
+                if hit {
+                    found = Some(friendly_app_name(n));
+                }
+                hit
+            })
         } else {
-            active(k)
+            let hit = active(k);
+            if hit {
+                found = Some(friendly_app_name(name));
+            }
+            hit
         }
     });
     unsafe {
         let _ = RegCloseKey(root);
     }
-    hit
+    found
+}
+
+/// `C:#Program Files#Zoom#bin#Zoom.exe` -> `Zoom`; `Microsoft.WindowsCamera_8wekyb3d8bbwe` -> `WindowsCamera`.
+pub fn friendly_app_name(key: &str) -> String {
+    let base = key.rsplit(['#', '\\', '/']).next().unwrap_or(key);
+    let base = base.split('_').next().unwrap_or(base);
+    let base = base.strip_suffix(".exe").or_else(|| base.strip_suffix(".EXE")).unwrap_or(base);
+    let base = if base.matches('.').count() >= 1 && !key.contains('#') { base.rsplit('.').next().unwrap_or(base) } else { base };
+    if base.is_empty() { key.to_string() } else { base.to_string() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::friendly_app_name;
+    #[test]
+    fn names() {
+        assert_eq!(friendly_app_name("C:#Program Files#Zoom#bin#Zoom.exe"), "Zoom");
+        assert_eq!(friendly_app_name("Microsoft.WindowsCamera_8wekyb3d8bbwe"), "WindowsCamera");
+        assert_eq!(friendly_app_name("discord.exe"), "discord");
+        assert_eq!(friendly_app_name(""), "");
+    }
 }

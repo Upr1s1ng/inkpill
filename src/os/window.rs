@@ -1763,6 +1763,14 @@ impl WindowInner {
             }
             let sensors = sensors_in_use();
             if sensors != self.sensors {
+                for (now, was, cap, label) in [(sensors.mic, self.sensors.mic, "microphone", "Microphone in use"), (sensors.camera, self.sensors.camera, "webcam", "Camera in use")] {
+                    if now && !was && self.cfg.device_alerts {
+                        if let Some(app) = crate::modules::privacy::capability_app(cap) {
+                            let cfg = self.cfg.clone();
+                            self.sm.show_peek(PeekKind::Notice, label, app, &cfg);
+                        }
+                    }
+                }
                 self.sensors = sensors;
                 self.update_live_width();
             }
