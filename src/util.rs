@@ -70,6 +70,12 @@ pub fn due_label_of(ts: u64) -> String {
     }
 }
 
+/// Local weekday (0 = Sunday) of a timestamp near now.
+pub fn local_weekday_of(ts: u64) -> u8 {
+    let rel = local_secs_of_day() as i64 + (ts as i64 - unix_now() as i64);
+    (local_now().wDayOfWeek as i64 + rel.div_euclid(86_400)).rem_euclid(7) as u8
+}
+
 pub const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 pub const MONTHS: [&str; 12] = [
     "January", "February", "March", "April", "May", "June", "July", "August", "September",

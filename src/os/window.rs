@@ -1470,6 +1470,10 @@ impl WindowInner {
                 self.cfg.save();
             }
             UiAction::SaveClipImage => self.save_clipboard_image(),
+            UiAction::SnoozeTask => {
+                self.tasks.snooze_last(10);
+                self.sm.peek = None;
+            }
             UiAction::ToggleDownloadAlerts => {
                 self.cfg.download_alerts = !self.cfg.download_alerts;
                 self.cfg.save();

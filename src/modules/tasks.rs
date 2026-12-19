@@ -20,6 +20,82 @@ pub struct TaskItem {
     pub due_label: String,
     pub due_ts: Option<u64>,
     pub reminder_fired: bool,
+    pub repeat: Repeat,
+}
+
+/// How a task comes back after it is completed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    None,
+    Daily,
+    Weekdays,
+    /// Weekly on this weekday (0 = Sunday).
+    Weekly(u8),
+}
+
+impl Repeat {
+    fn key(self) -> String {
+        match self {
+            Repeat::None => String::new(),
+            Repeat::Daily => "daily".into(),
+            Repeat::Weekdays => "weekdays".into(),
+            Repeat::Weekly(d) => format!("weekly:{d}"),
+        }
+    }
+    fn from_key(s: &str) -> Repeat {
+        match s {
+            "daily" => Repeat::Daily,
+            "weekdays" => Repeat::Weekdays,
+            _ => s
+                .strip_prefix("weekly:")
+                .and_then(|d| d.parse::<u8>().ok())
+                .filter(|d| *d < 7)
+                .map_or(Repeat::None, Repeat::Weekly),
+        }
+    }
+}
+
+/// "Gym every mon" -> ("Gym", Weekly(1)); "Pills daily" -> ("Pills", Daily); no match keeps the text.
+pub fn parse_repeat(text: &str) -> (String, Repeat) {
+    let t = text.trim();
+    let low = t.to_ascii_lowercase();
+    let days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    let cut = |n: usize| t[..t.len() - n].trim_end().to_string();
+    for (suffix, rep) in [(" every day", Repeat::Daily), (" daily", Repeat::Daily), (" every weekday", Repeat::Weekdays), (" weekdays", Repeat::Weekdays)] {
+        if low.len() > suffix.len() && low.ends_with(suffix) {
+            return (cut(suffix.len()), rep);
+        }
+    }
+    if let Some(i) = low.rfind(" every ") {
+        let word = low[i + 7..].trim();
+        if i > 0 {
+            if let Some(d) = days.iter().position(|d| word.len() >= 3 && word.len() <= 9 && word.starts_with(d)) {
+                return (t[..i].trim_end().to_string(), Repeat::Weekly(d as u8));
+            }
+        }
+    }
+    (t.to_string(), Repeat::None)
+}
+
+/// Next occurrence after `ts` (and after `now`) for a repeating task; `wd_of` maps a timestamp to its weekday.
+pub fn next_repeat_ts(ts: u64, rep: Repeat, now: u64, wd_of: impl Fn(u64) -> u8) -> Option<u64> {
+    let mut next = ts;
+    for _ in 0..800 {
+        next += match rep {
+            Repeat::None => return None,
+            Repeat::Weekly(_) => 7 * 86_400,
+            _ => 86_400,
+        };
+        let wd = wd_of(next);
+        let ok = match rep {
+            Repeat::Weekdays => (1..=5).contains(&wd),
+            _ => true,
+        };
+        if next > now && ok {
+            return Some(next);
+        }
+    }
+    None
 }
 
 impl TaskItem {
@@ -35,6 +111,7 @@ impl TaskItem {
 pub struct TaskManager {
     pub items: Vec<TaskItem>,
     next_id: u64,
+    last_reminded: Option<u64>,
 }
 
 fn now_unix() -> u64 {
@@ -147,12 +224,14 @@ impl TaskManager {
             return Self {
                 items: Vec::new(),
                 next_id: 1,
+                last_reminded: None,
             };
         };
         let Ok(JsonVal::Arr(arr)) = json_mini::parse(&raw) else {
             return Self {
                 items: Vec::new(),
                 next_id: 1,
+                last_reminded: None,
             };
         };
         let mut items = Vec::new();
@@ -179,6 +258,7 @@ impl TaskManager {
                     .get("reminder_fired")
                     .and_then(JsonVal::as_bool)
                     .unwrap_or(false);
+                let repeat = Repeat::from_key(map.get("repeat").and_then(JsonVal::as_str).unwrap_or(""));
                 if id > 0 && !title.is_empty() {
                     max_id = max_id.max(id);
                     items.push(TaskItem {
@@ -188,6 +268,7 @@ impl TaskManager {
                         due_label,
                         due_ts,
                         reminder_fired,
+                        repeat,
                     });
                 }
             }
@@ -195,6 +276,7 @@ impl TaskManager {
         Self {
             items,
             next_id: max_id + 1,
+            last_reminded: None,
         }
     }
 
@@ -212,6 +294,9 @@ impl TaskManager {
                     m.insert("due_ts".into(), JsonVal::Num(ts as f64));
                 }
                 m.insert("reminder_fired".into(), JsonVal::Bool(t.reminder_fired));
+                if t.repeat != Repeat::None {
+                    m.insert("repeat".into(), JsonVal::Str(t.repeat.key()));
+                }
                 JsonVal::Obj(m)
             })
             .collect();
@@ -231,7 +316,23 @@ impl TaskManager {
         if trimmed.is_empty() {
             return;
         }
-        let (title, due_ts, due_label) = parse_due(trimmed);
+        let (parsed, mut due_ts, due_label) = parse_due(trimmed);
+        let (title, mut repeat) = parse_repeat(&parsed);
+        if repeat != Repeat::None && due_ts.is_none() {
+            // A repeat needs a time of day to anchor to; keep the words as a plain task.
+            repeat = Repeat::None;
+        }
+        let title = if repeat == Repeat::None { parsed } else { title };
+        if let (Repeat::Weekly(d), Some(ts)) = (repeat, due_ts) {
+            let mut n = ts;
+            for _ in 0..7 {
+                if crate::util::local_weekday_of(n) == d && n > now_unix() {
+                    break;
+                }
+                n += 86_400;
+            }
+            due_ts = Some(n);
+        }
         let id = self.next_id;
         self.next_id += 1;
         self.items.push(TaskItem {
@@ -241,13 +342,37 @@ impl TaskManager {
             due_label,
             due_ts,
             reminder_fired: false,
+            repeat,
         });
         self.save();
     }
 
+    /// Pushes a reminder that just fired back by `mins` minutes.
+    pub fn snooze_last(&mut self, mins: u64) {
+        if let Some(id) = self.last_reminded {
+            if let Some(t) = self.items.iter_mut().find(|t| t.id == id && !t.done) {
+                t.due_ts = Some(now_unix() + mins * 60);
+                t.reminder_fired = false;
+                self.save();
+            }
+        }
+    }
+
     pub fn toggle_done(&mut self, id: u64) {
         if let Some(t) = self.items.iter_mut().find(|t| t.id == id) {
-            t.done = !t.done;
+            let next = match (t.done, t.due_ts) {
+                (false, Some(ts)) if t.repeat != Repeat::None => {
+                    next_repeat_ts(ts, t.repeat, now_unix(), crate::util::local_weekday_of)
+                }
+                _ => None,
+            };
+            if let Some(n) = next {
+                // Repeating task: completing it schedules the next occurrence instead.
+                t.due_ts = Some(n);
+                t.reminder_fired = false;
+            } else {
+                t.done = !t.done;
+            }
             self.save();
         }
     }
@@ -299,6 +424,7 @@ impl TaskManager {
                     if ts <= now {
                         t.reminder_fired = true;
                         let title = t.title.clone();
+                        self.last_reminded = Some(t.id);
                         self.save();
                         return Some(title);
                     }
@@ -312,6 +438,33 @@ impl TaskManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeat_parsing() {
+        assert_eq!(parse_repeat("Gym every mon"), ("Gym".to_string(), Repeat::Weekly(1)));
+        assert_eq!(parse_repeat("Gym every Monday"), ("Gym".to_string(), Repeat::Weekly(1)));
+        assert_eq!(parse_repeat("Pills daily"), ("Pills".to_string(), Repeat::Daily));
+        assert_eq!(parse_repeat("Standup every weekday"), ("Standup".to_string(), Repeat::Weekdays));
+        assert_eq!(parse_repeat("Go every where"), ("Go every where".to_string(), Repeat::None));
+        assert_eq!(parse_repeat("daily"), ("daily".to_string(), Repeat::None));
+        for r in [Repeat::Daily, Repeat::Weekdays, Repeat::Weekly(3), Repeat::None] {
+            assert_eq!(Repeat::from_key(&r.key()), r);
+        }
+    }
+
+    #[test]
+    fn repeat_next() {
+        // 1970-01-01 is a Thursday (4); weekday of ts = (days + 4) % 7.
+        let wd = |ts: u64| ((ts / 86_400 + 4) % 7) as u8;
+        let fri = 86_400; // Fri 1970-01-02 00:00
+        assert_eq!(next_repeat_ts(fri, Repeat::Daily, 0, wd), Some(2 * 86_400));
+        // Friday -> next weekday skips Sat/Sun, lands Monday.
+        assert_eq!(next_repeat_ts(fri, Repeat::Weekdays, 0, wd), Some(4 * 86_400));
+        assert_eq!(next_repeat_ts(fri, Repeat::Weekly(5), 0, wd), Some(8 * 86_400));
+        // Result is always in the future even if the task is long overdue.
+        assert!(next_repeat_ts(fri, Repeat::Daily, 50 * 86_400, wd).unwrap() > 50 * 86_400);
+        assert_eq!(next_repeat_ts(fri, Repeat::None, 0, wd), None);
+    }
 
     #[test]
     fn tomorrow_keyword() {

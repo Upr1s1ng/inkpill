@@ -17,7 +17,7 @@ use crate::modules::shelf::ShelfItem;
 use crate::modules::shortcuts::AppShortcut;
 use crate::modules::stopwatch::Stopwatch;
 use crate::modules::system_events::PowerInfo;
-use crate::modules::tasks::{TaskFilter, TaskItem};
+use crate::modules::tasks::{Repeat, TaskFilter, TaskItem};
 use crate::modules::timer::TimerState;
 use crate::modules::water::WaterState;
 use crate::os::d2d::D2dRenderer;
@@ -80,9 +80,9 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ..Default::default()
     };
     let now = crate::util::unix_now();
-    let tasks_owned = [TaskItem { id: 1, title: "Send the design review notes".into(), done: false, due_label: "15:30".into(), due_ts: Some(now + 3600), reminder_fired: false },
-        TaskItem { id: 2, title: "Call the dentist".into(), done: false, due_label: String::new(), due_ts: None, reminder_fired: false },
-        TaskItem { id: 3, title: "Water the plants".into(), done: true, due_label: String::new(), due_ts: None, reminder_fired: false }];
+    let tasks_owned = [TaskItem { id: 1, title: "Send the design review notes".into(), done: false, due_label: "15:30".into(), due_ts: Some(now + 3600), reminder_fired: false, repeat: Repeat::None },
+        TaskItem { id: 2, title: "Call the dentist".into(), done: false, due_label: String::new(), due_ts: None, reminder_fired: false, repeat: Repeat::None },
+        TaskItem { id: 3, title: "Water the plants".into(), done: true, due_label: String::new(), due_ts: None, reminder_fired: false, repeat: Repeat::None }];
     let tasks: Vec<&TaskItem> = tasks_owned.iter().collect();
     let mut timer = TimerState::default();
     timer.configure(25, 5);
@@ -264,6 +264,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_media", PeekKind::Media, "Midnight City Lights", "The Wanderers"),
         ("peek_charging", PeekKind::Charging { pct: 78, plugged: true }, "Charging", "Power adapter connected"),
         ("peek_water", PeekKind::Water, "Time to drink", "1250 of 2500 ml today"),
+        ("peek_task", PeekKind::Task, "Reminder", "Send the design review notes"),
         ("peek_device", PeekKind::AudioDevice(true), "Headphones", "AirPods Pro"),
         ("peek_image", PeekKind::Image, "Image copied", "1920 × 1080 · Save to keep it on the shelf"),
         ("peek_download", PeekKind::Download, "Download complete", "Notch_x64.msix"),

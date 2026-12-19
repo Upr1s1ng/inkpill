@@ -88,6 +88,7 @@ pub enum UiAction {
     RevealDownload,
     /// Saves the clipboard image as a PNG and puts it on the shelf.
     SaveClipImage,
+    SnoozeTask,
     FocusInput(u8), // 0 = search, 1 = task input, 2 = shortcut input
     SubmitSearch,
     DiscordMute,
@@ -1275,6 +1276,13 @@ fn draw_peek(
             let save = Rect::new(x + w - 70.0, cy - 14.0, 56.0, 28.0);
             button(d2d, hits, save, "Save", Btn::Secondary, UiAction::SaveClipImage);
             trailing_w = 80.0;
+        }
+        PeekKind::Task => {
+            badge(d2d, lead, EMERALD);
+            draw_icon_check(d2d, lead.cx(), lead.cy(), 8.5, EMERALD);
+            let snooze = Rect::new(x + w - 84.0, cy - 14.0, 70.0, 28.0);
+            button(d2d, hits, snooze, "+10 min", Btn::Secondary, UiAction::SnoozeTask);
+            trailing_w = 94.0;
         }
         PeekKind::Download => {
             badge(d2d, lead, EMERALD);
