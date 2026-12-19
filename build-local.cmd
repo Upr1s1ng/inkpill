@@ -13,7 +13,7 @@ set "PATH=%CARGO_HOME%\bin;%LLVM%\bin;%PATH%"
 if not exist Cargo.toml (
   echo Source not found next to this script - downloading it from GitHub...
   curl.exe -L --fail -o islet-src.zip https://github.com/Upr1s1ng/islet/archive/refs/heads/main.zip || goto :fail
-  tar.exe -xf islet-src.zip || goto :fail
+  "%SystemRoot%\System32\tar.exe" -xf islet-src.zip || goto :fail
   del islet-src.zip
   cd islet-main || goto :fail
 )
@@ -22,7 +22,7 @@ if not exist "%LLVM%\bin\clang.exe" (
   echo Downloading the linker ^(one time, about 85 MB^)...
   if not exist build-tools mkdir build-tools
   curl.exe -L --fail -o "%TEMP%\llvm-mingw.zip" https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip || goto :fail
-  tar.exe -xf "%TEMP%\llvm-mingw.zip" -C build-tools || goto :fail
+  "%SystemRoot%\System32\tar.exe" -xf "%TEMP%\llvm-mingw.zip" -C build-tools || goto :fail
   del "%TEMP%\llvm-mingw.zip"
 )
 
