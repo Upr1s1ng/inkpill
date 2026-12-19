@@ -331,6 +331,7 @@ impl NotchWindow {
         }
 
         let cfg = AppConfig::load();
+        cfg.apply_globals();
         let cfg_show_lyrics = cfg.show_lyrics;
         let mut sm = NotchStateMachine::new(&cfg);
         sm.set_tab_order(&cfg.tab_order);
@@ -732,16 +733,16 @@ impl WindowInner {
                 let (now, ahead) = self.ticker_idx;
                 // Size for whichever of the current / upcoming line is wider.
                 let (a, b) = (text_of(now), text_of(ahead));
-                let m = |t: &str| self.d2d.measure_text(t, &self.d2d.font_lyric);
+                let m = |t: &str| self.d2d.measure_text(t, self.d2d.lyric_font());
                 if m(&b) > m(&a) { b } else { a }
             } else {
                 self.ticker_idx = (None, None);
                 self.media_snap.title.clone()
             };
             let max_text = self.cfg.expanded_width + 36.0 - 2.0 * 46.0 - 10.0;
-            let (l1, l2) = crate::ui::shell::wrap_lyric(&self.d2d, &text, &self.d2d.font_lyric, max_text);
+            let (l1, l2) = crate::ui::shell::wrap_lyric(&self.d2d, &text, self.d2d.lyric_font(), max_text);
             tall = l2.is_some();
-            let tw = self.d2d.measure_text(&l1, &self.d2d.font_lyric).max(l2.map_or(0.0, |s| self.d2d.measure_text(&s, &self.d2d.font_lyric)));
+            let tw = self.d2d.measure_text(&l1, self.d2d.lyric_font()).max(l2.map_or(0.0, |s| self.d2d.measure_text(&s, self.d2d.lyric_font())));
             Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, self.cfg.expanded_width + 36.0))
         } else {
             None
@@ -1585,6 +1586,7 @@ impl WindowInner {
             }
             UiAction::ResetSettings => {
                 self.cfg = AppConfig::default();
+                self.cfg.apply_globals();
                 self.cfg.save();
                 let cfg = self.cfg.clone();
                 self.sm.apply_targets(&cfg);
@@ -1602,6 +1604,7 @@ impl WindowInner {
                 match Self::settings_share_path().filter(|p| p.exists()) {
                     Some(p) => {
                         self.cfg = AppConfig::load_from(&p);
+                        self.cfg.apply_globals();
                         self.cfg.save();
                         let cfg = self.cfg.clone();
                         self.sm.apply_targets(&cfg);
@@ -1877,6 +1880,17 @@ impl WindowInner {
                 self.cfg.ui_size = i.min(2);
                 self.cfg.save();
                 self.relayout();
+            }
+            UiAction::SetLyricSize(i) => {
+                self.cfg.lyric_size = i.min(2);
+                crate::state::LYRIC_SIZE.store(self.cfg.lyric_size, std::sync::atomic::Ordering::Relaxed);
+                self.cfg.save();
+                self.relayout();
+            }
+            UiAction::SetRoundness(i) => {
+                self.cfg.roundness = i.min(2);
+                crate::state::ROUNDNESS.store(self.cfg.roundness, std::sync::atomic::Ordering::Relaxed);
+                self.cfg.save();
             }
             UiAction::SetAccentTheme(i) => {
                 self.cfg.accent_theme = i.min(5);

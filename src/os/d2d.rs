@@ -100,6 +100,7 @@ pub struct D2dRenderer {
     pub font_tiny: IDWriteTextFormat,
     pub font_semibold: IDWriteTextFormat,
     pub font_lyric: IDWriteTextFormat,
+    font_lyric_alt: [IDWriteTextFormat; 2],
     pub font_title: IDWriteTextFormat,
     pub font_hero: IDWriteTextFormat,
     pub font_mono: IDWriteTextFormat,
@@ -202,6 +203,7 @@ impl D2dRenderer {
         let font_tiny = mk(text_family, 10.0, DWRITE_FONT_WEIGHT_NORMAL)?;
         let font_semibold = mk(text_family, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let font_lyric = mk(text_family, 14.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+        let font_lyric_alt = [mk(text_family, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?, mk(text_family, 16.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?];
         let font_title = mk(display_family, 16.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let font_hero = mk(display_family, 30.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let font_mono = mk("Consolas", 12.5, DWRITE_FONT_WEIGHT_BOLD)?;
@@ -236,10 +238,20 @@ impl D2dRenderer {
             font_tiny,
             font_semibold,
             font_lyric,
+            font_lyric_alt,
             font_title,
             font_hero,
             font_mono,
         })
+    }
+
+    /// Lyric font for the user's size setting (0 small, 1 regular, 2 large).
+    pub fn lyric_font(&self) -> &IDWriteTextFormat {
+        match crate::state::LYRIC_SIZE.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => &self.font_lyric_alt[0],
+            2 => &self.font_lyric_alt[1],
+            _ => &self.font_lyric,
+        }
     }
 
     fn make_font(

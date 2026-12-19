@@ -157,6 +157,8 @@ pub enum UiAction {
     SetQuietWindow(u8),
     SetHotkeyMods(u8),
     SetUiSize(u8),
+    SetLyricSize(u8),
+    SetRoundness(u8),
     ToggleChimes,
     SetWaterGoal(u32),
 }
@@ -757,7 +759,7 @@ pub fn draw_shell(
     let h = sm.height.value;
     let x = (canvas_w - w) * 0.5;
     let y = sm.top_offset.value;
-    let r = sm.corner_radius.value;
+    let r = sm.corner_radius.value * crate::state::radius_scale();
 
     // Minimal style collapses to a thin bezel bar with a status dot.
     if cfg.style == NotchStyle::Minimal && sm.state == NotchState::Collapsed && h < cfg.collapsed_height {
@@ -963,7 +965,7 @@ fn draw_collapsed(
         const GUTTER: f32 = 46.0;
         let tw = w - 2.0 * GUTTER;
         if !draw_lyric_ticker(d2d, data, x + GUTTER, y, tw, h, cfg.expanded_width + 36.0 - 2.0 * GUTTER - 10.0) {
-            draw_swap_text(d2d, data, &data.media.title, data.prev_title, x + GUTTER, y, tw, h, TEXT_PRIMARY, &d2d.font_lyric, 1);
+            draw_swap_text(d2d, data, &data.media.title, data.prev_title, x + GUTTER, y, tw, h, TEXT_PRIMARY, d2d.lyric_font(), 1);
         }
         draw_spectrum(d2d, x + w - 38.0, cy, 5, 2.8, 2.2, 14.0, data.anim_t, true, data.accent());
         return;
@@ -1123,7 +1125,7 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
         (if t.is_empty() { data.media.title.as_str() } else { t }).to_string()
     };
     // Lines wider than the island wrap onto a second row (the island grows taller).
-    let split = |s: &str| wrap_lyric(d2d, s, &d2d.font_lyric, max_w);
+    let split = |s: &str| wrap_lyric(d2d, s, d2d.lyric_font(), max_w);
     const DUR: f64 = 0.38;
     let p = ((pos - lines[idx].time_secs) / DUR).clamp(0.0, 1.0) as f32;
     // easeOutCubic
@@ -1137,26 +1139,26 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
         let text = text.as_str();
         if let Some(s2) = second {
             let hh = h * 0.5;
-            let tw1 = d2d.measure_text(text, &d2d.font_lyric).max(d2d.measure_text(&s2, &d2d.font_lyric));
+            let tw1 = d2d.measure_text(text, d2d.lyric_font()).max(d2d.measure_text(&s2, d2d.lyric_font()));
             let bw = (tw1 + 6.0).max(w);
             let bx = x + (w - bw) * 0.5;
-            d2d.draw_text(text, bx, y + dy, bw, hh + 2.0, col, &d2d.font_lyric, 1);
-            d2d.draw_text(&s2, bx, y + dy + hh - 2.0, bw, hh + 2.0, col, &d2d.font_lyric, 1);
+            d2d.draw_text(text, bx, y + dy, bw, hh + 2.0, col, d2d.lyric_font(), 1);
+            d2d.draw_text(&s2, bx, y + dy + hh - 2.0, bw, hh + 2.0, col, d2d.lyric_font(), 1);
             return;
         }
-        let tw0 = d2d.measure_text(text, &d2d.font_lyric);
+        let tw0 = d2d.measure_text(text, d2d.lyric_font());
         let bw = (tw0 + 6.0).max(w);
         let bx = x + (w - bw) * 0.5;
         match lit {
             // Karaoke: the line is dim, and the sung part lights up behind a moving edge.
             Some(px) => {
-                d2d.draw_text(text, bx, y + dy, bw, h, with_alpha(col, col.a * 0.42), &d2d.font_lyric, 1);
+                d2d.draw_text(text, bx, y + dy, bw, h, with_alpha(col, col.a * 0.42), d2d.lyric_font(), 1);
                 let left = bx + (bw - tw0) * 0.5;
                 d2d.push_clip(left - 2.0, y, px + 2.0, h);
-                d2d.draw_text(text, bx, y + dy, bw, h, col, &d2d.font_lyric, 1);
+                d2d.draw_text(text, bx, y + dy, bw, h, col, d2d.lyric_font(), 1);
                 d2d.pop_clip();
             }
-            None => d2d.draw_text(text, bx, y + dy, bw, h, col, &d2d.font_lyric, 1),
+            None => d2d.draw_text(text, bx, y + dy, bw, h, col, d2d.lyric_font(), 1),
         }
     };
     d2d.push_clip(x, y, w, h);
@@ -1168,7 +1170,7 @@ fn draw_lyric_ticker(d2d: &D2dRenderer, data: &ShellData<'_>, x: f32, y: f32, w:
     let span = lines.get(idx + 1).map(|l| l.time_secs - lines[idx].time_secs).unwrap_or(5.0);
     // Only real lyric text is "sung"; the title shown in a gap stays solid.
     let cur_fit = split(cur).0;
-    let lit = (!lines[idx].text.trim().is_empty() && split(cur).1.is_none()).then(|| karaoke_px(d2d, &cur_fit, &d2d.font_lyric, pos - lines[idx].time_secs, span));
+    let lit = (!lines[idx].text.trim().is_empty() && split(cur).1.is_none()).then(|| karaoke_px(d2d, &cur_fit, d2d.lyric_font(), pos - lines[idx].time_secs, span));
     draw_line(cur, travel * (1.0 - a), with_alpha(ink, a), lit);
     d2d.pop_clip();
     true
@@ -2128,18 +2130,18 @@ fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut U
             let hov = hits.hovered(rr) && dist > 0.5;
             let lit_col = data.accent_text(0.55);
             let raw = if lines[i].text.is_empty() { "♪" } else { lines[i].text.as_str() };
-            let row_font = if i == active && focus > 0.5 && !lines[i].text.is_empty() { &d2d.font_lyric } else if focus > 0.5 { &d2d.font_bold } else { &d2d.font_small };
+            let row_font = if i == active && focus > 0.5 && !lines[i].text.is_empty() { d2d.lyric_font() } else if focus > 0.5 { &d2d.font_bold } else { &d2d.font_small };
             let fitted = fit_text(d2d, raw, row_font, rr.w - 4.0);
             let text = fitted.as_str();
             if i == active && focus > 0.5 && !lines[i].text.is_empty() {
                 // Karaoke on the sung line.
                 let span = lines.get(i + 1).map(|l| l.time_secs - lines[i].time_secs).unwrap_or(5.0);
-                let px = karaoke_px(d2d, text, &d2d.font_lyric, pos + crate::modules::lyrics::lyric_lead() - lines[i].time_secs, span);
-                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(mix(TEXT_MUTED, lit_col, 0.35), fade), &d2d.font_lyric, 1);
-                let tw0 = d2d.measure_text(text, &d2d.font_lyric);
+                let px = karaoke_px(d2d, text, d2d.lyric_font(), pos + crate::modules::lyrics::lyric_lead() - lines[i].time_secs, span);
+                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(mix(TEXT_MUTED, lit_col, 0.35), fade), d2d.lyric_font(), 1);
+                let tw0 = d2d.measure_text(text, d2d.lyric_font());
                 let left = rr.x + (rr.w - tw0) * 0.5;
                 d2d.push_clip(left - 2.0, rr.y, px + 2.0, rr.h);
-                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(lit_col, fade), &d2d.font_lyric, 1);
+                d2d.draw_text(text, rr.x, rr.y, rr.w, rr.h, with_alpha(lit_col, fade), d2d.lyric_font(), 1);
                 d2d.pop_clip();
             } else {
                 let col = mix(if hov { TEXT_SECONDARY } else { TEXT_MUTED }, lit_col, focus);
@@ -3049,7 +3051,7 @@ fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHit
 fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
     let styles = [NotchStyle::TopEdge, NotchStyle::FloatingPill, NotchStyle::Minimal];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);
-    let top = Rect::new(b.x, b.y, b.w, 56.0 * 4.0);
+    let top = Rect::new(b.x, b.y, b.w, 56.0 * 6.0);
     glass(d2d, top, 18.0, 1.0);
     let r1 = Rect::new(top.x, top.y, top.w, 56.0);
     choice_row(d2d, hits, r1, "Style", "Shape and position of the island", 230.0, &["Notch", "Pill", "Minimal"], si, |i| UiAction::SetStyle(styles[i]));
@@ -3062,6 +3064,12 @@ fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut U
     let r4 = Rect::new(top.x, top.y + 168.0, top.w, 56.0);
     row_divider(d2d, r4);
     choice_row(d2d, hits, r4, "Island size", "Scales the whole island", 230.0, &["Compact", "Regular", "Large"], cfg.ui_size.min(2) as usize, |i| UiAction::SetUiSize(i as u8));
+    let r5 = Rect::new(top.x, top.y + 224.0, top.w, 56.0);
+    row_divider(d2d, r5);
+    choice_row(d2d, hits, r5, "Lyric text size", "Collapsed ticker and lyrics drawer", 230.0, &["Small", "Regular", "Large"], cfg.lyric_size.min(2) as usize, |i| UiAction::SetLyricSize(i as u8));
+    let r6 = Rect::new(top.x, top.y + 280.0, top.w, 56.0);
+    row_divider(d2d, r6);
+    choice_row(d2d, hits, r6, "Corner roundness", "How rounded the island's corners are", 230.0, &["Sharp", "Default", "Round"], cfg.roundness.min(2) as usize, |i| UiAction::SetRoundness(i as u8));
 
     let mut y = top.y + top.h;
     let rows_h = toggle_card(

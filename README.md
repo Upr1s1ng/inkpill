@@ -193,6 +193,7 @@ Islet has no telemetry and no account. It makes these requests, only when the fe
 | Lyrics | `lrclib.net`, `music.163.com` | track title, artist, album, duration |
 | Update check | `api.github.com`, `github.com` | nothing but the request itself (latest release of this repo) |
 | Currency conversion | `api.frankfurter.dev` | the currency codes you typed |
+| Weather (`weather <city>`) | `open-meteo.com` | the city you typed |
 | Discord control | `discord.com` (token exchange), local pipe | your own app's client id/secret |
 | Spotify volume | `accounts.spotify.com`, `api.spotify.com` | your own app's client id, PKCE tokens |
 

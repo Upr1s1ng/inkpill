@@ -109,6 +109,14 @@ pub enum MascotMood {
 
 /// Critically damped spring for snappy transitions that settle cleanly to 0 velocity.
 /// Set from the Windows "Show animations" setting; springs snap while true.
+/// Lyric text size (0 small, 1 regular, 2 large) and island corner roundness (0 sharp, 1 default, 2 round).
+pub static LYRIC_SIZE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+pub static ROUNDNESS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+pub fn radius_scale() -> f32 {
+    [0.55, 1.0, 1.35][ROUNDNESS.load(std::sync::atomic::Ordering::Relaxed).min(2) as usize]
+}
+
 pub static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Debug, Clone)]

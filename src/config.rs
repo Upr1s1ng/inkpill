@@ -83,6 +83,10 @@ pub struct AppConfig {
     pub accent_theme: u8,
     /// 0 compact (0.88x), 1 regular, 2 large (1.15x).
     pub ui_size: u8,
+    /// Lyric text size: 0 small, 1 regular, 2 large.
+    pub lyric_size: u8,
+    /// Island corner roundness: 0 sharp, 1 default, 2 round.
+    pub roundness: u8,
     pub status_ring: u8, // 0 = Water, 1 = Tasks, 2 = Off
     pub chimes_enabled: bool,
     pub daily_goal_ml: u32,
@@ -155,6 +159,8 @@ impl Default for AppConfig {
             quiet_window: 0,
             accent_theme: 0,
             ui_size: 1,
+            lyric_size: 1,
+            roundness: 1,
             status_ring: 0,
             chimes_enabled: true,
             daily_goal_ml: 2000,
@@ -206,6 +212,13 @@ pub fn app_data_dir() -> PathBuf {
 }
 
 impl AppConfig {
+    /// Pushes settings that the renderer reads from globals.
+    pub fn apply_globals(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        crate::state::LYRIC_SIZE.store(self.lyric_size, Relaxed);
+        crate::state::ROUNDNESS.store(self.roundness, Relaxed);
+    }
+
     /// One-line, secret-free summary of the settings for bug reports.
     pub fn summary(&self) -> String {
         format!(
@@ -323,6 +336,12 @@ impl AppConfig {
         if let Some(n) = map.get("quiet_window").and_then(JsonVal::as_f64) {
             cfg.quiet_window = (n as u8).min(2);
         }
+        if let Some(n) = map.get("lyric_size").and_then(JsonVal::as_f64) {
+            cfg.lyric_size = (n as u8).min(2);
+        }
+        if let Some(n) = map.get("roundness").and_then(JsonVal::as_f64) {
+            cfg.roundness = (n as u8).min(2);
+        }
         if let Some(n) = map.get("ui_size").and_then(JsonVal::as_f64) {
             cfg.ui_size = (n as u8).min(2);
         }
@@ -395,6 +414,8 @@ impl AppConfig {
         map.insert("hotkey_mods".into(), JsonVal::Num(self.hotkey_mods as f64));
         map.insert("quiet_window".into(), JsonVal::Num(self.quiet_window as f64));
         map.insert("ui_size".into(), JsonVal::Num(self.ui_size as f64));
+        map.insert("lyric_size".into(), JsonVal::Num(self.lyric_size as f64));
+        map.insert("roundness".into(), JsonVal::Num(self.roundness as f64));
         map.insert("accent_theme".into(), JsonVal::Num(self.accent_theme as f64));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
         map.insert("chimes_enabled".into(), JsonVal::Bool(self.chimes_enabled));
