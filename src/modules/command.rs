@@ -724,7 +724,7 @@ fn parse_tool(s: &str) -> Option<Command> {
             let d = base64_decode(rest)?;
             Some(copy_command(d.clone(), d))
         }
-        _ => parse_emoji(s).or_else(|| parse_base(s)),
+        _ => parse_emoji(s).or_else(|| parse_base(s)).or_else(|| crate::modules::cmdtools::parse(s).map(|(t, c)| copy_command(t, c))),
     }
 }
 
@@ -828,6 +828,10 @@ fn parse_emoji(s: &str) -> Option<Command> {
         .find(|(n, _)| *n == q)
         .or_else(|| EMOJI.iter().find(|(n, _)| n.starts_with(&q)))?;
     Some(copy_command(format!("{e}  :{name}"), (*e).to_string()))
+}
+
+pub fn random_u64() -> u64 {
+    u64::from_le_bytes(random_bytes::<8>())
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {

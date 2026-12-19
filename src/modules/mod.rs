@@ -2,6 +2,7 @@
 pub mod audio;
 pub mod brightness;
 pub mod clipboard;
+pub mod cmdtools;
 pub mod command;
 pub mod devices;
 pub mod discord;

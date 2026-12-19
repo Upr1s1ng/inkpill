@@ -53,6 +53,9 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 | `t 20m`, `timer 1h30m tea` | starts a quick timer |
 | `sw` | starts the stopwatch |
 | `color #ff8800`, `:fire`, `255 to hex`, `uuid`, `pw 20`, `b64 text` | colour converter, emoji, number bases, id/password generator, base64 (Enter copies) |
+| `flip`, `roll 2d6`, `rand 1 100`, `lorem 20` | coin, dice, random number, placeholder text |
+| `upper/lower/title/slug text`, `count text`, `urlenc/urldec text` | text tools |
+| `epoch 1700000000`, `date +30d`, `days until 2027-01-01` | timestamps and date maths |
 | `open notepad`, `open github.com` | launches a pinned app, alias, site or path |
 | `? anything` | forces a web search |
 
