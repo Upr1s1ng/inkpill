@@ -183,6 +183,7 @@ struct WindowInner {
     mon_rect: RECT,
     canvas_px: (i32, i32),
     last_region: (i32, i32, i32, i32),
+    last_badge: bool,
     visible: bool,
     anim_active: bool,
     ambient_active: bool,
@@ -416,6 +417,7 @@ impl NotchWindow {
             mon_rect: RECT::default(),
             canvas_px: (1, 1),
             last_region: (0, 0, 0, 0),
+            last_badge: false,
             visible: false,
             anim_active: false,
             ambient_active: false,
@@ -796,14 +798,14 @@ impl WindowInner {
     }
 
     /// Clips the window to the island so everything outside it is click-through.
-    fn update_region(&mut self) {
+    fn update_region(&mut self, badge: bool) {
         let (cw, _) = self.canvas_dip();
         let s = self.scale();
         let w = self.sm.width.value.max(self.sm.width.target);
         let h = self.sm.height.value.max(self.sm.height.target);
         let ear = 12.0;
         // Room for the mute / deafen badge on the left.
-        let left_ear = if crate::ui::shell::voice_badge_visible(&self.cfg, &self.discord.snapshot()) { 44.0 } else { ear };
+        let left_ear = if badge { 44.0 } else { ear };
         let x0 = (((cw - w) * 0.5 - left_ear) * s).floor() as i32;
         let x1 = (((cw + w) * 0.5 + ear) * s).ceil() as i32;
         let y1 = ((self.sm.top_offset.value + h + 2.0) * s).ceil() as i32;
@@ -1023,7 +1025,10 @@ impl WindowInner {
             return;
         }
         self.apply_glide();
-        self.update_region();
+        // One snapshot for both the clip region and the draw, so the badge is never clipped.
+        let dc_state = self.discord.snapshot();
+        self.last_badge = crate::ui::shell::voice_badge_visible(&self.cfg, &dc_state);
+        self.update_region(self.last_badge);
         let art = self.art_bitmap();
         let shot = self.shot_bitmap();
         let (swap, art_swap) = (self.swap_progress(), self.art_swap_progress());
@@ -1031,7 +1036,6 @@ impl WindowInner {
             self.prev_art = None;
         }
         let (cw, _) = self.canvas_dip();
-        let dc_state = self.discord.snapshot();
         let sp_state = self.spotify.snapshot();
         let up_state = self.updater.snapshot();
         // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
@@ -1164,7 +1168,7 @@ impl WindowInner {
         self.update_ambient();
         if !self.anim_active {
             // Spring finished: shrink the click-through region to the exact island.
-            self.update_region();
+            self.update_region(self.last_badge);
         }
     }
 
