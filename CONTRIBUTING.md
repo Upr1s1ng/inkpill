@@ -31,3 +31,4 @@ Use `$env:CARGO_TARGET_DIR="target-dev"` for dev builds so a running `target\rel
 Open an issue using the bug template. Include your Windows version, the Islet version (Settings footer) and steps to reproduce. For UI problems a `--snapshot` PNG helps.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is organised.
+See also [docs/ADDING.md](docs/ADDING.md) (adding a peek, tab or module) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).

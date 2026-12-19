@@ -1,0 +1,15 @@
+# Troubleshooting
+
+**Windows blocks islet.exe (Smart App Control / SmartScreen).** Downloaded unsigned binaries carry a Mark-of-the-Web. Right-click the file, Properties, tick *Unblock*, or run `Unblock-File .\islet.exe`. Building locally avoids the mark entirely.
+
+**The island does not show over a game.** By design it hides while a fullscreen app is foreground (Settings > General > *Hide in games*). Exclusive-fullscreen games can also cover it.
+
+**Discord controls say "Set up controls".** Follow the Discord guide in the README: create a Discord application, put its client id and secret in `%LOCALAPPDATA%\Islet\discord.json`, then press Connect and approve in Discord.
+
+**Spotify volume / shuffle / like do nothing.** Connect Spotify in Settings > Integrations (needs your own dashboard app and Premium). After an update that adds scopes, press *Reconnect*.
+
+**Lyrics are out of sync.** Use the Sync -/+ buttons in the lyrics drawer (saved per song), or *Other version*. You can also drop your own file at `%LOCALAPPDATA%\Islet\lyrics\Artist - Title.lrc`.
+
+**Something crashed.** Settings > About > *Logs* opens the log folder; `crash.log` is written on a panic. *Copy debug info* and *Report a problem* give a ready-to-paste report with no secrets.
+
+**Reset everything.** Settings > About > *Reset settings* (tasks, shelf and links are kept), or delete `%LOCALAPPDATA%\Islet\config.json`.
