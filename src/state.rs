@@ -203,7 +203,20 @@ pub enum PeekKind {
     Notice,
 }
 
+/// True when `now` (minutes since midnight) lies in `[start, end)`, wrapping past midnight.
+pub fn in_quiet_window(now: u32, start: u32, end: u32) -> bool {
+    if start <= end { now >= start && now < end } else { now >= start || now < end }
+}
+
 impl PeekKind {
+    /// Peeks that answer a user action or warn about power; never silenced by quiet hours.
+    pub fn essential(&self) -> bool {
+        matches!(
+            self,
+            PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) | PeekKind::LowBattery(_) | PeekKind::Media | PeekKind::AudioDevice(_) | PeekKind::Layout
+        )
+    }
+
     /// Compact single-row HUDs (no subtitle line).
     pub fn is_hud(&self) -> bool {
         matches!(
@@ -445,6 +458,12 @@ impl NotchStateMachine {
         if self.fullscreen_hidden || self.manual_hidden || self.state == NotchState::Expanded {
             return;
         }
+        if cfg.quiet_hours && !kind.essential() {
+            let t = crate::util::local_now();
+            if in_quiet_window(t.wHour as u32 * 60 + t.wMinute as u32, 22 * 60, 7 * 60) {
+                return;
+            }
+        }
         let duration_secs = match kind {
             PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) => 1.6,
             PeekKind::Media => 3.0,
@@ -677,5 +696,23 @@ mod motion_tests {
         m.set_target(100.0);
         assert!(m.step_motion(0.016, false, false));
         assert!(m.value < 100.0);
+    }
+}
+
+#[cfg(test)]
+mod quiet_tests {
+    use super::*;
+    #[test]
+    fn window_wraps_midnight() {
+        assert!(in_quiet_window(23 * 60, 22 * 60, 7 * 60));
+        assert!(in_quiet_window(3 * 60, 22 * 60, 7 * 60));
+        assert!(!in_quiet_window(12 * 60, 22 * 60, 7 * 60));
+        assert!(!in_quiet_window(7 * 60, 22 * 60, 7 * 60));
+        assert!(in_quiet_window(60, 0, 120));
+    }
+    #[test]
+    fn essentials() {
+        assert!(PeekKind::LowBattery(5).essential());
+        assert!(!PeekKind::Water.essential());
     }
 }

@@ -161,3 +161,22 @@ mod fuzz_smoke {
         }
     }
 }
+
+/// Text block for the "Copy debug info" button. Contains no tokens, paths or account data.
+pub fn debug_report(version: &str, monitors: i32, dpi: f32, cfg: &str, crash_log: &str) -> String {
+    let tail: Vec<&str> = crash_log.lines().rev().take(12).collect();
+    let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+    format!("Islet v{version}\nMonitors: {monitors}\nDPI scale: {dpi:.2}\nConfig: {cfg}\nLast crash log lines:\n{}", if tail.is_empty() { "(none)" } else { &tail })
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::debug_report;
+    #[test]
+    fn report_has_version_and_tail() {
+        let log: String = (0..30).map(|i| format!("l{i}\n")).collect();
+        let r = debug_report("1.2.3", 2, 1.5, "a=b", &log);
+        assert!(r.contains("Islet v1.2.3") && r.contains("l29") && !r.contains("l5\n"));
+        assert!(debug_report("1", 1, 1.0, "", "").contains("(none)"));
+    }
+}

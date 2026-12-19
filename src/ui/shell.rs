@@ -124,6 +124,8 @@ pub enum UiAction {
     StopwatchLap,
     StopwatchReset,
     ToggleDeviceAlerts,
+    ToggleQuietHours,
+    CopyDebugInfo,
     LaunchShortcut(usize),
     RemoveShortcut(u64),
     AddShortcut,
@@ -2924,6 +2926,7 @@ fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHit
             ("Volume & brightness", "A slider peek when you change either", cfg.hud_enabled, UiAction::ToggleHud),
             ("Downloads", "Finished downloads, with an Open button", cfg.download_alerts, UiAction::ToggleDownloadAlerts),
             ("USB, Bluetooth & network", "Plug-ins, connections, VPN and going offline", cfg.device_alerts, UiAction::ToggleDeviceAlerts),
+            ("Quiet hours", "Between 22:00 and 07:00 only volume, battery and media peeks show", cfg.quiet_hours, UiAction::ToggleQuietHours),
             ("Reminder sounds", "A soft chime with timers and water reminders", cfg.chimes_enabled, UiAction::ToggleChimes),
             ("Mute / deafen badge", "A badge beside the island while you're muted in a call", cfg.mute_indicator, UiAction::ToggleMuteIndicator),
         ],
@@ -3127,6 +3130,7 @@ fn settings_about(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: R
 
     let y = top.y + top.h + 10.0 + h + 18.0;
     section_label(d2d, b.x, y, b.w, "ABOUT");
+    button(d2d, hits, Rect::new(b.x + b.w - 160.0, y - 6.0, 160.0, 26.0), "Copy debug info", Btn::Secondary, UiAction::CopyDebugInfo);
     let lines = [
         ("A lightweight Dynamic Island for Windows 10 and 11.", TEXT_PRIMARY),
         ("Pure Rust with Direct2D and DirectWrite. No Electron, no web views.", TEXT_SECONDARY),

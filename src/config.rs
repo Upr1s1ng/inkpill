@@ -103,6 +103,8 @@ pub struct AppConfig {
     pub download_alerts: bool,
     /// Peek for USB, Bluetooth and network (Wi-Fi / Ethernet / VPN) changes.
     pub device_alerts: bool,
+    /// Quiet hours (22:00-07:00): only essential peeks are shown.
+    pub quiet_hours: bool,
     /// Show the Discord mute / deafen card on the Home tab.
     pub home_discord: bool,
     /// Small mic / headset badge beside the island while muted or deafened in a call.
@@ -155,6 +157,7 @@ impl Default for AppConfig {
             home_hidden: 0,
             download_alerts: true,
             device_alerts: true,
+            quiet_hours: false,
             home_discord: false,
             mute_indicator: true,
             auto_update: true,
@@ -185,6 +188,14 @@ pub fn app_data_dir() -> PathBuf {
 }
 
 impl AppConfig {
+    /// One-line, secret-free summary of the settings for bug reports.
+    pub fn summary(&self) -> String {
+        format!(
+            "style={:?} hud={} downloads={} devices={} quiet_hours={} lyrics={} hidden_tabs={:#04x} auto_update={} peek_ms={}",
+            self.style, self.hud_enabled, self.download_alerts, self.device_alerts, self.quiet_hours, self.show_lyrics, self.hidden_tabs, self.auto_update, self.peek_duration_ms
+        )
+    }
+
     pub fn load() -> Self {
         let path = app_data_dir().join("config.json");
         let Ok(raw) = fs::read_to_string(&path) else {
@@ -252,6 +263,9 @@ impl AppConfig {
         }
         if let Some(b) = map.get("download_alerts").and_then(JsonVal::as_bool) {
             cfg.download_alerts = b;
+        }
+        if let Some(b) = map.get("quiet_hours").and_then(JsonVal::as_bool) {
+            cfg.quiet_hours = b;
         }
         if let Some(b) = map.get("device_alerts").and_then(JsonVal::as_bool) {
             cfg.device_alerts = b;
@@ -324,6 +338,7 @@ impl AppConfig {
         map.insert("home_hidden".into(), JsonVal::Num(self.home_hidden as f64));
         map.insert("hidden_tabs".into(), JsonVal::Num(self.hidden_tabs as f64));
         map.insert("tab_order".into(), JsonVal::Str(self.tab_order.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")));
+        map.insert("quiet_hours".into(), JsonVal::Bool(self.quiet_hours));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("home_discord".into(), JsonVal::Bool(self.home_discord));
         map.insert("mute_indicator".into(), JsonVal::Bool(self.mute_indicator));

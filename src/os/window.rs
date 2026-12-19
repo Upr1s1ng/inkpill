@@ -1496,6 +1496,18 @@ impl WindowInner {
                     }
                 }
             }
+            UiAction::CopyDebugInfo => {
+                let monitors = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS) };
+                let crash = std::fs::read_to_string(crate::config::app_data_dir().join("crash.log")).unwrap_or_default();
+                let text = crate::util::debug_report(env!("CARGO_PKG_VERSION"), monitors, self.dpi / 96.0, &self.cfg.summary(), &crash);
+                self.clipboard.copy_to_clipboard(self.hwnd, &text);
+                let cfg = self.cfg.clone();
+                self.sm.show_peek(PeekKind::Copied, "Debug info copied", "Paste it into a GitHub issue", &cfg);
+            }
+            UiAction::ToggleQuietHours => {
+                self.cfg.quiet_hours = !self.cfg.quiet_hours;
+                self.cfg.save();
+            }
             UiAction::ToggleDeviceAlerts => {
                 self.cfg.device_alerts = !self.cfg.device_alerts;
                 self.cfg.save();
