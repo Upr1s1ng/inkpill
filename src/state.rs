@@ -467,6 +467,9 @@ impl NotchStateMachine {
         if self.fullscreen_hidden || self.manual_hidden || self.state == NotchState::Expanded {
             return;
         }
+        if !cfg.power_alerts && matches!(kind, PeekKind::Charging { .. }) {
+            return;
+        }
         if cfg.quiet_hours && !kind.essential() {
             let t = crate::util::local_now();
             let (qs, qe) = quiet_bounds(cfg.quiet_window);

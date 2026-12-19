@@ -1526,6 +1526,10 @@ impl WindowInner {
                 let cfg = self.cfg.clone();
                 self.sm.show_peek(PeekKind::Copied, "Debug info copied", "Paste it into a GitHub issue", &cfg);
             }
+            UiAction::TogglePowerAlerts => {
+                self.cfg.power_alerts = !self.cfg.power_alerts;
+                self.cfg.save();
+            }
             UiAction::ToggleQuietHours => {
                 self.cfg.quiet_hours = !self.cfg.quiet_hours;
                 self.cfg.save();
