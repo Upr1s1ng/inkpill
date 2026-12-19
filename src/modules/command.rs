@@ -26,6 +26,7 @@ pub enum CmdKind {
     Open { target: String },
     Power(PowerAction),
     Focus { hwnd: isize },
+    PlayPlaylist { id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -707,6 +708,10 @@ fn parse_tool(s: &str) -> Option<Command> {
         "win" | "window" | "switch" if !rest.is_empty() => {
             let (h, t) = crate::modules::winlist::filter(&crate::modules::winlist::list(), rest)?;
             Some(Command::new(CmdKind::Focus { hwnd: h }, format!("Switch to {}", t.chars().take(44).collect::<String>()), "Enter to switch"))
+        }
+        "play" if !rest.is_empty() => {
+            let (id, name) = crate::modules::spotify::find_playlist(rest)?;
+            Some(Command::new(CmdKind::PlayPlaylist { id }, format!("Play {}", name.chars().take(44).collect::<String>()), "Enter to play on Spotify"))
         }
         "battery" | "bat" | "power" if rest.is_empty() => {
             let t = crate::modules::sysstats::battery_text();

@@ -1829,7 +1829,7 @@ fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitM
         CmdKind::Calc | CmdKind::Convert => SKY,
         CmdKind::Timer { .. } => SKY,
         CmdKind::Stopwatch => AMBER,
-        CmdKind::Open { .. } | CmdKind::Focus { .. } => VIOLET,
+        CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } => VIOLET,
         CmdKind::Power(_) => ROSE,
     };
     let hov = ready && hits.hovered(r);
@@ -1844,7 +1844,7 @@ fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitM
         }
         CmdKind::Timer { .. } => draw_icon_timer_dial(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Stopwatch => draw_icon_stopwatch(d2d, badge.cx(), badge.cy(), 7.5, col),
-        CmdKind::Open { .. } | CmdKind::Focus { .. } => draw_icon_widgets(d2d, badge.cx(), badge.cy(), 7.5, col),
+        CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } => draw_icon_widgets(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Power(_) => {
             d2d.draw_arc_ring(badge.cx(), badge.cy(), 6.5, -60.0, 300.0, col, 2.0);
             d2d.fill_rect(badge.cx() - 1.0, badge.cy() - 8.0, 2.0, 8.0, col);

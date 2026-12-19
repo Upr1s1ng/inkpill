@@ -1476,6 +1476,10 @@ impl WindowInner {
                     (PeekKind::Notice, "Couldn't run", a.label().to_string())
                 }
             }
+            CmdKind::PlayPlaylist { ref id } => {
+                self.spotify.play_playlist(id);
+                (PeekKind::Copied, "", String::new())
+            }
             CmdKind::Focus { hwnd } => {
                 if crate::modules::winlist::focus(hwnd) {
                     (PeekKind::Copied, "", String::new())

@@ -425,6 +425,23 @@ fn save_pins(p: &[Playlist]) {
 }
 
 /// `/v1/me/playlists` -> playlists (null entries skipped).
+/// (id, name) of the user's playlists, for the command bar's `play <name>`.
+pub static PLAYLIST_NAMES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Best playlist match for typed text: exact name, then prefix, then substring (case-insensitive).
+pub fn find_playlist(q: &str) -> Option<(String, String)> {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let names = PLAYLIST_NAMES.lock().ok()?;
+    let rank = |n: &str| {
+        let n = n.to_lowercase();
+        if n == q { Some(0) } else if n.starts_with(&q) { Some(1) } else if n.contains(&q) { Some(2) } else { None }
+    };
+    names.iter().filter_map(|(i, n)| rank(n).map(|r| (r, i, n))).min_by_key(|(r, _, _)| *r).map(|(_, i, n)| (i.clone(), n.clone()))
+}
+
 fn parse_playlists(body: &str) -> Vec<Playlist> {
     let Ok(v) = json_mini::parse(body) else { return Vec::new() };
     let Some(JsonVal::Arr(items)) = jget(&v, "items") else { return Vec::new() };
@@ -655,6 +672,9 @@ fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option
             if let Api::Ok(200, b) = &r {
                 if let Ok(mut g) = st.lock() {
                     g.playlists = parse_playlists(b);
+                    if let Ok(mut n) = PLAYLIST_NAMES.lock() {
+                        *n = g.playlists.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+                    }
                     g.playlists_loaded = true;
                     g.scope_missing = false;
                 }
@@ -899,5 +919,17 @@ mod tests {
     fn random_tokens_differ() {
         assert_ne!(random_token(32), random_token(32));
         assert!(random_token(48).len() >= 43);
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+    #[test]
+    fn finds_playlist_by_rank() {
+        *PLAYLIST_NAMES.lock().unwrap() = vec![("a".into(), "Late Night Drive".into()), ("b".into(), "Drive".into()), ("c".into(), "Gym".into())];
+        assert_eq!(find_playlist("drive").unwrap().0, "b");
+        assert_eq!(find_playlist("late").unwrap().0, "a");
+        assert!(find_playlist("zzz").is_none());
     }
 }
