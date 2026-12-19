@@ -156,6 +156,7 @@ pub enum UiAction {
     SetAccentTheme(u8),
     SetQuietWindow(u8),
     SetHotkeyMods(u8),
+    SetUiSize(u8),
     ToggleChimes,
     SetWaterGoal(u32),
 }
@@ -3012,7 +3013,7 @@ fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHit
 fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
     let styles = [NotchStyle::TopEdge, NotchStyle::FloatingPill, NotchStyle::Minimal];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);
-    let top = Rect::new(b.x, b.y, b.w, 56.0 * 3.0);
+    let top = Rect::new(b.x, b.y, b.w, 56.0 * 4.0);
     glass(d2d, top, 18.0, 1.0);
     let r1 = Rect::new(top.x, top.y, top.w, 56.0);
     choice_row(d2d, hits, r1, "Style", "Shape and position of the island", 230.0, &["Notch", "Pill", "Minimal"], si, |i| UiAction::SetStyle(styles[i]));
@@ -3022,6 +3023,9 @@ fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut U
     let r3 = Rect::new(top.x, top.y + 112.0, top.w, 56.0);
     row_divider(d2d, r3);
     choice_row(d2d, hits, r3, "Accent colour", "Auto follows the album art", 330.0, &["Auto", "Blue", "Violet", "Rose", "Green", "Amber"], cfg.accent_theme.min(5) as usize, |i| UiAction::SetAccentTheme(i as u8));
+    let r4 = Rect::new(top.x, top.y + 168.0, top.w, 56.0);
+    row_divider(d2d, r4);
+    choice_row(d2d, hits, r4, "Island size", "Scales the whole island", 230.0, &["Compact", "Regular", "Large"], cfg.ui_size.min(2) as usize, |i| UiAction::SetUiSize(i as u8));
 
     let mut y = top.y + top.h;
     let rows_h = toggle_card(

@@ -8,7 +8,7 @@
   <Identity
     Name="Islet.App"
     Publisher="CN=IsletDeveloper"
-    Version="0.1.54.0"
+    Version="0.1.55.0"
     ProcessorArchitecture="x64" />
 
   <Properties>

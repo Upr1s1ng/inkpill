@@ -81,6 +81,8 @@ pub struct AppConfig {
     pub quiet_window: u8, // 0 = 22-07, 1 = 23-08, 2 = 00-06
     /// 0 = follow the album art, 1..=5 = fixed colour (see `ACCENT_THEMES`).
     pub accent_theme: u8,
+    /// 0 compact (0.88x), 1 regular, 2 large (1.15x).
+    pub ui_size: u8,
     pub status_ring: u8, // 0 = Water, 1 = Tasks, 2 = Off
     pub chimes_enabled: bool,
     pub daily_goal_ml: u32,
@@ -152,6 +154,7 @@ impl Default for AppConfig {
             hotkey_mods: 0,
             quiet_window: 0,
             accent_theme: 0,
+            ui_size: 1,
             status_ring: 0,
             chimes_enabled: true,
             daily_goal_ml: 2000,
@@ -320,6 +323,9 @@ impl AppConfig {
         if let Some(n) = map.get("quiet_window").and_then(JsonVal::as_f64) {
             cfg.quiet_window = (n as u8).min(2);
         }
+        if let Some(n) = map.get("ui_size").and_then(JsonVal::as_f64) {
+            cfg.ui_size = (n as u8).min(2);
+        }
         if let Some(n) = map.get("accent_theme").and_then(JsonVal::as_f64) {
             cfg.accent_theme = (n as u8).min(5);
         }
@@ -388,6 +394,7 @@ impl AppConfig {
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
         map.insert("hotkey_mods".into(), JsonVal::Num(self.hotkey_mods as f64));
         map.insert("quiet_window".into(), JsonVal::Num(self.quiet_window as f64));
+        map.insert("ui_size".into(), JsonVal::Num(self.ui_size as f64));
         map.insert("accent_theme".into(), JsonVal::Num(self.accent_theme as f64));
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
         map.insert("chimes_enabled".into(), JsonVal::Bool(self.chimes_enabled));

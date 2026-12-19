@@ -570,8 +570,12 @@ impl WindowInner {
         px >= x && px <= x + w && py >= 0.0 && py <= y + h + 1.0
     }
 
+    fn size_factor(&self) -> f32 {
+        [0.88, 1.0, 1.15][self.cfg.ui_size.min(2) as usize]
+    }
+
     fn scale(&self) -> f32 {
-        self.dpi / 96.0
+        self.dpi / 96.0 * self.size_factor()
     }
 
     fn canvas_dip(&self) -> (f32, f32) {
@@ -600,7 +604,7 @@ impl WindowInner {
             self.dpi = dpi;
             return self.relayout();
         }
-        self.d2d.resize(pw as u32, ph as u32, self.dpi);
+        self.d2d.resize(pw as u32, ph as u32, self.dpi * self.size_factor());
         self.last_region = (0, 0, 0, 0);
     }
 
@@ -1831,6 +1835,11 @@ impl WindowInner {
             UiAction::SetQuietWindow(i) => {
                 self.cfg.quiet_window = i.min(2);
                 self.cfg.save();
+            }
+            UiAction::SetUiSize(i) => {
+                self.cfg.ui_size = i.min(2);
+                self.cfg.save();
+                self.relayout();
             }
             UiAction::SetAccentTheme(i) => {
                 self.cfg.accent_theme = i.min(5);
