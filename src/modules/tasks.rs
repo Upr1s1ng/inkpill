@@ -101,16 +101,32 @@ pub fn parse_due(raw: &str) -> (String, Option<u64>, String) {
             }
         }
         if h < 24 && m < 60 {
-            let (due, tomorrow) = crate::util::next_local_hhmm(h, m);
+            let (title, forced) = strip_tomorrow(left);
+            let (mut due, mut tomorrow) = crate::util::next_local_hhmm(h, m);
+            if forced && !tomorrow {
+                due += 86_400;
+                tomorrow = true;
+            }
             let label = if tomorrow {
                 format!("Tmrw {h:02}:{m:02}")
             } else {
                 format!("{h:02}:{m:02}")
             };
-            return (strip_at(left), Some(due), label);
+            return (strip_at(&title), Some(due), label);
         }
     }
     (text.to_string(), None, String::new())
+}
+
+/// "Dentist tomorrow" -> ("Dentist", true); keeps the title when the word is absent or alone.
+fn strip_tomorrow(title: &str) -> (String, bool) {
+    let t = title.trim_end();
+    for word in [" tomorrow", " tmrw", " tmr"] {
+        if t.len() > word.len() && t.to_ascii_lowercase().ends_with(word) {
+            return (t[..t.len() - word.len()].trim_end().to_string(), true);
+        }
+    }
+    (t.to_string(), false)
 }
 
 /// "Call Alex at" -> "Call Alex" (the time word already went into the due date).
@@ -296,6 +312,16 @@ impl TaskManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tomorrow_keyword() {
+        assert_eq!(strip_tomorrow("Dentist tomorrow"), ("Dentist".to_string(), true));
+        assert_eq!(strip_tomorrow("tomorrow"), ("tomorrow".to_string(), false));
+        let (t, due, label) = parse_due("Dentist tomorrow 5pm");
+        assert_eq!(t, "Dentist");
+        assert!(due.is_some());
+        assert!(label.starts_with("Tmrw"));
+    }
 
     #[test]
     fn plain_title_has_no_due() {

@@ -1,6 +1,6 @@
 [package]
 name = "islet"
-version = "0.1.36"
+version = "0.1.37"
 edition = "2021"
 description = "Lightweight native Windows 10/11 Dynamic Island notch in Pure Rust + Direct2D (built with AI assistance)"
 repository = "https://github.com/Upr1s1ng/islet"
