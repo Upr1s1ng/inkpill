@@ -65,6 +65,8 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 
 **Windows SmartScreen / Smart App Control.** Builds are not signed with a paid certificate unless the release says so. If Windows shows *"Windows protected your PC"* click **More info → Run anyway**. If *Smart App Control* is **On**, Windows blocks every unsigned program: either build it yourself (below) or turn that feature off. You can verify a download came from this repository's CI with `gh attestation verify islet.exe --owner Upr1s1ng`. Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
+**Build it locally with nothing installed:** download [`build-local.cmd`](build-local.cmd) (or clone the repo) and double-click it. It fetches a private Rust toolchain and linker into a `build-tools` folder, builds, and leaves `islet.exe` beside it. Smart App Control can still block the downloaded compiler tools; if so, only turning that feature off helps. (Script not yet tested end to end on a clean PC.)
+
 ## Optional setup
 
 Everything works out of the box except two optional links, which need a free app of **your own** (Discord and Spotify both require one for remote control, and a shared app would hit their per-app limits). Each is a one-time, five-minute job, and nothing leaves your PC except calls to Discord / Spotify themselves.

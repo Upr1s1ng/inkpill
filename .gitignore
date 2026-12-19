@@ -7,3 +7,6 @@ PROJECT_MEMORY.md
 # Local AI agent files (never commit/distribute)
 CLAUDE.md
 /target-dev/
+/build-tools/
+/islet-main/
+/islet-src.zip
