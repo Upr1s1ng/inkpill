@@ -127,6 +127,8 @@ const DEFAULT_ACCENT: (u8, u8, u8) = (77, 171, 255);
 const HOTKEY_TOGGLE_HIDE: i32 = 1;
 const HOTKEY_SEARCH: i32 = 2;
 const HOTKEY_EXPAND: i32 = 3;
+const HOTKEY_PREV_TAB: i32 = 4;
+const HOTKEY_NEXT_TAB: i32 = 5;
 
 /// (Re)registers the three global shortcuts with the chosen modifier preset.
 fn register_hotkeys(hwnd: HWND, preset: u8) {
@@ -137,7 +139,7 @@ fn register_hotkeys(hwnd: HWND, preset: u8) {
         _ => MOD_CONTROL.0 | MOD_ALT.0,
     } | MOD_NOREPEAT.0;
     unsafe {
-        for id in [HOTKEY_TOGGLE_HIDE, HOTKEY_SEARCH, HOTKEY_EXPAND] {
+        for id in [HOTKEY_TOGGLE_HIDE, HOTKEY_SEARCH, HOTKEY_EXPAND, HOTKEY_PREV_TAB, HOTKEY_NEXT_TAB] {
             let _ = UnregisterHotKey(Some(hwnd), id);
         }
         let _ = RegisterHotKey(
@@ -153,6 +155,9 @@ fn register_hotkeys(hwnd: HWND, preset: u8) {
             VK_SPACE.0 as u32,
         );
         let _ = RegisterHotKey(Some(hwnd), HOTKEY_EXPAND, HOT_KEY_MODIFIERS(m), b'N' as u32);
+        // Keyboard navigation: the island never takes focus, so tab switching is a hotkey.
+        let _ = RegisterHotKey(Some(hwnd), HOTKEY_PREV_TAB, HOT_KEY_MODIFIERS(m), 0x25); // VK_LEFT
+        let _ = RegisterHotKey(Some(hwnd), HOTKEY_NEXT_TAB, HOT_KEY_MODIFIERS(m), 0x27); // VK_RIGHT
     }
 }
 const WM_TRAY: u32 = WM_APP + 1;
@@ -1418,11 +1423,23 @@ impl WindowInner {
                 return false;
             }
             let mut rc = RECT::default();
-            GetWindowRect(fg, &mut rc).is_ok()
+            let covers = GetWindowRect(fg, &mut rc).is_ok()
                 && rc.left <= self.mon_rect.left
                 && rc.top <= self.mon_rect.top
                 && rc.right >= self.mon_rect.right
-                && rc.bottom >= self.mon_rect.bottom
+                && rc.bottom >= self.mon_rect.bottom;
+            // Apps listed in fullscreen_allow.txt (video players, slides...) keep the island visible.
+            if covers {
+                if let (Some(exe), Ok(list)) = (
+                    crate::util::window_exe_name(fg),
+                    std::fs::read_to_string(crate::config::app_data_dir().join("fullscreen_allow.txt")),
+                ) {
+                    if crate::util::exe_listed(&list, &exe) {
+                        return false;
+                    }
+                }
+            }
+            covers
         }
     }
 
@@ -1654,6 +1671,18 @@ impl WindowInner {
                 } else {
                     (PeekKind::Notice, "Couldn't run", a.label().to_string())
                 }
+            }
+            CmdKind::SpotifySearch { ref query, queue } => {
+                if queue {
+                    self.spotify.search_queue(query);
+                } else {
+                    self.spotify.search_play(query);
+                }
+                (PeekKind::Copied, "", String::new())
+            }
+            CmdKind::SpotifyDevice { ref name } => {
+                self.spotify.transfer_to(name);
+                (PeekKind::Copied, "", String::new())
             }
             CmdKind::PlayPlaylist { ref id } => {
                 self.spotify.play_playlist(id);
@@ -2157,6 +2186,11 @@ impl WindowInner {
             }
             UiAction::SetTheme(i) => {
                 self.cfg.theme = i.min(2);
+                self.cfg.apply_globals();
+                self.cfg.save();
+            }
+            UiAction::SetRomanize(i) => {
+                self.cfg.romanize_lyrics = i == 1;
                 self.cfg.apply_globals();
                 self.cfg.save();
             }
@@ -2793,7 +2827,7 @@ impl WindowInner {
             for id in [TIMER_SLOW_ID, TIMER_FAST_ID, TIMER_AMBIENT_ID] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
-            for id in [HOTKEY_TOGGLE_HIDE, HOTKEY_SEARCH, HOTKEY_EXPAND] {
+            for id in [HOTKEY_TOGGLE_HIDE, HOTKEY_SEARCH, HOTKEY_EXPAND, HOTKEY_PREV_TAB, HOTKEY_NEXT_TAB] {
                 let _ = UnregisterHotKey(Some(self.hwnd), id);
             }
             if !self.win_event_hook.is_invalid() {
@@ -3505,6 +3539,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     if w.sm.state == NotchState::Expanded && !w.sm.hover_active {
                         w.sm.arm_auto_collapse(Duration::from_secs(4));
                     }
+                }
+                HOTKEY_PREV_TAB | HOTKEY_NEXT_TAB => {
+                    if w.sm.manual_hidden {
+                        w.sm.toggle_manual_hide(&cfg);
+                    }
+                    let tabs = ExpandedTab::visible_ordered(cfg.hidden_tabs, &cfg.tab_order);
+                    let n = tabs.len().max(1);
+                    let cur = if w.sm.state == NotchState::Expanded {
+                        tabs.iter().position(|t| *t == w.sm.active_tab).unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    let next = if wparam.0 as i32 == HOTKEY_NEXT_TAB { (cur + 1) % n } else { (cur + n - 1) % n };
+                    let first_open = w.sm.state != NotchState::Expanded;
+                    w.select_tab(tabs[if first_open { cur } else { next }]);
+                    if first_open && !w.sm.hover_active {
+                        w.sm.arm_auto_collapse(Duration::from_secs(4));
+                    }
+                    w.tick();
+                    w.paint();
                 }
                 _ => {}
             }

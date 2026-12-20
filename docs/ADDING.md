@@ -18,3 +18,18 @@ Modules live in `src/modules/`. Keep them free of window state: expose pure func
 
 ## Checklist
 `cargo test`, `cargo clippy`, snapshot looked at, version bumped in `Cargo.toml`, `app.manifest`, `msix/AppxManifest.xml`.
+
+## Adding a translation
+
+Interface text is translated at the draw call (`D2dRenderer::draw_text` / `measure_text` call
+`i18n::tr`). Add a row to `TABLE` in `src/i18n.rs` keyed by the exact English string; the seven
+columns are es, de, fr, ja, zh, si, ta. An empty or missing entry falls back to English. Dynamic
+strings (built with `format!`) are not translated. `cargo test` rejects duplicate keys.
+
+## Command bar additions
+
+- `sp <song>` searches Spotify and plays the top match, `queue <song>` adds it to the queue,
+  `device <name>` moves playback to a device (needs a linked Spotify app).
+- Put executable names (one per line, e.g. `vlc.exe`) in `%LOCALAPPDATA%\Islet\fullscreen_allow.txt`
+  to keep the island visible while those apps are fullscreen.
+- Settings > Appearance > *Lyrics script* romanizes kana and Hangul lyrics (from the next song).

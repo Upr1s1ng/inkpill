@@ -59,7 +59,8 @@ pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
         let text = rest.trim();
         for t in stamps {
             // Empty text is kept: it marks an instrumental gap.
-            out.push(LrcLine { time_secs: (t - tag_offset).max(0.0), text: text.to_string() });
+            let shown = if crate::modules::romanize::enabled() { crate::modules::romanize::romanize(text) } else { text.to_string() };
+            out.push(LrcLine { time_secs: (t - tag_offset).max(0.0), text: shown });
         }
     }
     out.sort_by(|a, b| a.time_secs.partial_cmp(&b.time_secs).unwrap_or(std::cmp::Ordering::Equal));

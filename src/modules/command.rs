@@ -27,6 +27,9 @@ pub enum CmdKind {
     Power(PowerAction),
     Focus { hwnd: isize },
     PlayPlaylist { id: String },
+    /// Spotify: search and play / queue the top match, or move playback to a device.
+    SpotifySearch { query: String, queue: bool },
+    SpotifyDevice { name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -708,6 +711,18 @@ fn parse_tool(s: &str) -> Option<Command> {
         "win" | "window" | "switch" if !rest.is_empty() => {
             let (h, t) = crate::modules::winlist::filter(&crate::modules::winlist::list(), rest)?;
             Some(Command::new(CmdKind::Focus { hwnd: h }, format!("Switch to {}", t.chars().take(44).collect::<String>()), "Enter to switch"))
+        }
+        "sp" | "spotify" if !rest.is_empty() => {
+            let q: String = rest.chars().take(80).collect();
+            Some(Command::new(CmdKind::SpotifySearch { query: q.clone(), queue: false }, format!("Play \"{}\"", q.chars().take(40).collect::<String>()), "Enter to search Spotify and play"))
+        }
+        "queue" | "q" if !rest.is_empty() => {
+            let q: String = rest.chars().take(80).collect();
+            Some(Command::new(CmdKind::SpotifySearch { query: q.clone(), queue: true }, format!("Queue \"{}\"", q.chars().take(40).collect::<String>()), "Enter to add to the Spotify queue"))
+        }
+        "device" | "dev" if !rest.is_empty() => {
+            let n: String = rest.chars().take(40).collect();
+            Some(Command::new(CmdKind::SpotifyDevice { name: n.clone() }, format!("Play on {n}"), "Enter to move Spotify playback"))
         }
         "play" if !rest.is_empty() => {
             let (id, name) = crate::modules::spotify::find_playlist(rest)?;

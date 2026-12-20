@@ -242,4 +242,39 @@ mod tests {
         t.start_quick(3725, "");
         assert_eq!(t.formatted_remaining(), "1:02:05");
     }
+
+    #[test]
+    fn adjust_is_bounded_and_progress_stays_in_range() {
+        let mut t = TimerState::new_quick();
+        t.adjust_minutes(-10_000);
+        assert!(t.remaining_secs >= 60.0);
+        t.adjust_minutes(1_000_000);
+        assert!(t.remaining_secs <= QUICK_MAX_SECS as f64);
+        let p = t.progress();
+        assert!((0.0..=1.0).contains(&p));
+        let mut pomo = TimerState::default();
+        pomo.adjust_minutes(i64::MAX / 120);
+        assert!(pomo.remaining_secs <= 4.0 * 3600.0);
+    }
+
+    #[test]
+    fn tick_uses_a_monotonic_clock_and_never_goes_negative() {
+        let mut t = TimerState::new_quick();
+        t.start_quick(5, "x");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(!t.tick());
+        assert!(t.remaining_secs < 5.0 && t.remaining_secs > 4.0);
+        t.remaining_secs = -3.0;
+        t.tick();
+        assert!(t.remaining_secs >= 0.0);
+    }
+
+    #[test]
+    fn formatted_remaining_never_panics() {
+        let mut t = TimerState::default();
+        for v in [0.0, 0.4, 59.9, 3599.5, 86_399.0, 1e12] {
+            t.remaining_secs = v;
+            assert!(!t.formatted_remaining().is_empty());
+        }
+    }
 }

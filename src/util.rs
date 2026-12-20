@@ -247,3 +247,51 @@ mod debug_tests {
         assert!(debug_report("1", 1, 1.0, "", "").contains("(none)"));
     }
 }
+
+/// True when `exe` (e.g. `vlc.exe`) is listed in `list` (one name per line, `#` comments,
+/// case-insensitive, `.exe` optional).
+pub fn exe_listed(list: &str, exe: &str) -> bool {
+    let norm = |s: &str| s.trim().to_ascii_lowercase().trim_end_matches(".exe").to_string();
+    let want = norm(exe);
+    !want.is_empty()
+        && list.lines().map(|l| l.split('#').next().unwrap_or("")).any(|l| !l.trim().is_empty() && norm(l) == want)
+}
+
+/// File name of the executable that owns `hwnd`, if it can be read.
+pub fn window_exe_name(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = windows::Win32::Foundation::CloseHandle(h);
+        r.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        path.rsplit(['\\', '/']).next().map(str::to_string)
+    }
+}
+
+#[cfg(test)]
+mod exe_list_tests {
+    use super::exe_listed;
+
+    #[test]
+    fn matches_names_loosely() {
+        let l = "# keep visible\nVLC.exe\n  mpv  # player\n\n";
+        assert!(exe_listed(l, "vlc.exe"));
+        assert!(exe_listed(l, "MPV.EXE"));
+        assert!(!exe_listed(l, "game.exe"));
+        assert!(!exe_listed(l, ""));
+        assert!(!exe_listed("# vlc", "vlc"));
+    }
+}

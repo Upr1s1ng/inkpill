@@ -161,6 +161,7 @@ Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widge
 | Expand / collapse | Hover the island (or click if *Open on hover* is off), `Ctrl+Alt+N` |
 | Hide / show | `Ctrl+Alt+D` |
 | Web search / command bar | `Ctrl+Alt+Space` |
+| Previous / next tab | `Ctrl+Alt+Left` / `Ctrl+Alt+Right` (opens the island if closed) |
 | Volume | Scroll over the collapsed island |
 | Switch tabs | Scroll over the tab bar |
 | Play / pause | Middle-click the island |

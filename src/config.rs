@@ -93,6 +93,8 @@ pub struct AppConfig {
     pub theme: u8,
     /// Interface language (index into `i18n::LANG_CODES`).
     pub language: u8,
+    /// Show kana / Hangul lyrics in Latin letters (applies from the next song).
+    pub romanize_lyrics: bool,
     pub status_ring: u8, // 0 = Water, 1 = Tasks, 2 = Off
     pub chimes_enabled: bool,
     pub daily_goal_ml: u32,
@@ -170,6 +172,7 @@ impl Default for AppConfig {
             h_position: 0,
             theme: 0,
             language: 0,
+            romanize_lyrics: false,
             status_ring: 0,
             chimes_enabled: true,
             daily_goal_ml: 2000,
@@ -229,6 +232,7 @@ impl AppConfig {
         use std::sync::atomic::Ordering::Relaxed;
         crate::state::LYRIC_SIZE.store(self.lyric_size, Relaxed);
         crate::i18n::set_lang(self.language);
+        crate::modules::romanize::ROMANIZE.store(self.romanize_lyrics, Relaxed);
         crate::state::ROUNDNESS.store(self.roundness, Relaxed);
         crate::state::LIGHT_THEME.store(
             self.theme == 1 || (self.theme == 2 && crate::state::windows_uses_light()),
@@ -368,6 +372,9 @@ impl AppConfig {
         if let Some(n) = map.get("lyric_size").and_then(JsonVal::as_f64) {
             cfg.lyric_size = (n as u8).min(2);
         }
+        if let Some(b) = map.get("romanize_lyrics").and_then(JsonVal::as_bool) {
+            cfg.romanize_lyrics = b;
+        }
         if let Some(n) = map.get("language").and_then(JsonVal::as_f64) {
             cfg.language = (n as u8).min(7);
         }
@@ -481,6 +488,7 @@ impl AppConfig {
         map.insert("h_position".into(), JsonVal::Num(self.h_position as f64));
         map.insert("theme".into(), JsonVal::Num(self.theme as f64));
         map.insert("language".into(), JsonVal::Num(self.language as f64));
+        map.insert("romanize_lyrics".into(), JsonVal::Bool(self.romanize_lyrics));
         map.insert(
             "accent_theme".into(),
             JsonVal::Num(self.accent_theme as f64),

@@ -162,6 +162,7 @@ pub enum UiAction {
     SetHPosition(u8),
     SetTheme(u8),
     SetLanguage(u8),
+    SetRomanize(u8),
     ToggleChimes,
     SetWaterGoal(u32),
 }
@@ -3212,7 +3213,7 @@ fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitM
         CmdKind::Calc | CmdKind::Convert => SKY,
         CmdKind::Timer { .. } => SKY,
         CmdKind::Stopwatch => AMBER,
-        CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } => VIOLET,
+        CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } => VIOLET,
         CmdKind::Power(_) => ROSE,
     };
     let hov = ready && hits.hovered(r);
@@ -3255,7 +3256,7 @@ fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: &mut UiHitM
         }
         CmdKind::Timer { .. } => draw_icon_timer_dial(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Stopwatch => draw_icon_stopwatch(d2d, badge.cx(), badge.cy(), 7.5, col),
-        CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } => {
+        CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } => {
             draw_icon_widgets(d2d, badge.cx(), badge.cy(), 7.5, col)
         }
         CmdKind::Power(_) => {
@@ -5981,7 +5982,7 @@ fn avatar_bitmap(d2d: &D2dRenderer, u: &crate::modules::discord::VoiceUser) -> O
 
 /// Settings window size in DIPs (client area).
 pub const SETTINGS_W: f32 = 760.0;
-pub const SETTINGS_H: f32 = 892.0;
+pub const SETTINGS_H: f32 = 948.0;
 const SIDEBAR_W: f32 = 196.0;
 
 /// (label, subtitle) of each settings page, in sidebar order.
@@ -6554,7 +6555,7 @@ fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut U
         NotchStyle::Minimal,
     ];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);
-    let top = Rect::new(b.x, b.y, b.w, 56.0 * 9.0);
+    let top = Rect::new(b.x, b.y, b.w, 56.0 * 10.0);
     glass(d2d, top, 18.0, 1.0);
     let r1 = Rect::new(top.x, top.y, top.w, 56.0);
     choice_row(
@@ -6671,6 +6672,19 @@ fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut U
         &crate::i18n::LANG_CODES,
         cfg.language.min(7) as usize,
         |i| UiAction::SetLanguage(i as u8),
+    );
+    let r10 = Rect::new(top.x, top.y + 504.0, top.w, 56.0);
+    row_divider(d2d, r10);
+    choice_row(
+        d2d,
+        hits,
+        r10,
+        "Lyrics script",
+        "Romanize Japanese kana and Korean (next song)",
+        230.0,
+        &["Original", "Romanized"],
+        cfg.romanize_lyrics as usize,
+        |i| UiAction::SetRomanize(i as u8),
     );
 
     let mut y = top.y + top.h;

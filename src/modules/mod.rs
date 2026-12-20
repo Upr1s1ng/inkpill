@@ -1,6 +1,7 @@
 
 pub mod agenda;
 pub mod audio;
+pub mod romanize;
 pub mod brightness;
 pub mod clipboard;
 pub mod cmdtools;

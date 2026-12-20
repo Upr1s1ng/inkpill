@@ -139,6 +139,10 @@ enum Cmd {
     Like(String, bool),
     Play(String),
     Playlists,
+    /// Search and play the best match / add it to the queue / move playback to a device.
+    SearchPlay(String),
+    SearchQueue(String),
+    Transfer(String),
 }
 
 #[derive(Clone)]
@@ -442,6 +446,32 @@ pub fn find_playlist(q: &str) -> Option<(String, String)> {
     names.iter().filter_map(|(i, n)| rank(n).map(|r| (r, i, n))).min_by_key(|(r, _, _)| *r).map(|(_, i, n)| (i.clone(), n.clone()))
 }
 
+/// URI of the first track in a `/v1/search?type=track` response.
+fn parse_search_uri(body: &str) -> Option<String> {
+    let v = json_mini::parse(body).ok()?;
+    let items = match jget(jget(&v, "tracks")?, "items")? {
+        JsonVal::Arr(a) => a,
+        _ => return None,
+    };
+    let uri = jget(items.first()?, "uri")?.as_str()?;
+    uri.starts_with("spotify:track:").then(|| uri.to_string())
+}
+
+/// Id of the first device whose name contains `name` (case-insensitive) in `/v1/me/player/devices`.
+fn find_device(body: &str, name: &str) -> Option<String> {
+    let v = json_mini::parse(body).ok()?;
+    let JsonVal::Arr(devs) = jget(&v, "devices")? else { return None };
+    let q = name.trim().to_lowercase();
+    devs.iter().find_map(|d| {
+        let n = jget(d, "name")?.as_str()?.to_lowercase();
+        if q.is_empty() || n.contains(&q) {
+            Some(jget(d, "id")?.as_str()?.to_string())
+        } else {
+            None
+        }
+    })
+}
+
 fn parse_playlists(body: &str) -> Vec<Playlist> {
     let Ok(v) = json_mini::parse(body) else { return Vec::new() };
     let Some(JsonVal::Arr(items)) = jget(&v, "items") else { return Vec::new() };
@@ -568,6 +598,21 @@ impl SpotifyController {
         let _ = self.tx.send(Cmd::Playlists);
     }
 
+    /// Searches for `q` and plays the top track.
+    pub fn search_play(&self, q: &str) {
+        let _ = self.tx.send(Cmd::SearchPlay(q.to_string()));
+    }
+
+    /// Searches for `q` and adds the top track to the queue.
+    pub fn search_queue(&self, q: &str) {
+        let _ = self.tx.send(Cmd::SearchQueue(q.to_string()));
+    }
+
+    /// Moves playback to the device whose name contains `name`.
+    pub fn transfer_to(&self, name: &str) {
+        let _ = self.tx.send(Cmd::Transfer(name.to_string()));
+    }
+
     pub fn play_playlist(&self, id: &str) {
         let _ = self.tx.send(Cmd::Play(id.to_string()));
     }
@@ -636,6 +681,7 @@ fn set_status(st: &Mutex<SpotifyState>, s: SpStatus) {
 /// One-off player commands. A 401 expires the token so the loop refreshes it; 403 on the
 /// playlist/library calls means the saved link lacks those permissions.
 fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option<Token>) {
+    let c_kind = u8::from(matches!(c, Cmd::SearchQueue(_)));
     let r = match c {
         Cmd::Shuffle(on) => call(access, "PUT", &format!("/v1/me/player/shuffle?state={on}")),
         Cmd::Repeat(n) => {
@@ -665,6 +711,42 @@ fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option
                 Ok((401, _)) => Api::Unauthorized,
                 Ok((s, b)) => Api::Ok(s, b),
                 Err(e) => Api::Failed(e),
+            }
+        }
+        Cmd::SearchPlay(q) | Cmd::SearchQueue(q) => {
+            let queue = matches!(c_kind, 1);
+            let r = call(access, "GET", &format!("/v1/search?type=track&limit=1&q={}", url_encode(&q)));
+            match &r {
+                Api::Ok(200, b) => match parse_search_uri(b) {
+                    Some(uri) if queue => call(access, "POST", &format!("/v1/me/player/queue?uri={}", url_encode(&uri))),
+                    Some(uri) => {
+                        let body = format!("{{\"uris\":[\"{uri}\"]}}");
+                        match winhttp_api_body("api.spotify.com", "/v1/me/player/play", "PUT", access, &body) {
+                            Ok((401, _)) => Api::Unauthorized,
+                            Ok((s, b)) => Api::Ok(s, b),
+                            Err(e) => Api::Failed(e),
+                        }
+                    }
+                    None => r,
+                },
+                _ => r,
+            }
+        }
+        Cmd::Transfer(name) => {
+            let r = call(access, "GET", "/v1/me/player/devices");
+            match &r {
+                Api::Ok(200, b) => match find_device(b, &name) {
+                    Some(id) => {
+                        let body = format!("{{\"device_ids\":[\"{id}\"],\"play\":true}}");
+                        match winhttp_api_body("api.spotify.com", "/v1/me/player", "PUT", access, &body) {
+                            Ok((401, _)) => Api::Unauthorized,
+                            Ok((s, b)) => Api::Ok(s, b),
+                            Err(e) => Api::Failed(e),
+                        }
+                    }
+                    None => r,
+                },
+                _ => r,
             }
         }
         Cmd::Playlists => {
@@ -712,7 +794,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
     while !stop.load(Ordering::Relaxed) {
         match rx.recv_timeout(Duration::from_millis(120)) {
             Ok(Cmd::Volume(v)) => pending = Some(v),
-            Ok(c @ (Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists)) => actions.push(c),
+            Ok(c @ (Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_))) => actions.push(c),
             Ok(Cmd::Disconnect) => {
                 let _ = fs::remove_file(token_path());
                 let _ = fs::remove_file(id_path());
@@ -737,7 +819,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
         while let Ok(c) = rx.try_recv() {
             match c {
                 Cmd::Volume(v) => pending = Some(v),
-                Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists => actions.push(c),
+                Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_) => actions.push(c),
                 _ => {}
             }
         }
@@ -931,5 +1013,16 @@ mod find_tests {
         assert_eq!(find_playlist("drive").unwrap().0, "b");
         assert_eq!(find_playlist("late").unwrap().0, "a");
         assert!(find_playlist("zzz").is_none());
+    }
+
+    #[test]
+    fn search_and_device_parsers() {
+        let b = r#"{"tracks":{"items":[{"uri":"spotify:track:abc","name":"x"}]}}"#;
+        assert_eq!(parse_search_uri(b).as_deref(), Some("spotify:track:abc"));
+        assert_eq!(parse_search_uri(r#"{"tracks":{"items":[]}}"#), None);
+        assert_eq!(parse_search_uri("garbage"), None);
+        let d = r#"{"devices":[{"id":"1","name":"Living Room"},{"id":"2","name":"My Phone"}]}"#;
+        assert_eq!(find_device(d, "phone").as_deref(), Some("2"));
+        assert_eq!(find_device(d, "tv"), None);
     }
 }
