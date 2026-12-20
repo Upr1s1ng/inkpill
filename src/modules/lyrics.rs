@@ -434,14 +434,38 @@ pub fn fetch_lyrics_async(
 /// "Song (feat. X) - Remastered 2011" -> "Song"; keeps the core title for fuzzy lookups.
 fn clean_title(t: &str) -> String {
     let mut s = t.to_string();
-    for sep in [" (", " [", " - ", " – ", " feat", " ft.", " with "] {
-        if let Some(i) = s.to_lowercase().find(sep) {
-            if i >= 2 {
+    for sep in [
+        " (", " [", " - ", " – ", " | ", " feat", " ft.", " with ", " official", " lyrics", " audio",
+    ] {
+        // ASCII lowercase keeps byte offsets valid for non-ASCII titles (to_lowercase can change lengths).
+        if let Some(i) = s.to_ascii_lowercase().find(sep) {
+            if i >= 2 && s.is_char_boundary(i) {
                 s.truncate(i);
             }
         }
     }
     s.trim().to_string()
+}
+
+#[cfg(test)]
+mod clean_title_tests {
+    use super::clean_title;
+
+    #[test]
+    fn strips_noise() {
+        assert_eq!(clean_title("Song (feat. X) - Remastered 2011"), "Song");
+        assert_eq!(clean_title("Blinding Lights | Official Video"), "Blinding Lights");
+        assert_eq!(clean_title("Hello Official Audio"), "Hello");
+        assert_eq!(clean_title("Plain"), "Plain");
+    }
+
+    #[test]
+    fn non_ascii_never_panics() {
+        for t in ["İstanbul (live)", "夜に駆ける - YOASOBI", "Ünïcode ẞ [x]", "ᾈ - x"] {
+            let _ = clean_title(t);
+        }
+        assert_eq!(clean_title("夜に駆ける - YOASOBI"), "夜に駆ける");
+    }
 }
 
 /// Fuzzy results must be by the same artist; otherwise another song (or a cover) gets shown.
