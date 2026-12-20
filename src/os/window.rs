@@ -207,6 +207,8 @@ struct WindowInner {
     canvas_px: (i32, i32),
     last_region: (i32, i32, i32, i32),
     last_badge: bool,
+    /// Avatar slots drawn right of the island (widens the window region).
+    last_slots: usize,
     visible: bool,
     anim_active: bool,
     ambient_active: bool,
@@ -458,6 +460,7 @@ impl NotchWindow {
             canvas_px: (1, 1),
             last_region: (0, 0, 0, 0),
             last_badge: false,
+            last_slots: 0,
             visible: false,
             anim_active: false,
             ambient_active: false,
@@ -930,7 +933,13 @@ impl WindowInner {
         // Room for the mute / deafen badge on the left.
         let left_ear = if badge { 44.0 } else { ear };
         let x0 = (((cw - w) * 0.5 - left_ear) * s).floor() as i32;
-        let x1 = (((cw + w) * 0.5 + ear) * s).ceil() as i32;
+        // Room for the speaker avatars on the right.
+        let right_ear = if self.last_slots > 0 {
+            ear + 6.0 + self.last_slots as f32 * crate::ui::shell::SPEAKER_SLOT
+        } else {
+            ear
+        };
+        let x1 = (((cw + w) * 0.5 + right_ear) * s).ceil() as i32;
         let y1 = ((self.sm.top_offset.value + h + 2.0) * s).ceil() as i32;
         let mut r = (
             x0.max(0),
@@ -1172,6 +1181,7 @@ impl WindowInner {
         // One snapshot for both the clip region and the draw, so the badge is never clipped.
         let dc_state = self.discord.snapshot();
         self.last_badge = crate::ui::shell::voice_badge_visible(&self.cfg, &dc_state);
+        self.last_slots = crate::ui::shell::speaker_slots(&self.cfg, &dc_state);
         self.update_region(self.last_badge);
         let art = self.art_bitmap();
         let shot = self.shot_bitmap();
@@ -1939,6 +1949,14 @@ impl WindowInner {
             }
             UiAction::UpdateCheck => self.updater.check(),
             UiAction::UpdateInstall => self.updater.install(),
+            UiAction::SetSpeakerMode(i) => {
+                self.cfg.speaker_mode = i.min(2);
+                self.cfg.save();
+            }
+            UiAction::SetSpeakerMax(i) => {
+                self.cfg.speaker_max = i.clamp(1, 6);
+                self.cfg.save();
+            }
             UiAction::ToggleMuteIndicator => {
                 self.cfg.mute_indicator = !self.cfg.mute_indicator;
                 self.cfg.save();

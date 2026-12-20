@@ -132,6 +132,10 @@ pub struct AppConfig {
     pub home_discord: bool,
     /// Small mic / headset badge beside the island while muted or deafened in a call.
     pub mute_indicator: bool,
+    /// Voice-call speakers beside the island: 0 off, 1 only while talking, 2 everyone (ring on speakers).
+    pub speaker_mode: u8,
+    /// Most avatars shown at once (1..=6); more people collapse into a "+N" chip.
+    pub speaker_max: u8,
     /// Look for new releases in the background (installing is always a click).
     pub auto_update: bool,
 }
@@ -196,6 +200,8 @@ impl Default for AppConfig {
             key_alerts: true,
             home_discord: false,
             mute_indicator: true,
+            speaker_mode: 1,
+            speaker_max: 3,
             auto_update: true,
         }
     }
@@ -360,6 +366,12 @@ impl AppConfig {
         if let Some(b) = map.get("device_alerts").and_then(JsonVal::as_bool) {
             cfg.device_alerts = b;
         }
+        if let Some(n) = map.get("speaker_mode").and_then(JsonVal::as_f64) {
+            cfg.speaker_mode = (n as u8).min(2);
+        }
+        if let Some(n) = map.get("speaker_max").and_then(JsonVal::as_f64) {
+            cfg.speaker_max = (n as u8).clamp(1, 6);
+        }
         if let Some(b) = map.get("mute_indicator").and_then(JsonVal::as_bool) {
             cfg.mute_indicator = b;
         }
@@ -499,6 +511,8 @@ impl AppConfig {
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("home_discord".into(), JsonVal::Bool(self.home_discord));
         map.insert("mute_indicator".into(), JsonVal::Bool(self.mute_indicator));
+        map.insert("speaker_mode".into(), JsonVal::Num(self.speaker_mode as f64));
+        map.insert("speaker_max".into(), JsonVal::Num(self.speaker_max as f64));
         map.insert("auto_update".into(), JsonVal::Bool(self.auto_update));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));

@@ -155,6 +155,8 @@ pub enum UiAction {
     SetStatusRing(u8),
     SetAccentTheme(u8),
     SetQuietWindow(u8),
+    SetSpeakerMode(u8),
+    SetSpeakerMax(u8),
     SetHotkeyMods(u8),
     SetUiSize(u8),
     SetLyricSize(u8),
@@ -1336,6 +1338,11 @@ pub fn draw_shell(
             draw_icon_mic(d2d, bx, by, 6.6, ROSE, true);
         }
     }
+
+    // Who is talking in the call, right of the island.
+    if sm.state != NotchState::Expanded && sm.state != NotchState::Hidden {
+        draw_speakers(d2d, cfg, data.discord, x + w, y + cfg.collapsed_height * 0.5);
+    }
 }
 
 /// Whether the muted / deafened badge is showing (the window also widens its clickable area).
@@ -1344,6 +1351,72 @@ pub fn voice_badge_visible(cfg: &AppConfig, dc: &DiscordVoiceState) -> bool {
         && dc.rpc == crate::modules::discord::RpcStatus::Ready
         && dc.channel.is_some()
         && (dc.muted || dc.deafened)
+}
+
+/// Width of one avatar slot right of the island, in DIPs.
+pub const SPEAKER_SLOT: f32 = 28.0;
+
+/// Who to show beside the island: (avatars, how many more are folded into a "+N" chip).
+/// Talkers come first so the cap never hides someone who is speaking.
+pub fn speaker_list<'a>(
+    cfg: &AppConfig,
+    dc: &'a DiscordVoiceState,
+) -> (Vec<&'a crate::modules::discord::VoiceUser>, usize) {
+    if cfg.speaker_mode == 0 || dc.rpc != crate::modules::discord::RpcStatus::Ready || dc.channel.is_none() {
+        return (Vec::new(), 0);
+    }
+    let mut v: Vec<_> = dc
+        .users
+        .iter()
+        .filter(|u| !u.is_me && (cfg.speaker_mode == 2 || u.speaking))
+        .collect();
+    v.sort_by_key(|u| !u.speaking); // stable: talkers first
+    let cap = cfg.speaker_max.clamp(1, 6) as usize;
+    if v.len() <= cap {
+        return (v, 0);
+    }
+    // Over the cap: the last slot becomes the "+N" chip.
+    let keep = cap - 1;
+    let extra = v.len() - keep;
+    v.truncate(keep);
+    (v, extra)
+}
+
+/// Slots (avatars + overflow chip) the speaker strip needs; widens the window region.
+pub fn speaker_slots(cfg: &AppConfig, dc: &DiscordVoiceState) -> usize {
+    let (v, extra) = speaker_list(cfg, dc);
+    v.len() + usize::from(extra > 0)
+}
+
+/// Discord-overlay style strip of voice-call participants right of the island.
+fn draw_speakers(d2d: &D2dRenderer, cfg: &AppConfig, dc: &DiscordVoiceState, x_right: f32, cy: f32) {
+    let (users, extra) = speaker_list(cfg, dc);
+    let mut cx = x_right + 6.0 + SPEAKER_SLOT * 0.5;
+    for u in users {
+        let r = 11.0;
+        if u.speaking {
+            d2d.fill_glow(cx, cy, r + 5.0, r + 5.0, with_alpha(EMERALD, 0.30));
+        }
+        d2d.fill_circle(cx, cy, r, rgba(14, 16, 26, 0.96));
+        if let Some(b) = avatar_bitmap(d2d, u) {
+            d2d.draw_bitmap_rounded(&b, cx - r, cy - r, r * 2.0, r * 2.0, r, if u.speaking || cfg.speaker_mode == 1 { 1.0 } else { 0.7 });
+        } else {
+            let initial: String = u.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            d2d.draw_text(&initial, cx - r, cy - r, r * 2.0, r * 2.0, TEXT_SECONDARY, &d2d.font_semibold, 1);
+        }
+        if u.speaking {
+            d2d.draw_circle(cx, cy, r + 1.5, EMERALD, 2.0);
+        } else {
+            d2d.draw_circle(cx, cy, r + 0.5, rgba(255, 255, 255, 0.14), 1.0);
+        }
+        cx += SPEAKER_SLOT;
+    }
+    if extra > 0 {
+        let r = 11.0;
+        d2d.fill_circle(cx, cy, r, rgba(30, 34, 50, 0.97));
+        d2d.draw_circle(cx, cy, r + 0.5, rgba(255, 255, 255, 0.18), 1.0);
+        d2d.draw_text(&format!("+{extra}"), cx - r, cy - r, r * 2.0, r * 2.0, TEXT_PRIMARY, &d2d.font_small, 1);
+    }
 }
 
 // ============================================================================
@@ -6803,6 +6876,33 @@ fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHit
         cfg.quiet_window.min(2) as usize,
         |i| UiAction::SetQuietWindow(i as u8),
     );
+    // Discord call speakers beside the island.
+    let sy = qr.y + qr.h + 18.0;
+    section_label(d2d, b.x, sy, b.w, "DISCORD SPEAKERS");
+    let sr = Rect::new(b.x, sy + 22.0, b.w, 56.0 * 2.0);
+    glass(d2d, sr, 18.0, 1.0);
+    choice_row(
+        d2d,
+        hits,
+        Rect::new(sr.x, sr.y, sr.w, 56.0),
+        "Show speakers",
+        "Profile pictures right of the island during a call",
+        300.0,
+        &["Off", "When talking", "Always"],
+        cfg.speaker_mode.min(2) as usize,
+        |i| UiAction::SetSpeakerMode(i as u8),
+    );
+    choice_row(
+        d2d,
+        hits,
+        Rect::new(sr.x, sr.y + 56.0, sr.w, 56.0),
+        "Max shown",
+        "Beyond this, the rest fold into one +N chip",
+        300.0,
+        &["1", "2", "3", "4", "5", "6"],
+        (cfg.speaker_max.clamp(1, 6) - 1) as usize,
+        |i| UiAction::SetSpeakerMax(i as u8 + 1),
+    );
 }
 
 fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
@@ -7394,5 +7494,41 @@ mod percent_tests {
         assert_eq!(leading_percent("250%"), Some(1.0));
         assert_eq!(leading_percent("Saved to Downloads"), None);
         assert_eq!(leading_percent("%"), None);
+    }
+}
+
+#[cfg(test)]
+mod speaker_tests {
+    use super::*;
+    use crate::modules::discord::{RpcStatus, VoiceUser};
+
+    fn state(n: usize, talking: &[usize]) -> DiscordVoiceState {
+        DiscordVoiceState {
+            rpc: RpcStatus::Ready,
+            channel: Some("vc".into()),
+            users: (0..n)
+                .map(|i| VoiceUser { id: i.to_string(), name: format!("u{i}"), speaking: talking.contains(&i), ..Default::default() })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn modes_and_cap() {
+        let mut cfg = AppConfig::default();
+        cfg.speaker_mode = 0;
+        assert_eq!(speaker_slots(&cfg, &state(5, &[1])), 0);
+        cfg.speaker_mode = 1;
+        assert_eq!(speaker_slots(&cfg, &state(5, &[])), 0);
+        assert_eq!(speaker_slots(&cfg, &state(5, &[1, 2])), 2);
+        cfg.speaker_max = 3;
+        let st = state(8, &[0, 1, 2, 3, 4]);
+        let (v, extra) = speaker_list(&cfg, &st);
+        assert_eq!((v.len(), extra), (2, 3)); // 2 avatars + "+3" chip = 3 slots
+        cfg.speaker_mode = 2;
+        let st = state(4, &[3]);
+        let (v, extra) = speaker_list(&cfg, &st);
+        assert_eq!(v[0].id, "3"); // talker first
+        assert_eq!((v.len(), extra), (2, 2));
     }
 }
