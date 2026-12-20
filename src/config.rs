@@ -77,7 +77,7 @@ pub struct AppConfig {
     pub mascot_idle_secs: u64,
     pub open_click: bool,
     pub fast_animation: bool,
-    pub hotkey_mods: u8, // 0 = Ctrl+Alt, 1 = Ctrl+Shift, 2 = Win+Alt
+    pub hotkey_mods: u8,  // 0 = Ctrl+Alt, 1 = Ctrl+Shift, 2 = Win+Alt
     pub quiet_window: u8, // 0 = 22-07, 1 = 23-08, 2 = 00-06
     /// 0 = follow the album art, 1..=5 = fixed colour (see `ACCENT_THEMES`).
     pub accent_theme: u8,
@@ -91,6 +91,8 @@ pub struct AppConfig {
     pub h_position: u8,
     /// Colour theme: 0 dark, 1 light, 2 follow Windows.
     pub theme: u8,
+    /// Interface language (index into `i18n::LANG_CODES`).
+    pub language: u8,
     pub status_ring: u8, // 0 = Water, 1 = Tasks, 2 = Off
     pub chimes_enabled: bool,
     pub daily_goal_ml: u32,
@@ -167,6 +169,7 @@ impl Default for AppConfig {
             roundness: 1,
             h_position: 0,
             theme: 0,
+            language: 0,
             status_ring: 0,
             chimes_enabled: true,
             daily_goal_ml: 2000,
@@ -197,7 +200,10 @@ impl Default for AppConfig {
 
 pub fn app_data_dir() -> PathBuf {
     // Portable mode: a `portable.txt` next to the exe keeps all data in `data\` beside it.
-    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
         if exe_dir.join("portable.txt").exists() {
             let dir = exe_dir.join("data");
             let _ = fs::create_dir_all(&dir);
@@ -222,8 +228,12 @@ impl AppConfig {
     pub fn apply_globals(&self) {
         use std::sync::atomic::Ordering::Relaxed;
         crate::state::LYRIC_SIZE.store(self.lyric_size, Relaxed);
+        crate::i18n::set_lang(self.language);
         crate::state::ROUNDNESS.store(self.roundness, Relaxed);
-        crate::state::LIGHT_THEME.store(self.theme == 1 || (self.theme == 2 && crate::state::windows_uses_light()), Relaxed);
+        crate::state::LIGHT_THEME.store(
+            self.theme == 1 || (self.theme == 2 && crate::state::windows_uses_light()),
+            Relaxed,
+        );
     }
 
     /// One-line, secret-free summary of the settings for bug reports.
@@ -273,10 +283,18 @@ impl AppConfig {
         }
         if let Some(s) = map.get("discord_mute_hotkey").and_then(JsonVal::as_str) {
             // The old default (Ctrl+Shift+M) also hit the focused app; F13 is invisible to everything.
-            cfg.discord_mute_hotkey = if s == "Ctrl+Shift+M" { "F13".to_string() } else { s.to_string() };
+            cfg.discord_mute_hotkey = if s == "Ctrl+Shift+M" {
+                "F13".to_string()
+            } else {
+                s.to_string()
+            };
         }
         if let Some(s) = map.get("discord_deafen_hotkey").and_then(JsonVal::as_str) {
-            cfg.discord_deafen_hotkey = if s == "Ctrl+Shift+D" { "F14".to_string() } else { s.to_string() };
+            cfg.discord_deafen_hotkey = if s == "Ctrl+Shift+D" {
+                "F14".to_string()
+            } else {
+                s.to_string()
+            };
         }
         if let Some(b) = map.get("hud_enabled").and_then(JsonVal::as_bool) {
             cfg.hud_enabled = b;
@@ -297,7 +315,11 @@ impl AppConfig {
         if let Some(s) = map.get("tab_order").and_then(JsonVal::as_str) {
             let v: Vec<u8> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
             let mut seen = [false; TAB_COUNT];
-            if v.len() == TAB_COUNT && v.iter().all(|&i| (i as usize) < TAB_COUNT && !std::mem::replace(&mut seen[i as usize], true)) {
+            if v.len() == TAB_COUNT
+                && v.iter().all(|&i| {
+                    (i as usize) < TAB_COUNT && !std::mem::replace(&mut seen[i as usize], true)
+                })
+            {
                 cfg.tab_order = v;
             }
         }
@@ -346,6 +368,9 @@ impl AppConfig {
         if let Some(n) = map.get("lyric_size").and_then(JsonVal::as_f64) {
             cfg.lyric_size = (n as u8).min(2);
         }
+        if let Some(n) = map.get("language").and_then(JsonVal::as_f64) {
+            cfg.language = (n as u8).min(7);
+        }
         if let Some(n) = map.get("theme").and_then(JsonVal::as_f64) {
             cfg.theme = (n as u8).min(2);
         }
@@ -376,7 +401,10 @@ impl AppConfig {
         if let Some(n) = map.get("pomodoro_focus_mins").and_then(JsonVal::as_f64) {
             cfg.pomodoro_focus_mins = (n as u32).clamp(1, 180);
         }
-        if let Some(n) = map.get("pomodoro_short_break_mins").and_then(JsonVal::as_f64) {
+        if let Some(n) = map
+            .get("pomodoro_short_break_mins")
+            .and_then(JsonVal::as_f64)
+        {
             cfg.pomodoro_short_break_mins = (n as u32).clamp(1, 60);
         }
         cfg
@@ -408,15 +436,33 @@ impl AppConfig {
         );
         map.insert("hud_enabled".into(), JsonVal::Bool(self.hud_enabled));
         map.insert("media_peek".into(), JsonVal::Bool(self.media_peek));
-        map.insert("download_alerts".into(), JsonVal::Bool(self.download_alerts));
+        map.insert(
+            "download_alerts".into(),
+            JsonVal::Bool(self.download_alerts),
+        );
         map.insert("show_lyrics".into(), JsonVal::Bool(self.show_lyrics));
-        map.insert("lyric_offset_ms".into(), JsonVal::Num(self.lyric_offset_ms as f64));
+        map.insert(
+            "lyric_offset_ms".into(),
+            JsonVal::Num(self.lyric_offset_ms as f64),
+        );
         map.insert("home_hidden".into(), JsonVal::Num(self.home_hidden as f64));
         map.insert("hidden_tabs".into(), JsonVal::Num(self.hidden_tabs as f64));
-        map.insert("tab_order".into(), JsonVal::Str(self.tab_order.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")));
+        map.insert(
+            "tab_order".into(),
+            JsonVal::Str(
+                self.tab_order
+                    .iter()
+                    .map(|i| i.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+        );
         map.insert("quiet_hours".into(), JsonVal::Bool(self.quiet_hours));
         map.insert("power_alerts".into(), JsonVal::Bool(self.power_alerts));
-        map.insert("reminder_alerts".into(), JsonVal::Bool(self.reminder_alerts));
+        map.insert(
+            "reminder_alerts".into(),
+            JsonVal::Bool(self.reminder_alerts),
+        );
         map.insert("key_alerts".into(), JsonVal::Bool(self.key_alerts));
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("home_discord".into(), JsonVal::Bool(self.home_discord));
@@ -425,19 +471,38 @@ impl AppConfig {
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
         map.insert("hotkey_mods".into(), JsonVal::Num(self.hotkey_mods as f64));
-        map.insert("quiet_window".into(), JsonVal::Num(self.quiet_window as f64));
+        map.insert(
+            "quiet_window".into(),
+            JsonVal::Num(self.quiet_window as f64),
+        );
         map.insert("ui_size".into(), JsonVal::Num(self.ui_size as f64));
         map.insert("lyric_size".into(), JsonVal::Num(self.lyric_size as f64));
         map.insert("roundness".into(), JsonVal::Num(self.roundness as f64));
         map.insert("h_position".into(), JsonVal::Num(self.h_position as f64));
         map.insert("theme".into(), JsonVal::Num(self.theme as f64));
-        map.insert("accent_theme".into(), JsonVal::Num(self.accent_theme as f64));
+        map.insert("language".into(), JsonVal::Num(self.language as f64));
+        map.insert(
+            "accent_theme".into(),
+            JsonVal::Num(self.accent_theme as f64),
+        );
         map.insert("status_ring".into(), JsonVal::Num(self.status_ring as f64));
         map.insert("chimes_enabled".into(), JsonVal::Bool(self.chimes_enabled));
-        map.insert("daily_goal_ml".into(), JsonVal::Num(self.daily_goal_ml as f64));
-        map.insert("bottle_size_ml".into(), JsonVal::Num(self.bottle_size_ml as f64));
-        map.insert("pomodoro_focus_mins".into(), JsonVal::Num(self.pomodoro_focus_mins as f64));
-        map.insert("pomodoro_short_break_mins".into(), JsonVal::Num(self.pomodoro_short_break_mins as f64));
+        map.insert(
+            "daily_goal_ml".into(),
+            JsonVal::Num(self.daily_goal_ml as f64),
+        );
+        map.insert(
+            "bottle_size_ml".into(),
+            JsonVal::Num(self.bottle_size_ml as f64),
+        );
+        map.insert(
+            "pomodoro_focus_mins".into(),
+            JsonVal::Num(self.pomodoro_focus_mins as f64),
+        );
+        map.insert(
+            "pomodoro_short_break_mins".into(),
+            JsonVal::Num(self.pomodoro_short_break_mins as f64),
+        );
         map.insert(
             "discord_mute_hotkey".into(),
             JsonVal::Str(self.discord_mute_hotkey.clone()),
@@ -452,4 +517,97 @@ impl AppConfig {
 }
 
 /// Elements of the Home tab that can be switched off (bit = index into `AppConfig::home_hidden`).
-pub const HOME_ITEMS: [&str; 7] = ["Clock", "Week", "Tasks", "Water", "Focus", "Launch", "Player"];
+pub const HOME_ITEMS: [&str; 7] = [
+    "Clock", "Week", "Tasks", "Water", "Focus", "Launch", "Player",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str, body: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("islet-cfg-test-{}-{name}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let p = dir.join("config.json");
+        fs::write(&p, body).unwrap();
+        p
+    }
+
+    #[test]
+    fn missing_file_gives_defaults() {
+        let p = std::env::temp_dir()
+            .join("islet-cfg-does-not-exist")
+            .join("config.json");
+        assert_eq!(
+            AppConfig::load_from(&p).ui_size,
+            AppConfig::default().ui_size
+        );
+    }
+
+    #[test]
+    fn corrupt_file_gives_defaults_and_is_kept() {
+        let p = tmp("corrupt", "{ not json ]]");
+        let c = AppConfig::load_from(&p);
+        assert_eq!(c.peek_duration_ms, AppConfig::default().peek_duration_ms);
+        assert!(p.with_file_name("config.bad.json").exists());
+    }
+
+    #[test]
+    fn wrong_types_and_unknown_keys_are_ignored() {
+        let p = tmp(
+            "types",
+            r#"{"hud_enabled":"yes","ui_size":"big","future_key":[1,2],"theme":99,"peek_duration_ms":1}"#,
+        );
+        let c = AppConfig::load_from(&p);
+        assert!(c.hud_enabled);
+        assert_eq!(c.ui_size, 1);
+        assert_eq!(c.theme, 2); // clamped
+        assert_eq!(c.peek_duration_ms, 800); // clamped
+    }
+
+    #[test]
+    fn bad_tab_order_is_rejected() {
+        for body in [
+            r#"{"tab_order":"0,0,1,2,3,4,5,6"}"#,
+            r#"{"tab_order":"0,1,2"}"#,
+            r#"{"tab_order":"9,1,2,3,4,5,6,7"}"#,
+        ] {
+            let c = AppConfig::load_from(&tmp("order", body));
+            assert_eq!(c.tab_order, (0..TAB_COUNT as u8).collect::<Vec<_>>());
+        }
+        let c = AppConfig::load_from(&tmp("order-ok", r#"{"tab_order":"7,6,5,4,3,2,1,0"}"#));
+        assert_eq!(c.tab_order[0], 7);
+    }
+
+    #[test]
+    fn home_tab_can_never_be_hidden() {
+        let c = AppConfig::load_from(&tmp("hidden", r#"{"hidden_tabs":255}"#));
+        assert_eq!(c.hidden_tabs & 1, 0);
+    }
+
+    #[test]
+    fn legacy_discord_hotkeys_migrate() {
+        let c = AppConfig::load_from(&tmp(
+            "hk",
+            r#"{"discord_mute_hotkey":"Ctrl+Shift+M","discord_deafen_hotkey":"Ctrl+Shift+D"}"#,
+        ));
+        assert_eq!(
+            (
+                c.discord_mute_hotkey.as_str(),
+                c.discord_deafen_hotkey.as_str()
+            ),
+            ("F13", "F14")
+        );
+    }
+
+    #[test]
+    fn truncated_json_never_panics() {
+        let full = r#"{"style":"minimal","hud_enabled":false,"tab_order":"0,1,2,3,4,5,6,7","lyric_offset_ms":-300}"#;
+        for i in 0..full.len() {
+            if full.is_char_boundary(i) {
+                let _ = AppConfig::load_from(&tmp("trunc", &full[..i]));
+            }
+        }
+    }
+}

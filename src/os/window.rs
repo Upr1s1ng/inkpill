@@ -11,16 +11,16 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
-    CreateBitmap, CreateDIBSection, CreateRectRgn, DeleteObject, GetMonitorInfoW,
-    MonitorFromPoint, ScreenToClient, SetWindowRgn, ValidateRect, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    CreateBitmap, CreateDIBSection, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
+    ScreenToClient, SetWindowRgn, ValidateRect, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
-use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::{OleInitialize, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
@@ -31,7 +31,6 @@ use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetQueueStatus, IsWindow, QS_INPUT, WM_CAPTURECHANGED};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
@@ -52,45 +51,54 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICONINFO, IDC_ARROW, IDC_HAND, MA_ACTIVATE,
     MA_NOACTIVATE, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-    WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCHITTEST, WM_NULL, WM_PAINT, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
-    WNDCLASSEXW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE,
+    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_APP, WM_CHAR,
+    WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NULL, WM_PAINT,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetQueueStatus, IsWindow, QS_INPUT, WM_CAPTURECHANGED,
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 use crate::config::AppConfig;
 use crate::modules::audio::{looks_like_headphones, AppAudioSession, AudioController};
-use crate::modules::privacy::{sensors_in_use, SensorUse};
 use crate::modules::brightness::{BrightnessState, BrightnessWorker};
 use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
 use crate::modules::command::{self, CmdKind, Command};
 use crate::modules::devices::{self, DeviceEvent, DeviceMonitor};
 use crate::modules::discord::DiscordController;
-use crate::modules::spotify::SpotifyController;
-use crate::modules::updater::{UpStatus, Updater};
 use crate::modules::downloads::DownloadWatcher;
-use crate::modules::lyrics::{active_line_index, fetch_lyrics_async, line_transition_near, LyricsResult};
+use crate::modules::lyrics::{
+    active_line_index, fetch_lyrics_async, line_transition_near, LyricsResult,
+};
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
-use crate::modules::screenshot::{clipboard_has_only_image, read_clipboard_image, screenshots_dir, ClipImage};
+use crate::modules::privacy::{sensors_in_use, SensorUse};
+use crate::modules::screenshot::{
+    clipboard_has_only_image, read_clipboard_image, screenshots_dir, ClipImage,
+};
 use crate::modules::search::open_google_search;
 use crate::modules::shelf::FileShelf;
 use crate::modules::shortcuts::ShortcutManager;
+use crate::modules::spotify::SpotifyController;
 use crate::modules::stopwatch::Stopwatch;
 use crate::modules::system_events::{power_info, SysEvent, SystemEventMonitor};
 use crate::modules::tasks::{TaskFilter, TaskManager};
 use crate::modules::timer::{live_timer, TimerState};
+use crate::modules::updater::{UpStatus, Updater};
 use crate::modules::water::WaterTracker;
 use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, FocusMode, NotchState, NotchStateMachine, PeekKind};
-use crate::ui::theme::rgba;
 use crate::ui::shell::{
-    draw_settings_window, draw_shell, expanded_height_for, lyric_ticker_active, ShellData, UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_DC_IN, SLIDER_DC_OUT, SLIDER_DC_USER, SLIDER_SEEK, SLIDER_SRC,
-    SLIDER_VOLUME,
+    draw_settings_window, draw_shell, expanded_height_for, lyric_ticker_active, ShellData,
+    UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_DC_IN, SLIDER_DC_OUT, SLIDER_DC_USER,
+    SLIDER_SEEK, SLIDER_SRC, SLIDER_VOLUME,
 };
+use crate::ui::theme::rgba;
 
 const TIMER_ANIM_ID: usize = 1;
 const TIMER_SLOW_ID: usize = 2;
@@ -132,8 +140,18 @@ fn register_hotkeys(hwnd: HWND, preset: u8) {
         for id in [HOTKEY_TOGGLE_HIDE, HOTKEY_SEARCH, HOTKEY_EXPAND] {
             let _ = UnregisterHotKey(Some(hwnd), id);
         }
-        let _ = RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE_HIDE, HOT_KEY_MODIFIERS(m), b'D' as u32);
-        let _ = RegisterHotKey(Some(hwnd), HOTKEY_SEARCH, HOT_KEY_MODIFIERS(m), VK_SPACE.0 as u32);
+        let _ = RegisterHotKey(
+            Some(hwnd),
+            HOTKEY_TOGGLE_HIDE,
+            HOT_KEY_MODIFIERS(m),
+            b'D' as u32,
+        );
+        let _ = RegisterHotKey(
+            Some(hwnd),
+            HOTKEY_SEARCH,
+            HOT_KEY_MODIFIERS(m),
+            VK_SPACE.0 as u32,
+        );
         let _ = RegisterHotKey(Some(hwnd), HOTKEY_EXPAND, HOT_KEY_MODIFIERS(m), b'N' as u32);
     }
 }
@@ -319,7 +337,8 @@ pub struct NotchWindow;
 impl NotchWindow {
     pub fn run() -> windows::core::Result<()> {
         // Single instance: a second launch just exits.
-        let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\Notch.DynamicIsland.SingleInstance"))? };
+        let _mutex =
+            unsafe { CreateMutexW(None, true, w!("Local\\Notch.DynamicIsland.SingleInstance"))? };
         if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS && another_instance_has_window() {
             return Ok(());
         }
@@ -327,7 +346,10 @@ impl NotchWindow {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             // OLE (not just COM) so the window can be a drag-and-drop target.
             let _ = OleInitialize(None);
-            TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
+            TASKBAR_CREATED.store(
+                RegisterWindowMessageW(w!("TaskbarCreated")),
+                Ordering::Relaxed,
+            );
         }
 
         let cfg = AppConfig::load();
@@ -380,7 +402,15 @@ impl NotchWindow {
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             }
             DragAcceptFiles(hwnd, true);
-            let _ = RegisterDragDrop(hwnd, &crate::os::drop::DropTarget::create(hwnd, WM_DRAG_ENTER, WM_DRAG_LEAVE, WM_DRAG_DROP));
+            let _ = RegisterDragDrop(
+                hwnd,
+                &crate::os::drop::DropTarget::create(
+                    hwnd,
+                    WM_DRAG_ENTER,
+                    WM_DRAG_LEAVE,
+                    WM_DRAG_DROP,
+                ),
+            );
             let _ = AddClipboardFormatListener(hwnd);
         }
 
@@ -555,7 +585,9 @@ impl NotchWindow {
 /// mutex but has no window (e.g. one stuck shutting down) does not count.
 fn another_instance_has_window() -> bool {
     for _ in 0..20 {
-        if unsafe { FindWindowW(w!("NotchD2DWindowClass"), PCWSTR::null()) }.is_ok_and(|h| !h.is_invalid()) {
+        if unsafe { FindWindowW(w!("NotchD2DWindowClass"), PCWSTR::null()) }
+            .is_ok_and(|h| !h.is_invalid())
+        {
             return true;
         }
         unsafe { Sleep(100) };
@@ -566,7 +598,11 @@ fn another_instance_has_window() -> bool {
 impl WindowInner {
     /// Is (px, py) (DIPs) on the visible island shape?
     fn settings_share_path() -> Option<std::path::PathBuf> {
-        std::env::var_os("USERPROFILE").map(|u| std::path::PathBuf::from(u).join("Desktop").join("islet-settings.json"))
+        std::env::var_os("USERPROFILE").map(|u| {
+            std::path::PathBuf::from(u)
+                .join("Desktop")
+                .join("islet-settings.json")
+        })
     }
 
     fn pointer_on_island(&self, px: f32, py: f32) -> bool {
@@ -607,9 +643,20 @@ impl WindowInner {
             2 => (mon_w as f32 * 0.3) as i32,
             _ => 0,
         };
-        let x = (self.mon_rect.left + (mon_w - pw) / 2 + shift).clamp(self.mon_rect.left, (self.mon_rect.right - pw).max(self.mon_rect.left));
+        let x = (self.mon_rect.left + (mon_w - pw) / 2 + shift).clamp(
+            self.mon_rect.left,
+            (self.mon_rect.right - pw).max(self.mon_rect.left),
+        );
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, self.mon_rect.top, pw, ph, SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                x,
+                self.mon_rect.top,
+                pw,
+                ph,
+                SWP_NOACTIVATE,
+            );
         }
         // Moving onto a monitor with other scaling sends WM_DPICHANGED from inside
         // SetWindowPos, which the borrow guard drops: pick the new DPI up here.
@@ -618,7 +665,8 @@ impl WindowInner {
             self.dpi = dpi;
             return self.relayout();
         }
-        self.d2d.resize(pw as u32, ph as u32, self.dpi * self.size_factor());
+        self.d2d
+            .resize(pw as u32, ph as u32, self.dpi * self.size_factor());
         self.last_region = (0, 0, 0, 0);
     }
 
@@ -645,16 +693,27 @@ impl WindowInner {
         let need = self.visible
             && (self.accent_settling()
                 || self.swapping()
-                || (self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Tasks && self.task_pop_state().is_some())
+                || (self.sm.state == NotchState::Expanded
+                    && self.sm.active_tab == ExpandedTab::Tasks
+                    && self.task_pop_state().is_some())
                 || match self.sm.state {
                     NotchState::Collapsed => playing && !counting,
-                    NotchState::Peek => self.sm.peek.as_ref().map(|p| p.kind == PeekKind::Media).unwrap_or(false),
+                    NotchState::Peek => self
+                        .sm
+                        .peek
+                        .as_ref()
+                        .map(|p| p.kind == PeekKind::Media)
+                        .unwrap_or(false),
                     NotchState::Expanded => match self.sm.active_tab {
-                        ExpandedTab::Media | ExpandedTab::Today => playing || self.seek_preview.is_some(),
+                        ExpandedTab::Media | ExpandedTab::Today => {
+                            playing || self.seek_preview.is_some()
+                        }
                         ExpandedTab::Water => true,
                         ExpandedTab::Shelf => self.drag_active,
                         // The stopwatch shows hundredths of a second.
-                        ExpandedTab::Timer => self.focus_mode == FocusMode::Stopwatch && self.stopwatch.running,
+                        ExpandedTab::Timer => {
+                            self.focus_mode == FocusMode::Stopwatch && self.stopwatch.running
+                        }
                         _ => false,
                     },
                     NotchState::Hidden => false,
@@ -665,7 +724,10 @@ impl WindowInner {
                 || self.task_pop_state().is_some()
                 || (self.sm.state == NotchState::Collapsed
                     && lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
-                    && line_transition_near(&self.lyrics_res.synced, self.media_snap.live_position_secs())))
+                    && line_transition_near(
+                        &self.lyrics_res.synced,
+                        self.media_snap.live_position_secs(),
+                    )))
         {
             16
         } else {
@@ -687,8 +749,14 @@ impl WindowInner {
     /// (line being sung, line due within `LOOKAHEAD`): the island grows for the next line before
     /// it appears, so a long line is never shown cropped while the width catches up.
     fn lyric_key(&self) -> (Option<usize>, Option<usize>) {
-        let (lines, pos) = (&self.lyrics_res.synced, self.media_snap.live_position_secs());
-        (active_line_index(lines, pos), active_line_index(lines, pos + LOOKAHEAD))
+        let (lines, pos) = (
+            &self.lyrics_res.synced,
+            self.media_snap.live_position_secs(),
+        );
+        (
+            active_line_index(lines, pos),
+            active_line_index(lines, pos + LOOKAHEAD),
+        )
     }
 
     /// Re-sizes the island when the sung lyric line changed since the last look.
@@ -704,7 +772,12 @@ impl WindowInner {
 
     /// The current media comes from Spotify and the Web API link is up.
     fn spotify_source(&self) -> bool {
-        self.spotify.is_connected() && self.media_snap.source_app_id.to_ascii_lowercase().contains("spotify")
+        self.spotify.is_connected()
+            && self
+                .media_snap
+                .source_app_id
+                .to_ascii_lowercase()
+                .contains("spotify")
     }
 
     /// Lyrics or the playlist drawer is open under the Music tab's player.
@@ -740,15 +813,23 @@ impl WindowInner {
                 // Size for whichever of the current / upcoming line is wider.
                 let (a, b) = (text_of(now), text_of(ahead));
                 let m = |t: &str| self.d2d.measure_text(t, self.d2d.lyric_font());
-                if m(&b) > m(&a) { b } else { a }
+                if m(&b) > m(&a) {
+                    b
+                } else {
+                    a
+                }
             } else {
                 self.ticker_idx = (None, None);
                 self.media_snap.title.clone()
             };
             let max_text = self.cfg.expanded_width + 36.0 - 2.0 * 46.0 - 10.0;
-            let (l1, l2) = crate::ui::shell::wrap_lyric(&self.d2d, &text, self.d2d.lyric_font(), max_text);
+            let (l1, l2) =
+                crate::ui::shell::wrap_lyric(&self.d2d, &text, self.d2d.lyric_font(), max_text);
             tall = l2.is_some();
-            let tw = self.d2d.measure_text(&l1, self.d2d.lyric_font()).max(l2.map_or(0.0, |s| self.d2d.measure_text(&s, self.d2d.lyric_font())));
+            let tw = self
+                .d2d
+                .measure_text(&l1, self.d2d.lyric_font())
+                .max(l2.map_or(0.0, |s| self.d2d.measure_text(&s, self.d2d.lyric_font())));
             Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, self.cfg.expanded_width + 36.0))
         } else {
             None
@@ -761,24 +842,36 @@ impl WindowInner {
             w
         };
         // Decide whether this width change should glide in sync with the text change.
-        let to = w.map(|v| v.max(self.cfg.collapsed_width)).unwrap_or(self.cfg.collapsed_width);
+        let to = w
+            .map(|v| v.max(self.cfg.collapsed_width))
+            .unwrap_or(self.cfg.collapsed_width);
         let line_changed = self.ticker_idx != old_idx && self.ticker_idx.1.is_some();
         let from = self.sm.width.value;
         let cfg = self.cfg.clone();
         self.sm.set_live_width(w, &cfg);
         self.sm.set_live_tall(tall, &cfg);
-        if self.sm.state == NotchState::Collapsed && (to - from).abs() > 1.5 && (to - self.sm.live_width.unwrap_or(0.0)).abs() < 0.5 {
+        if self.sm.state == NotchState::Collapsed
+            && (to - from).abs() > 1.5
+            && (to - self.sm.live_width.unwrap_or(0.0)).abs() < 0.5
+        {
             let kind = if line_changed {
                 let (now, ahead) = self.ticker_idx;
                 let lines = &self.lyrics_res.synced;
                 match (now, ahead) {
                     // Growing for the next line: start early so it is fully open when it lands.
-                    (n, Some(a)) if n != Some(a) => Some(GlideKind::Line { time: lines[a].time_secs - LOOKAHEAD }),
-                    (Some(n), _) => Some(GlideKind::Line { time: lines[n].time_secs }),
+                    (n, Some(a)) if n != Some(a) => Some(GlideKind::Line {
+                        time: lines[a].time_secs - LOOKAHEAD,
+                    }),
+                    (Some(n), _) => Some(GlideKind::Line {
+                        time: lines[n].time_secs,
+                    }),
                     _ => None,
                 }
             } else if self.swap_progress() < 1.0 {
-                Some(GlideKind::Timed { t0: self.swap_t0, dur: SWAP_SECS })
+                Some(GlideKind::Timed {
+                    t0: self.swap_t0,
+                    dur: SWAP_SECS,
+                })
             } else {
                 None
             };
@@ -793,11 +886,20 @@ impl WindowInner {
     fn apply_glide(&mut self) {
         let Some(g) = &self.glide else { return };
         let (p, ends) = match g.kind {
-            GlideKind::Line { time } => (((self.media_snap.live_position_secs() + crate::modules::lyrics::lyric_lead() - time) / 0.38) as f32, !self.media_snap.is_playing),
+            GlideKind::Line { time } => (
+                ((self.media_snap.live_position_secs() + crate::modules::lyrics::lyric_lead()
+                    - time)
+                    / 0.38) as f32,
+                !self.media_snap.is_playing,
+            ),
             GlideKind::Timed { t0, dur } => (t0.elapsed().as_secs_f32() / dur, false),
         };
         let p = p.clamp(0.0, 1.0);
-        let e = if ends || self.sm.state != NotchState::Collapsed { 1.0 } else { 1.0 - (1.0 - p).powi(3) };
+        let e = if ends || self.sm.state != NotchState::Collapsed {
+            1.0
+        } else {
+            1.0 - (1.0 - p).powi(3)
+        };
         if e >= 1.0 {
             self.sm.width.velocity = 0.0;
             if self.sm.state == NotchState::Collapsed {
@@ -823,7 +925,12 @@ impl WindowInner {
         let x0 = (((cw - w) * 0.5 - left_ear) * s).floor() as i32;
         let x1 = (((cw + w) * 0.5 + ear) * s).ceil() as i32;
         let y1 = ((self.sm.top_offset.value + h + 2.0) * s).ceil() as i32;
-        let mut r = (x0.max(0), 0, x1.min(self.canvas_px.0), y1.min(self.canvas_px.1));
+        let mut r = (
+            x0.max(0),
+            0,
+            x1.min(self.canvas_px.0),
+            y1.min(self.canvas_px.1),
+        );
         // While springs run, only ever grow the region: resizing it every frame makes
         // the window flicker. It snaps to the exact size once everything settles.
         if self.anim_active && self.last_region != (0, 0, 0, 0) {
@@ -917,7 +1024,8 @@ impl WindowInner {
     }
 
     fn accent_settling(&self) -> bool {
-        self.accent_from != self.accent_to && self.accent_t0.elapsed().as_secs_f32() < ACCENT_FADE_SECS
+        self.accent_from != self.accent_to
+            && self.accent_t0.elapsed().as_secs_f32() < ACCENT_FADE_SECS
     }
 
     /// The accent right now, part-way through any cross-fade (smoothstep).
@@ -972,7 +1080,9 @@ impl WindowInner {
 
     /// A new image on the clipboard: show it in a peek with a Save button.
     fn on_clipboard_image(&mut self) {
-        if !clipboard_has_only_image() || matches!(self.sm.state, NotchState::Expanded | NotchState::Hidden) {
+        if !clipboard_has_only_image()
+            || matches!(self.sm.state, NotchState::Expanded | NotchState::Hidden)
+        {
             return;
         }
         let Some(img) = read_clipboard_image(self.hwnd) else {
@@ -993,7 +1103,8 @@ impl WindowInner {
         let subtitle = format!("{} × {} · Save to keep it on the shelf", img.w, img.h);
         self.shot_thumb = Some((fp, img.thumbnail(96)));
         let cfg = self.cfg.clone();
-        self.sm.show_peek(PeekKind::Image, "Image copied", subtitle, &cfg);
+        self.sm
+            .show_peek(PeekKind::Image, "Image copied", subtitle, &cfg);
         self.tick();
         self.paint();
     }
@@ -1020,7 +1131,12 @@ impl WindowInner {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             self.sm.collapse(&cfg);
-            self.sm.show_peek(PeekKind::Download, format!("Saved to {folder}"), "Added to the shelf · drag it anywhere", &cfg);
+            self.sm.show_peek(
+                PeekKind::Download,
+                format!("Saved to {folder}"),
+                "Added to the shelf · drag it anywhere",
+                &cfg,
+            );
         } else {
             self.sm.collapse(&cfg);
         }
@@ -1060,16 +1176,23 @@ impl WindowInner {
         let sp_state = self.spotify.snapshot();
         let up_state = self.updater.snapshot();
         // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
-        let tasks_tab = self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
-        let filtered = if tasks_tab { self.tasks.filtered(self.task_filter) } else { Vec::new() };
+        let tasks_tab =
+            self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
+        let filtered = if tasks_tab {
+            self.tasks.filtered(self.task_filter)
+        } else {
+            Vec::new()
+        };
         let open = self.tasks.open_count();
         // Home search doubles as a command bar (maths, units, currency, timers, "open …").
-        let cmd: Option<Command> =
-            if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Today && !self.search_text.is_empty() {
-                command::parse(&self.search_text, &self.shortcuts.items)
-            } else {
-                None
-            };
+        let cmd: Option<Command> = if self.sm.state == NotchState::Expanded
+            && self.sm.active_tab == ExpandedTab::Today
+            && !self.search_text.is_empty()
+        {
+            command::parse(&self.search_text, &self.shortcuts.items)
+        } else {
+            None
+        };
         if cmd.as_ref().is_some_and(|c| c.uses_rates) {
             crate::modules::rates::ensure_fresh(self.hwnd.0 as isize, WM_RATES_READY);
         }
@@ -1085,7 +1208,11 @@ impl WindowInner {
             sp_ctl: self.spotify_source(),
             src_vol: self.src_vol,
             settings_page: self.settings_page,
-            prev_art: if art_swap < 1.0 { self.prev_art.as_ref() } else { None },
+            prev_art: if art_swap < 1.0 {
+                self.prev_art.as_ref()
+            } else {
+                None
+            },
             art_swap,
             prev_title: &self.prev_title,
             prev_artist: &self.prev_artist,
@@ -1167,7 +1294,13 @@ impl WindowInner {
     }
 
     fn tick(&mut self) {
-        let want_h = expanded_height_for(&self.cfg, self.sm.active_tab, self.media_snap.has_session, self.drawer_open(), self.lists_open());
+        let want_h = expanded_height_for(
+            &self.cfg,
+            self.sm.active_tab,
+            self.media_snap.has_session,
+            self.drawer_open(),
+            self.lists_open(),
+        );
         if (self.sm.expanded_h - want_h).abs() > 0.01 {
             let cfg = self.cfg.clone();
             self.sm.set_expanded_height(want_h, &cfg);
@@ -1179,7 +1312,12 @@ impl WindowInner {
             // Posted messages are dequeued before input, so never chain while input
             // is waiting: the 16 ms timer carries the animation for that frame.
             let input_waiting = unsafe { (GetQueueStatus(QS_INPUT) >> 16) != 0 };
-            if out.needs_timer && self.anim_active && self.visible && !self.frame_pending && !input_waiting {
+            if out.needs_timer
+                && self.anim_active
+                && self.visible
+                && !self.frame_pending
+                && !input_waiting
+            {
                 // EndDraw blocks on vsync, so chaining frames keeps a steady cadence
                 // (WM_TIMER is low priority and jitters, which showed as stutter).
                 self.frame_pending = true;
@@ -1220,7 +1358,10 @@ impl WindowInner {
                 // Esc / Enter: hand the keyboard back to the app the user was in
                 // (only if we still own it; a click elsewhere already moved it).
                 let prev = std::mem::take(&mut self.prev_foreground);
-                if GetForegroundWindow() == self.hwnd && !prev.is_invalid() && IsWindow(Some(prev)).as_bool() {
+                if GetForegroundWindow() == self.hwnd
+                    && !prev.is_invalid()
+                    && IsWindow(Some(prev)).as_bool()
+                {
                     let _ = SetForegroundWindow(prev);
                 }
                 if !self.sm.hover_active {
@@ -1258,9 +1399,15 @@ impl WindowInner {
             let n = GetClassNameW(fg, &mut cls) as usize;
             let class = String::from_utf16_lossy(&cls[..n]);
             const SHELL: [&str; 9] = [
-                "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
-                "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow",
-                "MultitaskingViewFrame", "ForegroundStaging", "TopLevelWindowForOverflowXamlIsland",
+                "Progman",
+                "WorkerW",
+                "Shell_TrayWnd",
+                "Shell_SecondaryTrayWnd",
+                "Windows.UI.Core.CoreWindow",
+                "XamlExplorerHostIslandWindow",
+                "MultitaskingViewFrame",
+                "ForegroundStaging",
+                "TopLevelWindowForOverflowXamlIsland",
             ];
             if SHELL.contains(&class.as_str()) {
                 return false;
@@ -1298,7 +1445,11 @@ impl WindowInner {
             return;
         }
         if let Some((kind, title, sub)) = self.missed.pop() {
-            let sub = if self.missed.is_empty() { sub } else { format!("{sub} · +{} more", self.missed.len()) };
+            let sub = if self.missed.is_empty() {
+                sub
+            } else {
+                format!("{sub} · +{} more", self.missed.len())
+            };
             self.missed.clear();
             let cfg = self.cfg.clone();
             self.sm.show_peek(kind, title, sub, &cfg);
@@ -1327,7 +1478,11 @@ impl WindowInner {
         unsafe {
             let _ = SetWindowDisplayAffinity(
                 self.hwnd,
-                if self.cfg.exclude_from_capture { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE },
+                if self.cfg.exclude_from_capture {
+                    WDA_EXCLUDEFROMCAPTURE
+                } else {
+                    WDA_NONE
+                },
             );
         }
         self.cfg.save();
@@ -1394,9 +1549,15 @@ impl WindowInner {
     /// once the pointer passes the centre of the next visible neighbour.
     fn drag_tab(&mut self, tab: ExpandedTab, px: f32) {
         let tabs = ExpandedTab::visible_ordered(self.cfg.hidden_tabs, &self.cfg.tab_order);
-        let Some(i) = tabs.iter().position(|t| *t == tab) else { return };
+        let Some(i) = tabs.iter().position(|t| *t == tab) else {
+            return;
+        };
         let centre = |t: ExpandedTab| {
-            self.hits.buttons.iter().find(|(_, a)| *a == UiAction::SelectTab(t)).map(|(r, _)| r.x + r.w * 0.5)
+            self.hits
+                .buttons
+                .iter()
+                .find(|(_, a)| *a == UiAction::SelectTab(t))
+                .map(|(r, _)| r.x + r.w * 0.5)
         };
         let swap_with = if i + 1 < tabs.len() && centre(tabs[i + 1]).is_some_and(|c| px > c) {
             Some(tabs[i + 1])
@@ -1406,9 +1567,13 @@ impl WindowInner {
             None
         };
         if let Some(other) = swap_with {
-            let canon = |t: ExpandedTab| ExpandedTab::ALL.iter().position(|a| *a == t).unwrap_or(0) as u8;
+            let canon =
+                |t: ExpandedTab| ExpandedTab::ALL.iter().position(|a| *a == t).unwrap_or(0) as u8;
             let (a, b) = (canon(tab), canon(other));
-            let (pa, pb) = (self.cfg.tab_order.iter().position(|&v| v == a), self.cfg.tab_order.iter().position(|&v| v == b));
+            let (pa, pb) = (
+                self.cfg.tab_order.iter().position(|&v| v == a),
+                self.cfg.tab_order.iter().position(|&v| v == b),
+            );
             if let (Some(pa), Some(pb)) = (pa, pb) {
                 self.cfg.tab_order.swap(pa, pb);
                 let order = self.cfg.tab_order.clone();
@@ -1430,7 +1595,13 @@ impl WindowInner {
             self.scroll2 = 0;
         }
         let cfg = self.cfg.clone();
-        self.sm.expanded_h = expanded_height_for(&cfg, tab, self.media_snap.has_session, self.drawer_open(), self.lists_open());
+        self.sm.expanded_h = expanded_height_for(
+            &cfg,
+            tab,
+            self.media_snap.has_session,
+            self.drawer_open(),
+            self.lists_open(),
+        );
         self.sm.expand(tab, &cfg);
         if tab == ExpandedTab::HUD {
             self.app_sessions = self.audio.list_app_sessions();
@@ -1461,13 +1632,21 @@ impl WindowInner {
                 self.quick.start_quick(secs, label);
                 self.focus_mode = FocusMode::Timer;
                 let words = command::fmt_words(secs);
-                let sub = if label.is_empty() { words } else { format!("{words} · {label}") };
+                let sub = if label.is_empty() {
+                    words
+                } else {
+                    format!("{words} · {label}")
+                };
                 (PeekKind::Timer, "Timer started", sub)
             }
             CmdKind::Stopwatch => {
                 self.stopwatch.start();
                 self.focus_mode = FocusMode::Stopwatch;
-                (PeekKind::Timer, "Stopwatch running", "Open the Focus tab to lap".to_string())
+                (
+                    PeekKind::Timer,
+                    "Stopwatch running",
+                    "Open the Focus tab to lap".to_string(),
+                )
             }
             CmdKind::Power(a) => {
                 if a.run() {
@@ -1484,7 +1663,11 @@ impl WindowInner {
                 if crate::modules::winlist::focus(hwnd) {
                     (PeekKind::Copied, "", String::new())
                 } else {
-                    (PeekKind::Notice, "Couldn't switch", "Window is not available".to_string())
+                    (
+                        PeekKind::Notice,
+                        "Couldn't switch",
+                        "Window is not available".to_string(),
+                    )
                 }
             }
             CmdKind::Open { ref target } => {
@@ -1584,13 +1767,27 @@ impl WindowInner {
             }
             UiAction::ReportProblem => {
                 // Opens a pre-filled GitHub issue in the browser; nothing is sent until the user submits it.
-                let monitors = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS) };
-                let crash = std::fs::read_to_string(crate::config::app_data_dir().join("crash.log")).unwrap_or_default();
-                let body = crate::util::debug_report(env!("CARGO_PKG_VERSION"), monitors, self.dpi / 96.0, &self.cfg.summary(), &crash);
+                let monitors = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS,
+                    )
+                };
+                let crash =
+                    std::fs::read_to_string(crate::config::app_data_dir().join("crash.log"))
+                        .unwrap_or_default();
+                let body = crate::util::debug_report(
+                    env!("CARGO_PKG_VERSION"),
+                    monitors,
+                    self.dpi / 96.0,
+                    &self.cfg.summary(),
+                    &crash,
+                );
                 let url = format!(
                     "https://github.com/Upr1s1ng/islet/issues/new?title={}&body={}",
                     crate::modules::lyrics::url_encode("Bug: "),
-                    crate::modules::lyrics::url_encode(&format!("**What happened?**\n\n\n---\n{body}"))
+                    crate::modules::lyrics::url_encode(&format!(
+                        "**What happened?**\n\n\n---\n{body}"
+                    ))
                 );
                 crate::modules::command::launch(&url);
             }
@@ -1606,25 +1803,38 @@ impl WindowInner {
             UiAction::ExportSettings => {
                 self.cfg.save();
                 let from = crate::config::app_data_dir().join("config.json");
-                let ok = Self::settings_share_path().is_some_and(|to| std::fs::copy(from, to).is_ok());
-                let (t, s) = if ok { ("Settings exported", "islet-settings.json on your Desktop") } else { ("Export failed", "Couldn't write to the Desktop") };
+                let ok =
+                    Self::settings_share_path().is_some_and(|to| std::fs::copy(from, to).is_ok());
+                let (t, s) = if ok {
+                    ("Settings exported", "islet-settings.json on your Desktop")
+                } else {
+                    ("Export failed", "Couldn't write to the Desktop")
+                };
                 self.sm.show_peek(PeekKind::Notice, t, s.to_string(), &cfg);
             }
-            UiAction::ImportSettings => {
-                match Self::settings_share_path().filter(|p| p.exists()) {
-                    Some(p) => {
-                        self.cfg = AppConfig::load_from(&p);
-                        self.cfg.apply_globals();
-                        self.cfg.save();
-                        let cfg = self.cfg.clone();
-                        self.sm.apply_targets(&cfg);
-                        let t = self.last_media_accent;
-                        self.sync_accent(t);
-                        self.sm.show_peek(PeekKind::Notice, "Settings imported", "from islet-settings.json".to_string(), &cfg);
-                    }
-                    None => self.sm.show_peek(PeekKind::Notice, "Nothing to import", "Put islet-settings.json on your Desktop".to_string(), &cfg),
+            UiAction::ImportSettings => match Self::settings_share_path().filter(|p| p.exists()) {
+                Some(p) => {
+                    self.cfg = AppConfig::load_from(&p);
+                    self.cfg.apply_globals();
+                    self.cfg.save();
+                    let cfg = self.cfg.clone();
+                    self.sm.apply_targets(&cfg);
+                    let t = self.last_media_accent;
+                    self.sync_accent(t);
+                    self.sm.show_peek(
+                        PeekKind::Notice,
+                        "Settings imported",
+                        "from islet-settings.json".to_string(),
+                        &cfg,
+                    );
                 }
-            }
+                None => self.sm.show_peek(
+                    PeekKind::Notice,
+                    "Nothing to import",
+                    "Put islet-settings.json on your Desktop".to_string(),
+                    &cfg,
+                ),
+            },
             UiAction::OpenLogs => {
                 let dir = crate::config::app_data_dir().join("logs");
                 let _ = std::fs::create_dir_all(&dir);
@@ -1634,12 +1844,29 @@ impl WindowInner {
                 crate::modules::command::launch(&crate::config::app_data_dir().to_string_lossy());
             }
             UiAction::CopyDebugInfo => {
-                let monitors = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS) };
-                let crash = std::fs::read_to_string(crate::config::app_data_dir().join("crash.log")).unwrap_or_default();
-                let text = crate::util::debug_report(env!("CARGO_PKG_VERSION"), monitors, self.dpi / 96.0, &self.cfg.summary(), &crash);
+                let monitors = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS,
+                    )
+                };
+                let crash =
+                    std::fs::read_to_string(crate::config::app_data_dir().join("crash.log"))
+                        .unwrap_or_default();
+                let text = crate::util::debug_report(
+                    env!("CARGO_PKG_VERSION"),
+                    monitors,
+                    self.dpi / 96.0,
+                    &self.cfg.summary(),
+                    &crash,
+                );
                 self.clipboard.copy_to_clipboard(self.hwnd, &text);
                 let cfg = self.cfg.clone();
-                self.sm.show_peek(PeekKind::Copied, "Debug info copied", "Paste it into a GitHub issue", &cfg);
+                self.sm.show_peek(
+                    PeekKind::Copied,
+                    "Debug info copied",
+                    "Paste it into a GitHub issue",
+                    &cfg,
+                );
             }
             UiAction::TogglePowerAlerts => {
                 self.cfg.power_alerts = !self.cfg.power_alerts;
@@ -1699,7 +1926,13 @@ impl WindowInner {
                     self.spotify.refresh_playlists();
                 }
                 let tab = self.sm.active_tab;
-                self.sm.expanded_h = expanded_height_for(&self.cfg, tab, self.media_snap.has_session, self.drawer_open(), self.lists_open());
+                self.sm.expanded_h = expanded_height_for(
+                    &self.cfg,
+                    tab,
+                    self.media_snap.has_session,
+                    self.drawer_open(),
+                    self.lists_open(),
+                );
             }
             UiAction::SpPlay(i) => {
                 let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());
@@ -1722,7 +1955,8 @@ impl WindowInner {
                 let clip = read_clipboard_text(self.hwnd).unwrap_or_default();
                 if !self.spotify.connect(&clip) {
                     // First time: the dashboard opened; hand over the redirect URI to paste there.
-                    self.clipboard.copy_to_clipboard(self.hwnd, crate::modules::spotify::REDIRECT_URI);
+                    self.clipboard
+                        .copy_to_clipboard(self.hwnd, crate::modules::spotify::REDIRECT_URI);
                 }
             }
             UiAction::DiscordMute => self.discord.toggle_mute(),
@@ -1737,8 +1971,18 @@ impl WindowInner {
             }
             UiAction::LyricNext => {
                 let s = &self.media_snap;
-                self.lyrics_res = LyricsResult { track_key: self.last_track_key.clone(), loading: true, ..Default::default() };
-                crate::modules::lyrics::next_version(s.title.clone(), s.artist.clone(), s.album.clone(), s.duration_secs, self.lyrics_tx.clone());
+                self.lyrics_res = LyricsResult {
+                    track_key: self.last_track_key.clone(),
+                    loading: true,
+                    ..Default::default()
+                };
+                crate::modules::lyrics::next_version(
+                    s.title.clone(),
+                    s.artist.clone(),
+                    s.album.clone(),
+                    s.duration_secs,
+                    self.lyrics_tx.clone(),
+                );
             }
             UiAction::DiscordUnlink => self.discord.unlink(),
             UiAction::DiscordMuteUser(i) => {
@@ -1780,7 +2024,11 @@ impl WindowInner {
             }
             UiAction::MediaToggleLyrics => {
                 // With the playlist drawer open this button switches to lyrics instead of hiding them.
-                self.show_lyrics = if self.show_lists { true } else { !self.show_lyrics };
+                self.show_lyrics = if self.show_lists {
+                    true
+                } else {
+                    !self.show_lyrics
+                };
                 self.show_lists = false;
                 self.cfg.show_lyrics = self.show_lyrics;
                 self.cfg.save();
@@ -1814,11 +2062,20 @@ impl WindowInner {
             }
             UiAction::ToggleTask(id) => {
                 let was_done = self.tasks.items.iter().find(|t| t.id == id).map(|t| t.done);
-                let due_before = self.tasks.items.iter().find(|t| t.id == id).and_then(|t| t.due_ts);
+                let due_before = self
+                    .tasks
+                    .items
+                    .iter()
+                    .find(|t| t.id == id)
+                    .and_then(|t| t.due_ts);
                 self.tasks.toggle_done(id);
                 let now = self.tasks.items.iter().find(|t| t.id == id);
                 // A completion (done now, or a repeating task rolled forward) plays the pop.
-                if was_done == Some(false) && now.map(|t| t.done || t.due_ts != due_before).unwrap_or(false) {
+                if was_done == Some(false)
+                    && now
+                        .map(|t| t.done || t.due_ts != due_before)
+                        .unwrap_or(false)
+                {
                     self.task_pop = Some((id, Instant::now()));
                 }
             }
@@ -1826,9 +2083,9 @@ impl WindowInner {
             UiAction::ClearCompletedTasks => self.tasks.clear_completed(),
             UiAction::TimerToggle => self.countdown_mut().toggle(),
             UiAction::TimerReset => self.countdown_mut().reset(),
-            UiAction::TimerPreset(secs, brk) => {
-                self.timer.set_preset(secs, if brk { "Break" } else { "Focus" })
-            }
+            UiAction::TimerPreset(secs, brk) => self
+                .timer
+                .set_preset(secs, if brk { "Break" } else { "Focus" }),
             UiAction::TimerAdjust(m) => self.countdown_mut().adjust_minutes(m as i64),
             UiAction::LaunchShortcut(idx) => {
                 if let Some(sc) = self.shortcuts.items.get(idx) {
@@ -1893,7 +2150,8 @@ impl WindowInner {
             }
             UiAction::SetLyricSize(i) => {
                 self.cfg.lyric_size = i.min(2);
-                crate::state::LYRIC_SIZE.store(self.cfg.lyric_size, std::sync::atomic::Ordering::Relaxed);
+                crate::state::LYRIC_SIZE
+                    .store(self.cfg.lyric_size, std::sync::atomic::Ordering::Relaxed);
                 self.cfg.save();
                 self.relayout();
             }
@@ -1902,6 +2160,12 @@ impl WindowInner {
                 self.cfg.apply_globals();
                 self.cfg.save();
             }
+            UiAction::SetLanguage(i) => {
+                self.cfg.language = i.min(7);
+                self.cfg.apply_globals();
+                self.cfg.save();
+                self.relayout();
+            }
             UiAction::SetHPosition(i) => {
                 self.cfg.h_position = i.min(2);
                 self.cfg.save();
@@ -1909,7 +2173,8 @@ impl WindowInner {
             }
             UiAction::SetRoundness(i) => {
                 self.cfg.roundness = i.min(2);
-                crate::state::ROUNDNESS.store(self.cfg.roundness, std::sync::atomic::Ordering::Relaxed);
+                crate::state::ROUNDNESS
+                    .store(self.cfg.roundness, std::sync::atomic::Ordering::Relaxed);
                 self.cfg.save();
             }
             UiAction::SetAccentTheme(i) => {
@@ -1935,27 +2200,48 @@ impl WindowInner {
         }
         self.update_live_width();
         self.tick();
-        self.paint();        self.paint_settings();
+        self.paint();
+        self.paint_settings();
     }
 
     /// Layout / charger / battery events. Runs on the 1 s tick and straight away when Windows
     /// broadcasts a power-status change, so unplugging shows its alert without the poll delay.
     fn poll_system_events(&mut self) {
         let cfg = self.cfg.clone();
-    if let Some(ev) = self.sys_events.poll_slow() {
-        match ev {
-            SysEvent::Layout(name) => self.sm.show_peek(PeekKind::Layout, "Keyboard layout", name, &cfg),
-            SysEvent::Charger { plugged, pct } => self.sm.show_peek(
-                PeekKind::Charging { pct, plugged },
-                if plugged { "Charging" } else { "On battery" },
-                if plugged { "Power adapter connected" } else { "Power adapter disconnected" },
-                &cfg,
-            ),
-            SysEvent::LowBattery(pct) => self.sm.show_peek(PeekKind::LowBattery(pct), "Low battery", format!("{pct}% remaining — plug in soon"), &cfg),
-            SysEvent::FullyCharged => self.sm.show_peek(PeekKind::Charging { pct: 100, plugged: true }, "Fully charged", "You can unplug the charger", &cfg),
-            SysEvent::CapsLock(_) => {}
+        if let Some(ev) = self.sys_events.poll_slow() {
+            match ev {
+                SysEvent::Layout(name) => {
+                    self.sm
+                        .show_peek(PeekKind::Layout, "Keyboard layout", name, &cfg)
+                }
+                SysEvent::Charger { plugged, pct } => self.sm.show_peek(
+                    PeekKind::Charging { pct, plugged },
+                    if plugged { "Charging" } else { "On battery" },
+                    if plugged {
+                        "Power adapter connected"
+                    } else {
+                        "Power adapter disconnected"
+                    },
+                    &cfg,
+                ),
+                SysEvent::LowBattery(pct) => self.sm.show_peek(
+                    PeekKind::LowBattery(pct),
+                    "Low battery",
+                    format!("{pct}% remaining — plug in soon"),
+                    &cfg,
+                ),
+                SysEvent::FullyCharged => self.sm.show_peek(
+                    PeekKind::Charging {
+                        pct: 100,
+                        plugged: true,
+                    },
+                    "Fully charged",
+                    "You can unplug the charger",
+                    &cfg,
+                ),
+                SysEvent::CapsLock(_) => {}
+            }
         }
-    }
     }
 
     fn on_slow_timer(&mut self) {
@@ -1988,7 +2274,8 @@ impl WindowInner {
         let cfg = self.cfg.clone();
         self.check_fullscreen();
         if self.slow_ticks.is_multiple_of(5) {
-            let quiet = unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == windows::Win32::UI::Shell::QUNS_QUIET_TIME);
+            let quiet = unsafe { SHQueryUserNotificationState() }
+                .is_ok_and(|s| s == windows::Win32::UI::Shell::QUNS_QUIET_TIME);
             crate::state::FOCUS_ASSIST.store(quiet, std::sync::atomic::Ordering::Relaxed);
         }
         if self.slow_ticks == 1 {
@@ -2009,7 +2296,12 @@ impl WindowInner {
             if let Some(name) = self.audio.refresh_device() {
                 let hp = looks_like_headphones(&name);
                 if cfg.hud_enabled {
-                    self.sm.show_peek(PeekKind::AudioDevice(hp), if hp { "Headphones" } else { "Audio output" }, name, &cfg);
+                    self.sm.show_peek(
+                        PeekKind::AudioDevice(hp),
+                        if hp { "Headphones" } else { "Audio output" },
+                        name,
+                        &cfg,
+                    );
                 }
                 let (v, m) = self.audio.get_master_volume();
                 self.master_vol = v;
@@ -2017,7 +2309,20 @@ impl WindowInner {
             }
             let sensors = sensors_in_use();
             if sensors != self.sensors {
-                for (now, was, cap, label) in [(sensors.mic, self.sensors.mic, "microphone", "Microphone in use"), (sensors.camera, self.sensors.camera, "webcam", "Camera in use")] {
+                for (now, was, cap, label) in [
+                    (
+                        sensors.mic,
+                        self.sensors.mic,
+                        "microphone",
+                        "Microphone in use",
+                    ),
+                    (
+                        sensors.camera,
+                        self.sensors.camera,
+                        "webcam",
+                        "Camera in use",
+                    ),
+                ] {
                     if now && !was && self.cfg.device_alerts {
                         if let Some(app) = crate::modules::privacy::capability_app(cap) {
                             let cfg = self.cfg.clone();
@@ -2031,7 +2336,15 @@ impl WindowInner {
         }
         if self.visible && self.slow_ticks.is_multiple_of(5) && !self.foreground_is_fullscreen() {
             unsafe {
-                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
             }
         }
         if self.sm.state == NotchState::Collapsed && !self.missed.is_empty() {
@@ -2040,7 +2353,10 @@ impl WindowInner {
         self.water.roll_day();
         let mut chime = false;
         if self.water.should_remind() {
-            let sub = format!("{} of {} ml today", self.water.state.taken_ml, self.water.state.goal_ml);
+            let sub = format!(
+                "{} of {} ml today",
+                self.water.state.taken_ml, self.water.state.goal_ml
+            );
             self.important_peek(PeekKind::Water, "Time to drink".into(), sub);
             self.water.snooze(45);
             chime = true;
@@ -2060,7 +2376,11 @@ impl WindowInner {
             chime = true;
         }
         if self.quick.tick() {
-            let sub = if self.quick.label == "Timer" { command::fmt_words(self.quick.total_secs) } else { self.quick.label.clone() };
+            let sub = if self.quick.label == "Timer" {
+                command::fmt_words(self.quick.total_secs)
+            } else {
+                self.quick.label.clone()
+            };
             self.important_peek(PeekKind::Timer, "Timer done".into(), sub);
             chime = true;
         }
@@ -2070,15 +2390,26 @@ impl WindowInner {
         self.poll_system_events();
         // Idle: hand cold pages back to the OS so the working set stays small.
         // Pages fault back in on demand, so this is invisible to the user.
-        if self.slow_ticks.is_multiple_of(20) && matches!(self.sm.state, NotchState::Collapsed | NotchState::Hidden) {
+        if self.slow_ticks.is_multiple_of(20)
+            && matches!(self.sm.state, NotchState::Collapsed | NotchState::Hidden)
+        {
             unsafe {
-                let _ = windows::Win32::System::Threading::SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+                let _ = windows::Win32::System::Threading::SetProcessWorkingSetSize(
+                    GetCurrentProcess(),
+                    usize::MAX,
+                    usize::MAX,
+                );
             }
         }
-        if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD && self.slow_ticks.is_multiple_of(2) {
+        if self.sm.state == NotchState::Expanded
+            && self.sm.active_tab == ExpandedTab::HUD
+            && self.slow_ticks.is_multiple_of(2)
+        {
             self.app_sessions = self.audio.list_app_sessions();
         }
-        let has_live = self.media_snap.is_playing || live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running;
+        let has_live = self.media_snap.is_playing
+            || live_timer(&self.timer, &self.quick).is_some()
+            || self.stopwatch.running;
         self.sm.update_mascot_idle(&cfg, has_live);
         self.drain_lyrics();
         self.update_live_width();
@@ -2095,9 +2426,13 @@ impl WindowInner {
         if changed {
             self.master_vol = v;
             self.master_muted = m;
-            if self.cfg.hud_enabled && Instant::now() >= self.vol_suppress_until && self.sm.state != NotchState::Expanded {
+            if self.cfg.hud_enabled
+                && Instant::now() >= self.vol_suppress_until
+                && self.sm.state != NotchState::Expanded
+            {
                 let cfg = self.cfg.clone();
-                self.sm.show_peek(PeekKind::Volume { level: v, muted: m }, "Volume", "", &cfg);
+                self.sm
+                    .show_peek(PeekKind::Volume { level: v, muted: m }, "Volume", "", &cfg);
             }
         }
         // Keep the Music tab's app-volume slider in step with Spotify's own volume.
@@ -2115,7 +2450,8 @@ impl WindowInner {
                         if !self.spotify_synced {
                             // Spotify's own slider is the master now: leave its mixer entry at full.
                             self.spotify_synced = true;
-                            self.audio.set_source_volume(&self.media_snap.source_app_id, 1.0);
+                            self.audio
+                                .set_source_volume(&self.media_snap.source_app_id, 1.0);
                         }
                         Some((v, mixer.map(|m| m.1).unwrap_or(false)))
                     }
@@ -2124,7 +2460,9 @@ impl WindowInner {
             } else {
                 mixer
             };
-            if now.map(|v| ((v.0 * 100.0) as i32, v.1)) != self.src_vol.map(|v| ((v.0 * 100.0) as i32, v.1)) {
+            if now.map(|v| ((v.0 * 100.0) as i32, v.1))
+                != self.src_vol.map(|v| ((v.0 * 100.0) as i32, v.1))
+            {
                 self.src_vol = now;
                 src_changed = true;
             }
@@ -2132,7 +2470,8 @@ impl WindowInner {
         let caps = self.sys_events.poll_fast();
         if let Some(SysEvent::CapsLock(on)) = caps {
             let cfg = self.cfg.clone();
-            self.sm.show_peek(PeekKind::CapsLock(on), "Caps Lock", "", &cfg);
+            self.sm
+                .show_peek(PeekKind::CapsLock(on), "Caps Lock", "", &cfg);
         }
         if changed || caps.is_some() || src_changed {
             self.tick();
@@ -2152,10 +2491,21 @@ impl WindowInner {
         let cfg = self.cfg.clone();
         for m in msgs.into_iter().rev().take(1) {
             match m {
-                LiveMsg::Notify { title, sub } => self.sm.show_peek(PeekKind::Notice, title, sub, &cfg),
+                LiveMsg::Notify { title, sub } => {
+                    self.sm.show_peek(PeekKind::Notice, title, sub, &cfg)
+                }
                 LiveMsg::Progress { pct, label } => {
-                    let sub = if label.is_empty() { format!("{pct}%") } else { format!("{pct}% · {label}") };
-                    self.sm.show_peek(PeekKind::Download, if pct >= 100 { "Done" } else { "In progress" }, sub, &cfg);
+                    let sub = if label.is_empty() {
+                        format!("{pct}%")
+                    } else {
+                        format!("{pct}% · {label}")
+                    };
+                    self.sm.show_peek(
+                        PeekKind::Download,
+                        if pct >= 100 { "Done" } else { "In progress" },
+                        sub,
+                        &cfg,
+                    );
                 }
             }
         }
@@ -2170,17 +2520,25 @@ impl WindowInner {
         if done.is_empty() || !self.cfg.download_alerts {
             return;
         }
-        let paths: Vec<String> = done.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let paths: Vec<String> = done
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
         self.shelf.add_paths(&paths);
         let name = done
             .last()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let subtitle = if done.len() > 1 { format!("{name} and {} more", done.len() - 1) } else { name };
+        let subtitle = if done.len() > 1 {
+            format!("{name} and {} more", done.len() - 1)
+        } else {
+            name
+        };
         self.last_download = paths.last().cloned();
         let cfg = self.cfg.clone();
-        self.sm.show_peek(PeekKind::Download, "Download complete", subtitle, &cfg);
+        self.sm
+            .show_peek(PeekKind::Download, "Download complete", subtitle, &cfg);
         self.tick();
         if self.visible {
             self.paint();
@@ -2195,7 +2553,12 @@ impl WindowInner {
             if w.update_announced != v {
                 w.update_announced = v.clone();
                 let cfg = w.cfg.clone();
-                w.sm.show_peek(PeekKind::Download, "Update available", format!("Islet v{v} · open Settings to install"), &cfg);
+                w.sm.show_peek(
+                    PeekKind::Download,
+                    "Update available",
+                    format!("Islet v{v} · open Settings to install"),
+                    &cfg,
+                );
             }
         }
         if w.visible {
@@ -2234,7 +2597,10 @@ impl WindowInner {
         let kind = match ev {
             DeviceEvent::Usb { connected, .. } => PeekKind::Usb(*connected),
             DeviceEvent::Bluetooth { connected, .. } => PeekKind::Bluetooth(*connected),
-            DeviceEvent::Network { kind, up, .. } => PeekKind::Network { kind: *kind, up: *up },
+            DeviceEvent::Network { kind, up, .. } => PeekKind::Network {
+                kind: *kind,
+                up: *up,
+            },
         };
         let (title, subtitle) = ev.text();
         let cfg = self.cfg.clone();
@@ -2256,9 +2622,16 @@ impl WindowInner {
         } else {
             self.bright_state.supported = st.supported;
         }
-        if self.bright_seen && moved && external && st.supported && self.cfg.hud_enabled && self.sm.state != NotchState::Expanded {
+        if self.bright_seen
+            && moved
+            && external
+            && st.supported
+            && self.cfg.hud_enabled
+            && self.sm.state != NotchState::Expanded
+        {
             let cfg = self.cfg.clone();
-            self.sm.show_peek(PeekKind::Brightness(st.level), "Brightness", "", &cfg);
+            self.sm
+                .show_peek(PeekKind::Brightness(st.level), "Brightness", "", &cfg);
             self.tick();
         }
         self.bright_seen = true;
@@ -2301,7 +2674,10 @@ impl WindowInner {
             }
             '\u{16}' => {
                 if let Some(t) = read_clipboard_text(hwnd) {
-                    let clean: String = t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                    let clean: String = t
+                        .chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect();
                     if let Some(s) = self.active_input_mut() {
                         s.push_str(clean.trim_end());
                     }
@@ -2359,9 +2735,24 @@ impl WindowInner {
             let _ = AppendMenuW(menu, MF_STRING, IDM_TOGGLE, w!("Open / close\tCtrl+Alt+N"));
             let _ = AppendMenuW(menu, MF_STRING, IDM_SETTINGS, w!("Settings"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING | check(self.sm.manual_hidden), IDM_HIDE, w!("Hide Islet\tCtrl+Alt+D"));
-            let _ = AppendMenuW(menu, MF_STRING | check(self.autostart), IDM_AUTOSTART, w!("Start with Windows"));
-            let _ = AppendMenuW(menu, MF_STRING | check(self.cfg.exclude_from_capture), IDM_PRIVACY, w!("Hide from screen capture"));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING | check(self.sm.manual_hidden),
+                IDM_HIDE,
+                w!("Hide Islet\tCtrl+Alt+D"),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING | check(self.autostart),
+                IDM_AUTOSTART,
+                w!("Start with Windows"),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING | check(self.cfg.exclude_from_capture),
+                IDM_PRIVACY,
+                w!("Hide from screen capture"),
+            );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, w!("Quit Islet"));
             let mut pt = POINT::default();
@@ -2381,7 +2772,12 @@ impl WindowInner {
             let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
             let _ = DestroyMenu(menu);
             if cmd.0 != 0 {
-                let _ = PostMessageW(Some(self.hwnd), WM_COMMAND, WPARAM(cmd.0 as usize), LPARAM(0));
+                let _ = PostMessageW(
+                    Some(self.hwnd),
+                    WM_COMMAND,
+                    WPARAM(cmd.0 as usize),
+                    LPARAM(0),
+                );
             }
         }
     }
@@ -2434,7 +2830,12 @@ fn primary_monitor_rect() -> RECT {
             return mi.rcMonitor;
         }
     }
-    RECT { left: 0, top: 0, right: 1920, bottom: 1080 }
+    RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    }
 }
 
 /// Builds the tray/window icon at runtime: a white pill with two "eyes".
@@ -2442,7 +2843,10 @@ fn make_notch_icon() -> HICON {
     // The app icon linked into the exe (assets/icon.res); the drawn pill below is the fallback.
     unsafe {
         if let Ok(h) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) {
-            if let Ok(icon) = windows::Win32::UI::WindowsAndMessaging::LoadIconW(Some(h.into()), windows::core::PCWSTR(std::ptr::dangling::<u16>())) {
+            if let Ok(icon) = windows::Win32::UI::WindowsAndMessaging::LoadIconW(
+                Some(h.into()),
+                windows::core::PCWSTR(std::ptr::dangling::<u16>()),
+            ) {
                 return icon;
             }
         }
@@ -2515,10 +2919,19 @@ fn play_chime() {
 fn is_autostart_enabled() -> bool {
     unsafe {
         let mut key = Default::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), Some(0), KEY_READ, &mut key).is_err() {
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            Some(0),
+            KEY_READ,
+            &mut key,
+        )
+        .is_err()
+        {
             return false;
         }
-        let ok = RegQueryValueExW(key, w!("Islet"), None, None, None, None).is_ok() || RegQueryValueExW(key, w!("Notch"), None, None, None, None).is_ok();
+        let ok = RegQueryValueExW(key, w!("Islet"), None, None, None, None).is_ok()
+            || RegQueryValueExW(key, w!("Notch"), None, None, None, None).is_ok();
         let _ = RegCloseKey(key);
         ok
     }
@@ -2528,7 +2941,15 @@ fn toggle_autostart() {
     let enabled = is_autostart_enabled();
     unsafe {
         let mut key = Default::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), Some(0), KEY_READ | KEY_WRITE, &mut key).is_err() {
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            Some(0),
+            KEY_READ | KEY_WRITE,
+            &mut key,
+        )
+        .is_err()
+        {
             return;
         }
         if enabled {
@@ -2691,14 +3112,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
         }
         WM_SETCURSOR => {
-            let cur = if w.hits.over_interactive() { IDC_HAND } else { IDC_ARROW };
+            let cur = if w.hits.over_interactive() {
+                IDC_HAND
+            } else {
+                IDC_ARROW
+            };
             if let Ok(c) = LoadCursorW(None, cur) {
                 SetCursor(Some(c));
             }
             LRESULT(1)
         }
-        WM_MOUSEACTIVATE => LRESULT(if w.focused_input.is_some() { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),
-        WM_ACTIVATE if (wparam.0 & 0xFFFF) == (WA_INACTIVE as usize) && w.focused_input.is_some() => {
+        WM_MOUSEACTIVATE => LRESULT(if w.focused_input.is_some() {
+            MA_ACTIVATE
+        } else {
+            MA_NOACTIVATE
+        } as isize),
+        WM_ACTIVATE
+            if (wparam.0 & 0xFFFF) == (WA_INACTIVE as usize) && w.focused_input.is_some() =>
+        {
             w.set_smart_focus(None);
             LRESULT(0)
         }
@@ -2802,7 +3233,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 w.paint();
             } else if let Some(UiAction::OpenShelfItem(i)) = w.hits.hit_test(px, py) {
                 w.shelf_press = Some((px, py, i));
-            } else if let (Some(UiAction::SelectTab(t)), true) = (w.hits.hit_test(px, py), w.hits.header.map(|r| r.contains(px, py)).unwrap_or(false)) {
+            } else if let (Some(UiAction::SelectTab(t)), true) = (
+                w.hits.hit_test(px, py),
+                w.hits.header.map(|r| r.contains(px, py)).unwrap_or(false),
+            ) {
                 if t != ExpandedTab::Settings {
                     w.tab_press = Some((t, px, false));
                     SetCapture(hwnd);
@@ -2881,28 +3315,61 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let cur = tabs.iter().position(|t| *t == w.sm.active_tab).unwrap_or(0) as i32;
                 let next = (cur - step).rem_euclid(tabs.len() as i32) as usize;
                 w.handle_action(UiAction::SelectTab(tabs[next]));
-            } else if let Some((_, kind, id)) = w.hits.slider_at(px, py).filter(|(_, k, _)| *k != SLIDER_SEEK) {
+            } else if let Some((_, kind, id)) = w
+                .hits
+                .slider_at(px, py)
+                .filter(|(_, k, _)| *k != SLIDER_SEEK)
+            {
                 let cur = match kind {
                     SLIDER_VOLUME => w.master_vol,
                     SLIDER_BRIGHTNESS => w.bright_state.level,
                     SLIDER_SRC => w.src_vol.map(|v| v.0).unwrap_or(0.5),
                     SLIDER_DC_IN => w.discord.snapshot().input_vol / 100.0,
                     SLIDER_DC_OUT => w.discord.snapshot().output_vol / 200.0,
-                    SLIDER_DC_USER => w.discord.snapshot().users.get(id as usize).map(|u| u.volume / 200.0).unwrap_or(0.5),
-                    _ => w.app_sessions.iter().find(|s| s.pid == id).map(|s| s.volume).unwrap_or(0.5),
+                    SLIDER_DC_USER => w
+                        .discord
+                        .snapshot()
+                        .users
+                        .get(id as usize)
+                        .map(|u| u.volume / 200.0)
+                        .unwrap_or(0.5),
+                    _ => w
+                        .app_sessions
+                        .iter()
+                        .find(|s| s.pid == id)
+                        .map(|s| s.volume)
+                        .unwrap_or(0.5),
                 };
                 w.apply_slider(kind, id, cur + step as f32 * 0.04, true);
                 w.paint();
-            } else if w.hits.scroll_area2.map(|r| r.contains(px, py)).unwrap_or(false) {
+            } else if w
+                .hits
+                .scroll_area2
+                .map(|r| r.contains(px, py))
+                .unwrap_or(false)
+            {
                 let max = w.hits.scroll_max2;
                 // Clamp first: a stale offset past the end would eat wheel notches.
                 let cur = w.scroll2.min(max);
-                w.scroll2 = if step > 0 { cur.saturating_sub(1) } else { (cur + 1).min(max) };
+                w.scroll2 = if step > 0 {
+                    cur.saturating_sub(1)
+                } else {
+                    (cur + 1).min(max)
+                };
                 w.paint();
-            } else if w.hits.scroll_area.map(|r| r.contains(px, py)).unwrap_or(false) {
+            } else if w
+                .hits
+                .scroll_area
+                .map(|r| r.contains(px, py))
+                .unwrap_or(false)
+            {
                 let max = w.hits.scroll_max;
                 let cur = w.scroll.min(max);
-                w.scroll = if step > 0 { cur.saturating_sub(1) } else { (cur + 1).min(max) };
+                w.scroll = if step > 0 {
+                    cur.saturating_sub(1)
+                } else {
+                    (cur + 1).min(max)
+                };
                 w.paint();
             }
             LRESULT(0)
@@ -2991,13 +3458,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
                 // A queued frame can be lost (e.g. dropped by the borrow guard during a
                 // modal menu loop); don't let a stale flag stall the animation.
-                TIMER_ANIM_ID if !w.frame_pending || w.frame_posted_at.elapsed() > Duration::from_millis(100) => {
+                TIMER_ANIM_ID
+                    if !w.frame_pending
+                        || w.frame_posted_at.elapsed() > Duration::from_millis(100) =>
+                {
                     w.frame_pending = false;
                     w.tick();
                 }
                 TIMER_SLOW_ID => w.on_slow_timer(),
                 TIMER_FAST_ID => w.on_fast_timer(),
-                TIMER_AMBIENT_ID if w.visible && !w.anim_active && (!w.ambient_chain || w.ambient_posted.elapsed() > Duration::from_millis(100)) => w.ambient_frame(),
+                TIMER_AMBIENT_ID
+                    if w.visible
+                        && !w.anim_active
+                        && (!w.ambient_chain
+                            || w.ambient_posted.elapsed() > Duration::from_millis(100)) =>
+                {
+                    w.ambient_frame()
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -3125,4 +3602,3 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
-

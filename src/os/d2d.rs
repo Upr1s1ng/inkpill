@@ -11,17 +11,18 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1GradientStopCollection, ID2D1HwndRenderTarget, ID2D1LinearGradientBrush,
-    ID2D1PathGeometry, ID2D1RadialGradientBrush, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
-    D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
-    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1GradientStopCollection,
+    ID2D1HwndRenderTarget, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RadialGradientBrush,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_BRUSH_PROPERTIES,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
     D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_PRESENT_OPTIONS_NONE, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1StrokeStyle,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -203,7 +204,10 @@ impl D2dRenderer {
         let font_tiny = mk(text_family, 10.0, DWRITE_FONT_WEIGHT_NORMAL)?;
         let font_semibold = mk(text_family, 11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let font_lyric = mk(text_family, 14.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
-        let font_lyric_alt = [mk(text_family, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?, mk(text_family, 16.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?];
+        let font_lyric_alt = [
+            mk(text_family, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+            mk(text_family, 16.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+        ];
         let font_title = mk(display_family, 16.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let font_hero = mk(display_family, 30.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
         let font_mono = mk("Consolas", 12.5, DWRITE_FONT_WEIGHT_BOLD)?;
@@ -388,9 +392,22 @@ impl D2dRenderer {
     }
 
     /// Cached two-stop gradient collection for the pair of colours.
-    fn stop_collection(&self, c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) -> windows::core::Result<ID2D1GradientStopCollection> {
+    fn stop_collection(
+        &self,
+        c0: D2D1_COLOR_F,
+        c1: D2D1_COLOR_F,
+    ) -> windows::core::Result<ID2D1GradientStopCollection> {
         let (c0, c1) = (crate::ui::theme::themed(c0), crate::ui::theme::themed(c1));
-        let key = [c0.r.to_bits(), c0.g.to_bits(), c0.b.to_bits(), c0.a.to_bits(), c1.r.to_bits(), c1.g.to_bits(), c1.b.to_bits(), c1.a.to_bits()];
+        let key = [
+            c0.r.to_bits(),
+            c0.g.to_bits(),
+            c0.b.to_bits(),
+            c0.a.to_bits(),
+            c1.r.to_bits(),
+            c1.g.to_bits(),
+            c1.b.to_bits(),
+            c1.a.to_bits(),
+        ];
         let mut map = self.stops.borrow_mut();
         if let Some(c) = map.get(&key) {
             return Ok(c.clone());
@@ -398,8 +415,23 @@ impl D2dRenderer {
         if map.len() >= 384 {
             map.clear();
         }
-        let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: c0 }, D2D1_GRADIENT_STOP { position: 1.0, color: c1 }];
-        let coll = unsafe { self.target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)? };
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: c0,
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: c1,
+            },
+        ];
+        let coll = unsafe {
+            self.target.CreateGradientStopCollection(
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?
+        };
         map.insert(key, coll.clone());
         Ok(coll)
     }
@@ -514,31 +546,67 @@ impl D2dRenderer {
     }
 
     /// Rounded rect filled with a top-to-bottom gradient.
-    pub fn fill_round_rect_v(&self, x: f32, y: f32, w: f32, h: f32, r: f32, top: D2D1_COLOR_F, bottom: D2D1_COLOR_F) {
+    pub fn fill_round_rect_v(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        top: D2D1_COLOR_F,
+        bottom: D2D1_COLOR_F,
+    ) {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
         if let Ok(b) = self.linear_gradient(y, y + h, top, bottom) {
             let r = r.min(w * 0.5).min(h * 0.5);
-            let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, w, h), radiusX: r, radiusY: r };
+            let rr = D2D1_ROUNDED_RECT {
+                rect: rect(x, y, w, h),
+                radiusX: r,
+                radiusY: r,
+            };
             unsafe { self.target.FillRoundedRectangle(&rr, &b) };
         }
     }
 
     /// Rounded rect filled with a diagonal (top-left to bottom-right) gradient.
-    pub fn fill_round_rect_diag(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c0: D2D1_COLOR_F, c1: D2D1_COLOR_F) {
+    pub fn fill_round_rect_diag(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        c0: D2D1_COLOR_F,
+        c1: D2D1_COLOR_F,
+    ) {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
         if let Ok(b) = self.linear_gradient_xy((x, y), (x + w, y + h), c0, c1) {
             let r = r.min(w * 0.5).min(h * 0.5);
-            let rr = D2D1_ROUNDED_RECT { rect: rect(x, y, w, h), radiusX: r, radiusY: r };
+            let rr = D2D1_ROUNDED_RECT {
+                rect: rect(x, y, w, h),
+                radiusX: r,
+                radiusY: r,
+            };
             unsafe { self.target.FillRoundedRectangle(&rr, &b) };
         }
     }
 
     /// Hairline border whose colour fades top to bottom (a lit glass edge).
-    pub fn draw_round_rect_v(&self, x: f32, y: f32, w: f32, h: f32, r: f32, top: D2D1_COLOR_F, bottom: D2D1_COLOR_F, stroke: f32) {
+    pub fn draw_round_rect_v(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        top: D2D1_COLOR_F,
+        bottom: D2D1_COLOR_F,
+        stroke: f32,
+    ) {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
@@ -558,7 +626,10 @@ impl D2dRenderer {
     pub fn push_clip_aliased(&self, x: f32, y: f32, w: f32, h: f32) {
         let r = rect(x, y, w.max(1.0), h.max(1.0));
         unsafe {
-            self.target.PushAxisAlignedClip(&r, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED);
+            self.target.PushAxisAlignedClip(
+                &r,
+                windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED,
+            );
         }
     }
 
@@ -603,20 +674,34 @@ impl D2dRenderer {
     /// Translates subsequent drawing (used for slide-in content transitions).
     /// Uniform scale about (cx, cy); reset with `set_offset(0.0, 0.0)`.
     pub fn set_scale_around(&self, s: f32, cx: f32, cy: f32) {
-        let m = Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: cx * (1.0 - s), M32: cy * (1.0 - s) };
+        let m = Matrix3x2 {
+            M11: s,
+            M12: 0.0,
+            M21: 0.0,
+            M22: s,
+            M31: cx * (1.0 - s),
+            M32: cy * (1.0 - s),
+        };
         unsafe { self.target.SetTransform(&m) };
     }
 
     pub fn set_offset(&self, dx: f32, dy: f32) {
         unsafe {
-            self.target
-                .SetTransform(&Matrix3x2::translation(dx, dy));
+            self.target.SetTransform(&Matrix3x2::translation(dx, dy));
         }
     }
 
     /// Builds the top-edge notch outline: inverted "ears" at the top corners
     /// flowing into rounded bottom corners.
-    fn top_edge_path(&self, x: f32, y: f32, w: f32, h: f32, bottom_r: f32, ear_r: f32) -> Option<ID2D1PathGeometry> {
+    fn top_edge_path(
+        &self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        bottom_r: f32,
+        ear_r: f32,
+    ) -> Option<ID2D1PathGeometry> {
         let path: ID2D1PathGeometry = unsafe { self.factory.CreatePathGeometry() }.ok()?;
         let sink = unsafe { path.Open() }.ok()?;
         let ear = ear_r.min(h * 0.45).max(2.0);
@@ -655,12 +740,21 @@ impl D2dRenderer {
     }
 
     /// Radial glow painted only inside a rounded rectangle (pill style counterpart of `glow_in_notch`).
-    pub fn glow_in_round_rect(&self, rr: (f32, f32, f32, f32, f32), glow: (f32, f32, f32, f32), color: D2D1_COLOR_F) {
+    pub fn glow_in_round_rect(
+        &self,
+        rr: (f32, f32, f32, f32, f32),
+        glow: (f32, f32, f32, f32),
+        color: D2D1_COLOR_F,
+    ) {
         let (x, y, w, h, r) = rr;
         let mut clear = color;
         clear.a = 0.0;
         if let Ok(b) = self.radial_gradient(glow.0, glow.1, glow.2, glow.3, color, clear) {
-            let shape = D2D1_ROUNDED_RECT { rect: rect(x, y, w, h), radiusX: r, radiusY: r };
+            let shape = D2D1_ROUNDED_RECT {
+                rect: rect(x, y, w, h),
+                radiusX: r,
+                radiusY: r,
+            };
             unsafe { self.target.FillRoundedRectangle(&shape, &b) };
         }
     }
@@ -863,6 +957,7 @@ impl D2dRenderer {
         fmt: &IDWriteTextFormat,
         align: u8,
     ) {
+        let text = crate::i18n::tr(text);
         if text.is_empty() || w <= 1.0 {
             return;
         }
@@ -889,6 +984,7 @@ impl D2dRenderer {
 
     /// Measures the natural (untrimmed) width of a single line of text in DIPs.
     pub fn measure_text(&self, text: &str, fmt: &IDWriteTextFormat) -> f32 {
+        let text = crate::i18n::tr(text);
         if text.is_empty() {
             return 0.0;
         }

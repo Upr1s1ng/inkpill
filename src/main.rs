@@ -1,7 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#![allow(clippy::too_many_arguments, clippy::upper_case_acronyms, clippy::type_complexity)]
+#![allow(
+    clippy::too_many_arguments,
+    clippy::upper_case_acronyms,
+    clippy::type_complexity
+)]
 
 mod config;
+mod i18n;
 mod json_mini;
 mod log;
 mod modules;
@@ -17,13 +22,23 @@ fn install_panic_hook() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let path = config::app_data_dir().join("crash.log");
-        let big = std::fs::metadata(&path).map(|m| m.len() > 64 * 1024).unwrap_or(false);
+        let big = std::fs::metadata(&path)
+            .map(|m| m.len() > 64 * 1024)
+            .unwrap_or(false);
         let thread = std::thread::current();
-        let line = format!("[v{}] thread '{}': {info}\n", env!("CARGO_PKG_VERSION"), thread.name().unwrap_or("?"));
+        let line = format!(
+            "[v{}] thread '{}': {info}\n",
+            env!("CARGO_PKG_VERSION"),
+            thread.name().unwrap_or("?")
+        );
         use std::io::Write;
         let mut opts = std::fs::OpenOptions::new();
         opts.create(true);
-        if big { opts.write(true).truncate(true); } else { opts.append(true); }
+        if big {
+            opts.write(true).truncate(true);
+        } else {
+            opts.append(true);
+        }
         if let Ok(mut f) = opts.open(&path) {
             let _ = f.write_all(line.as_bytes());
         }
@@ -43,7 +58,10 @@ fn main() {
         std::process::exit(if ok { 0 } else { 1 });
     }
     if let Some(i) = args.iter().position(|a| a == "--snapshot") {
-        let dir = args.get(i + 1).cloned().unwrap_or_else(|| "snapshots".into());
+        let dir = args
+            .get(i + 1)
+            .cloned()
+            .unwrap_or_else(|| "snapshots".into());
         if let Err(err) = snapshot::run(&dir) {
             eprintln!("snapshot failed: {err:?}");
         }
