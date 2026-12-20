@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn english_is_identity_and_unknown_falls_back() {
         for (en, _) in TABLE {
-            assert_eq!(lookup(en, 1).is_empty(), false);
+            assert!(!lookup(en, 1).is_empty());
         }
         assert_eq!(lookup("Zzz not a string", 3), "Zzz not a string");
     }

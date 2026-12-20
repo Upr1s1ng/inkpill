@@ -383,6 +383,13 @@ pub fn next_version(title: String, artist: String, album: String, duration_secs:
     fetch_lyrics_async(title, artist, album, duration_secs, tx);
 }
 
+/// Spotify (free tier) reports ads as a session too; never look lyrics up for them.
+pub fn is_ad(title: &str, artist: &str) -> bool {
+    let t = title.trim().to_ascii_lowercase();
+    let a = artist.trim().to_ascii_lowercase();
+    t == "advertisement" || t == "spotify" || (a == "spotify" && (t.is_empty() || t.contains("ad")))
+}
+
 pub fn fetch_lyrics_async(
     title: String,
     artist: String,
@@ -391,7 +398,7 @@ pub fn fetch_lyrics_async(
     tx: Sender<LyricsResult>,
 ) {
     let key = format!("{title}|{artist}|{album}");
-    if title.is_empty() {
+    if title.is_empty() || is_ad(&title, &artist) {
         return;
     }
     std::thread::spawn(move || {
@@ -723,5 +730,12 @@ mod override_tests {
     fn names_are_filesystem_safe() {
         assert_eq!(override_file_name("AC/DC", "Back In Black"), "ACDC - Back In Black.lrc");
         assert_eq!(override_file_name(" A ", "What?"), "A - What.lrc");
+    }
+
+    #[test]
+    fn ads_are_skipped() {
+        assert!(crate::modules::lyrics::is_ad("Advertisement", "Spotify"));
+        assert!(crate::modules::lyrics::is_ad("Spotify", ""));
+        assert!(!crate::modules::lyrics::is_ad("Wagwan", "Central Cee"));
     }
 }

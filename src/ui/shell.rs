@@ -1704,78 +1704,78 @@ fn draw_lyric_ticker(
     let ink = data.accent_text(0.32);
     // The island is resized to fit the line, so centre it; the box is never narrower than the
     // text, which keeps it from being ellipsised while the width is still catching up.
+    // One row of text; `lit` = sung pixels (karaoke) when given.
+    let row = |text: &str, bx: f32, ry: f32, bw: f32, rh: f32, col: D2D1_COLOR_F, lit: Option<f32>| {
+        let font = d2d.lyric_font();
+        match lit {
+            Some(px) => {
+                let tw = d2d.measure_text(text, font);
+                d2d.draw_text(text, bx, ry, bw, rh, with_alpha(col, col.a * 0.42), font, 1);
+                let left = bx + (bw - tw) * 0.5;
+                d2d.push_clip(left - 2.0, ry, px + 2.0, rh);
+                d2d.draw_text(text, bx, ry, bw, rh, col, font, 1);
+                d2d.pop_clip();
+            }
+            None => d2d.draw_text(text, bx, ry, bw, rh, col, font, 1),
+        }
+    };
     let draw_line = |full: &str, dy: f32, col: D2D1_COLOR_F, lit: Option<f32>| {
+        let font = d2d.lyric_font();
         let (text, second) = split(full);
         let text = text.as_str();
         if let Some(s2) = second {
             let hh = h * 0.5;
-            let tw1 = d2d
-                .measure_text(text, d2d.lyric_font())
-                .max(d2d.measure_text(&s2, d2d.lyric_font()));
-            let bw = (tw1 + 6.0).max(w);
+            let (w1, w2) = (d2d.measure_text(text, font), d2d.measure_text(&s2, font));
+            let bw = (w1.max(w2) + 6.0).max(w);
             let bx = x + (w - bw) * 0.5;
-            d2d.draw_text(text, bx, y + dy, bw, hh + 2.0, col, d2d.lyric_font(), 1);
-            d2d.draw_text(
+            // `lit` is a fraction of the whole line here; spread it over both rows.
+            let sung = lit.map(|f| f * (w1 + w2));
+            row(text, bx, y + dy, bw, hh + 2.0, col, sung.map(|v| v.min(w1)));
+            row(
                 &s2,
                 bx,
                 y + dy + hh - 2.0,
                 bw,
                 hh + 2.0,
                 col,
-                d2d.lyric_font(),
-                1,
+                sung.map(|v| (v - w1).max(0.0)),
             );
             return;
         }
-        let tw0 = d2d.measure_text(text, d2d.lyric_font());
+        let tw0 = d2d.measure_text(text, font);
         let bw = (tw0 + 6.0).max(w);
         let bx = x + (w - bw) * 0.5;
-        match lit {
-            // Karaoke: the line is dim, and the sung part lights up behind a moving edge.
-            Some(px) => {
-                d2d.draw_text(
-                    text,
-                    bx,
-                    y + dy,
-                    bw,
-                    h,
-                    with_alpha(col, col.a * 0.42),
-                    d2d.lyric_font(),
-                    1,
-                );
-                let left = bx + (bw - tw0) * 0.5;
-                d2d.push_clip(left - 2.0, y, px + 2.0, h);
-                d2d.draw_text(text, bx, y + dy, bw, h, col, d2d.lyric_font(), 1);
-                d2d.pop_clip();
-            }
-            None => d2d.draw_text(text, bx, y + dy, bw, h, col, d2d.lyric_font(), 1),
-        }
+        row(text, bx, y + dy, bw, h, col, lit);
     };
     d2d.push_clip(x, y, w, h);
     if e < 1.0 && idx > 0 {
         draw_line(
             &text_of(idx - 1),
             -travel * e,
-            with_alpha(ink, 1.0 - e),
+            with_alpha(ink, (1.0 - e * 2.0).max(0.0)),
             None,
         );
     }
-    let a = if idx > 0 { e } else { 1.0 };
+    let a = if idx > 0 { ((e - 0.2) / 0.8).clamp(0.0, 1.0) } else { 1.0 };
     let cur = &text_of(idx);
     let span = lines
         .get(idx + 1)
         .map(|l| l.time_secs - lines[idx].time_secs)
         .unwrap_or(5.0);
     // Only real lyric text is "sung"; the title shown in a gap stays solid.
-    let cur_fit = split(cur).0;
-    let lit = (!lines[idx].text.trim().is_empty() && split(cur).1.is_none()).then(|| {
-        karaoke_px(
-            d2d,
-            &cur_fit,
-            d2d.lyric_font(),
-            pos - lines[idx].time_secs,
-            span,
-        )
+    // Karaoke runs over the whole line (both rows when it wraps), as a fraction of its width.
+    let lit = (!lines[idx].text.trim().is_empty()).then(|| {
+        let font = d2d.lyric_font();
+        let full = fit_text(d2d, cur, font, f32::MAX);
+        let total = d2d.measure_text(&full, font).max(1.0);
+        let px = karaoke_px(d2d, &full, font, pos - lines[idx].time_secs, span);
+        let frac = (px / total).clamp(0.0, 1.0);
+        if split(cur).1.is_some() {
+            frac
+        } else {
+            let t1 = split(cur).0;
+            frac * d2d.measure_text(&t1, font)
+        }
     });
     draw_line(cur, travel * (1.0 - a), with_alpha(ink, a), lit);
     d2d.pop_clip();
