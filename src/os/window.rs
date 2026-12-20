@@ -224,6 +224,7 @@ struct WindowInner {
     clip_retries: u8,
     /// Volume of the app playing the media (refreshed while the Music tab is open).
     settings_page: u8,
+    settings_scroll: usize,
     src_vol: Option<(f32, bool)>,
     src_vol_hold: Instant,
     stats: crate::modules::sysstats::StatsSampler,
@@ -469,6 +470,7 @@ impl NotchWindow {
             ticker_idx: (None, None),
             clip_retries: 0,
             settings_page: 0,
+            settings_scroll: 0,
             src_vol: None,
             src_vol_hold: Instant::now(),
             stats: Default::default(),
@@ -1925,7 +1927,10 @@ impl WindowInner {
             UiAction::StopwatchToggle => self.stopwatch.toggle(),
             UiAction::StopwatchLap => self.stopwatch.lap(),
             UiAction::StopwatchReset => self.stopwatch.reset(),
-            UiAction::SettingsPage(i) => self.settings_page = i,
+            UiAction::SettingsPage(i) => {
+                self.settings_page = i;
+                self.settings_scroll = 0;
+            }
             UiAction::DiscordSetup => self.discord.open_setup(),
             UiAction::ToggleAutoUpdate => {
                 self.cfg.auto_update = !self.cfg.auto_update;
@@ -2223,6 +2228,62 @@ impl WindowInner {
             }
             UiAction::ToggleChimes => {
                 self.cfg.chimes_enabled = !self.cfg.chimes_enabled;
+                self.cfg.save();
+            }
+            UiAction::Adjust(knob, dir) => {
+                use crate::ui::shell::Knob;
+                let d = dir.signum() as i64;
+                let step = |v: i64, s: i64, lo: i64, hi: i64| (v + d * s).clamp(lo, hi);
+                match knob {
+                    Knob::HoverOpenDelay => {
+                        self.cfg.hover_expand_delay_ms =
+                            step(self.cfg.hover_expand_delay_ms as i64, 50, 0, 1500) as u64
+                    }
+                    Knob::HoverCloseDelay => {
+                        self.cfg.hover_collapse_delay_ms =
+                            step(self.cfg.hover_collapse_delay_ms as i64, 100, 0, 3000) as u64
+                    }
+                    Knob::TopMargin => {
+                        self.cfg.top_margin_px =
+                            step(self.cfg.top_margin_px as i64, 2, 0, 40) as f32;
+                        self.relayout();
+                    }
+                    Knob::MascotIdle => {
+                        self.cfg.mascot_idle_secs =
+                            step(self.cfg.mascot_idle_secs as i64, 10, 10, 600) as u64
+                    }
+                    Knob::WaterGoal => {
+                        let g = step(self.cfg.daily_goal_ml as i64, 250, 500, 6000) as u32;
+                        self.cfg.daily_goal_ml = g;
+                        self.water.state.goal_ml = g;
+                        self.water.save();
+                    }
+                    Knob::BottleSize => {
+                        self.cfg.bottle_size_ml =
+                            step(self.cfg.bottle_size_ml as i64, 50, 100, 2000) as u32
+                    }
+                    Knob::FocusMins => {
+                        self.cfg.pomodoro_focus_mins =
+                            step(self.cfg.pomodoro_focus_mins as i64, 5, 5, 180) as u32;
+                        self.timer.configure(
+                            self.cfg.pomodoro_focus_mins,
+                            self.cfg.pomodoro_short_break_mins,
+                        );
+                    }
+                    Knob::BreakMins => {
+                        self.cfg.pomodoro_short_break_mins =
+                            step(self.cfg.pomodoro_short_break_mins as i64, 1, 1, 60) as u32;
+                        self.timer.configure(
+                            self.cfg.pomodoro_focus_mins,
+                            self.cfg.pomodoro_short_break_mins,
+                        );
+                    }
+                    Knob::LyricOffset => {
+                        self.cfg.lyric_offset_ms =
+                            step(self.cfg.lyric_offset_ms as i64, 100, -5000, 5000) as i32;
+                        crate::modules::lyrics::set_lyric_lead_ms(self.cfg.lyric_offset_ms);
+                    }
+                }
                 self.cfg.save();
             }
             UiAction::SetWaterGoal(g) => {

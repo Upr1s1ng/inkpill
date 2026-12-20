@@ -306,6 +306,18 @@ impl AppConfig {
         if let Some(b) = map.get("media_peek").and_then(JsonVal::as_bool) {
             cfg.media_peek = b;
         }
+        if let Some(n) = map.get("top_margin_px").and_then(JsonVal::as_f64) {
+            cfg.top_margin_px = (n as f32).clamp(0.0, 40.0);
+        }
+        if let Some(n) = map.get("hover_expand_delay_ms").and_then(JsonVal::as_f64) {
+            cfg.hover_expand_delay_ms = n.clamp(0.0, 1500.0) as u64;
+        }
+        if let Some(n) = map.get("hover_collapse_delay_ms").and_then(JsonVal::as_f64) {
+            cfg.hover_collapse_delay_ms = n.clamp(0.0, 3000.0) as u64;
+        }
+        if let Some(n) = map.get("mascot_idle_secs").and_then(JsonVal::as_f64) {
+            cfg.mascot_idle_secs = n.clamp(5.0, 600.0) as u64;
+        }
         if let Some(n) = map.get("lyric_offset_ms").and_then(JsonVal::as_f64) {
             cfg.lyric_offset_ms = n as i32;
         }
@@ -443,6 +455,19 @@ impl AppConfig {
         );
         map.insert("hud_enabled".into(), JsonVal::Bool(self.hud_enabled));
         map.insert("media_peek".into(), JsonVal::Bool(self.media_peek));
+        map.insert("top_margin_px".into(), JsonVal::Num(self.top_margin_px as f64));
+        map.insert(
+            "hover_expand_delay_ms".into(),
+            JsonVal::Num(self.hover_expand_delay_ms as f64),
+        );
+        map.insert(
+            "hover_collapse_delay_ms".into(),
+            JsonVal::Num(self.hover_collapse_delay_ms as f64),
+        );
+        map.insert(
+            "mascot_idle_secs".into(),
+            JsonVal::Num(self.mascot_idle_secs as f64),
+        );
         map.insert(
             "download_alerts".into(),
             JsonVal::Bool(self.download_alerts),

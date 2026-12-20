@@ -165,6 +165,22 @@ pub enum UiAction {
     SetRomanize(u8),
     ToggleChimes,
     SetWaterGoal(u32),
+    /// Step a numeric setting up (+1) or down (-1) from the Settings window.
+    Adjust(Knob, i8),
+}
+
+/// Numeric settings with a stepper row in the Settings window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Knob {
+    HoverOpenDelay,
+    HoverCloseDelay,
+    TopMargin,
+    MascotIdle,
+    WaterGoal,
+    BottleSize,
+    FocusMins,
+    BreakMins,
+    LyricOffset,
 }
 
 /// Slider ids: 0 = seek, 1 = master volume, 2 = brightness, 3 = app volume (id = pid).
@@ -5982,14 +5998,18 @@ fn avatar_bitmap(d2d: &D2dRenderer, u: &crate::modules::discord::VoiceUser) -> O
 
 /// Settings window size in DIPs (client area).
 pub const SETTINGS_W: f32 = 760.0;
-pub const SETTINGS_H: f32 = 948.0;
+pub const SETTINGS_H: f32 = 680.0;
+/// Number of pages in the Settings window (snapshots render each).
+pub const SETTINGS_PAGE_COUNT: usize = 7;
 const SIDEBAR_W: f32 = 196.0;
 
 /// (label, subtitle) of each settings page, in sidebar order.
-const SETTINGS_PAGES: [(&str, &str); 5] = [
-    ("General", "How Islet opens, behaves and starts"),
+const SETTINGS_PAGES: [(&str, &str); SETTINGS_PAGE_COUNT] = [
+    ("General", "How Islet starts, hides and what keys it answers to"),
+    ("Behaviour", "Timing and placement of the island"),
     ("Alerts", "What pops out of the island, and for how long"),
     ("Appearance", "Make the island look and feel like yours"),
+    ("Music & Focus", "Lyrics, water and focus timer"),
     ("Integrations", "Link the apps Islet can control"),
     ("About", "Version, updates and credits"),
 ];
@@ -5998,8 +6018,10 @@ fn settings_page_icon(page: usize, d2d: &D2dRenderer, cx: f32, cy: f32, col: D2D
     match page {
         0 => draw_icon_gear(d2d, cx, cy, 7.5, col),
         1 => draw_icon_sliders_hud(d2d, cx, cy, 7.5, col),
-        2 => draw_icon_layers(d2d, cx, cy, 7.5, col),
-        3 => draw_icon_widgets(d2d, cx, cy, 7.5, col),
+        2 => draw_icon_timer_dial(d2d, cx, cy, 7.5, col),
+        3 => draw_icon_layers(d2d, cx, cy, 7.5, col),
+        4 => draw_icon_music(d2d, cx, cy, 7.5, col),
+        5 => draw_icon_widgets(d2d, cx, cy, 7.5, col),
         _ => draw_icon_check(d2d, cx, cy, 7.5, col),
     }
 }
@@ -6144,14 +6166,249 @@ pub fn draw_settings_window(
         &d2d.font_small,
         0,
     );
-    let body = Rect::new(cx, 92.0, cw, h - 92.0 - 20.0);
+    // Scrollable body: pages draw top-down from `body.y`; we shift by the scroll offset, clip to
+    // the visible band, then derive the scroll range from the lowest control that was placed.
+    let view = Rect::new(cx - 8.0, 88.0, cw + 16.0, h - 88.0);
+    let scroll = data.scroll as f32;
+    let body = Rect::new(cx, 92.0 - scroll, cw - 12.0, h - 92.0 - 20.0);
+    let first = hits.buttons.len();
+    let first_sl = hits.sliders.len();
+    d2d.push_clip(view.x, view.y, view.w, view.h);
     match page {
         0 => settings_general(d2d, cfg, data, body, hits),
-        1 => settings_alerts(d2d, cfg, body, hits),
-        2 => settings_appearance(d2d, cfg, body, hits),
-        3 => settings_integrations(d2d, data, body, hits),
+        1 => settings_behaviour(d2d, cfg, body, hits),
+        2 => settings_alerts(d2d, cfg, body, hits),
+        3 => settings_appearance(d2d, cfg, body, hits),
+        4 => settings_music_focus(d2d, cfg, body, hits),
+        5 => settings_integrations(d2d, data, body, hits),
         _ => settings_about(d2d, cfg, data, body, hits),
     }
+    d2d.pop_clip();
+    let mut bottom = 0.0f32;
+    for (r, _) in &hits.buttons[first..] {
+        bottom = bottom.max(r.y + r.h);
+    }
+    for (r, _, _) in &hits.sliders[first_sl..] {
+        bottom = bottom.max(r.y + r.h);
+    }
+    let content_h = bottom + scroll - 92.0 + 28.0;
+    let visible_h = h - 92.0;
+    let max_scroll = (content_h - visible_h).max(0.0);
+    hits.scroll_max = max_scroll as usize;
+    // Controls scrolled out of view must not take clicks.
+    let clip = |r: &mut Rect| -> bool {
+        let (x0, y0) = (r.x.max(view.x), r.y.max(view.y));
+        let (x1, y1) = ((r.x + r.w).min(view.x + view.w), (r.y + r.h).min(view.y + view.h));
+        if x1 <= x0 || y1 <= y0 {
+            return false;
+        }
+        *r = Rect::new(x0, y0, x1 - x0, y1 - y0);
+        true
+    };
+    let mut keep = first;
+    for i in first..hits.buttons.len() {
+        let mut item = hits.buttons[i];
+        if clip(&mut item.0) {
+            hits.buttons[keep] = item;
+            keep += 1;
+        }
+    }
+    hits.buttons.truncate(keep);
+    let mut keep = first_sl;
+    for i in first_sl..hits.sliders.len() {
+        let mut item = hits.sliders[i];
+        if clip(&mut item.0) {
+            hits.sliders[keep] = item;
+            keep += 1;
+        }
+    }
+    hits.sliders.truncate(keep);
+    if max_scroll > 0.0 {
+        let track_y = 96.0;
+        let track_h = h - track_y - 16.0;
+        let thumb_h = (track_h * visible_h / content_h).max(32.0);
+        let ty = track_y + (track_h - thumb_h) * (scroll / max_scroll);
+        d2d.fill_round_rect(w - 10.0, ty, 4.0, thumb_h, 2.0, rgba(255, 255, 255, 0.22));
+    }
+}
+
+/// A numeric row: title + description, with a `−  value  +` stepper on the right.
+fn stepper_row(
+    d2d: &D2dRenderer,
+    hits: &mut UiHitMap,
+    r: Rect,
+    title: &str,
+    desc: &str,
+    value: &str,
+    knob: Knob,
+) {
+    d2d.draw_text(title, r.x + 18.0, r.y + 10.0, r.w - 240.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
+    d2d.draw_text(desc, r.x + 18.0, r.y + 30.0, r.w - 240.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    let (bw, vw) = (30.0, 84.0);
+    let x0 = r.x + r.w - 16.0 - (bw * 2.0 + vw + 8.0);
+    let y0 = r.cy() - 15.0;
+    let minus = Rect::new(x0, y0, bw, 30.0);
+    let plus = Rect::new(x0 + bw + vw + 8.0, y0, bw, 30.0);
+    for (b, label, d) in [(minus, "−", -1i8), (plus, "+", 1i8)] {
+        let hov = hits.hovered(b);
+        glass(d2d, b, 15.0, if hov { 1.6 } else { 1.0 });
+        d2d.draw_text(label, b.x, b.y, b.w, b.h, TEXT_PRIMARY, &d2d.font_semibold, 1);
+        hits.push(b, UiAction::Adjust(knob, d));
+    }
+    d2d.draw_text(value, x0 + bw + 4.0, y0, vw, 30.0, TEXT_PRIMARY, &d2d.font_small, 1);
+}
+
+/// Display text for a knob's current value.
+fn knob_text(cfg: &AppConfig, k: Knob) -> String {
+    match k {
+        Knob::HoverOpenDelay => format!("{} ms", cfg.hover_expand_delay_ms),
+        Knob::HoverCloseDelay => format!("{} ms", cfg.hover_collapse_delay_ms),
+        Knob::TopMargin => format!("{} px", cfg.top_margin_px as i32),
+        Knob::MascotIdle => format!("{} s", cfg.mascot_idle_secs),
+        Knob::WaterGoal => format!("{} ml", cfg.daily_goal_ml),
+        Knob::BottleSize => format!("{} ml", cfg.bottle_size_ml),
+        Knob::FocusMins => format!("{} min", cfg.pomodoro_focus_mins),
+        Knob::BreakMins => format!("{} min", cfg.pomodoro_short_break_mins),
+        Knob::LyricOffset => format!("{:+.1} s", cfg.lyric_offset_ms as f32 / 1000.0),
+    }
+}
+
+/// A glass card of stepper rows: `(title, description, knob)`.
+fn stepper_card(
+    d2d: &D2dRenderer,
+    hits: &mut UiHitMap,
+    cfg: &AppConfig,
+    x: f32,
+    y: f32,
+    w: f32,
+    rows: &[(&str, &str, Knob)],
+) -> f32 {
+    const ROW_H: f32 = 56.0;
+    let card = Rect::new(x, y, w, ROW_H * rows.len() as f32);
+    glass(d2d, card, 18.0, 1.0);
+    for (i, (t, d, k)) in rows.iter().enumerate() {
+        let r = Rect::new(x, y + i as f32 * ROW_H, w, ROW_H);
+        if i > 0 {
+            row_divider(d2d, r);
+        }
+        stepper_row(d2d, hits, r, t, d, &knob_text(cfg, *k), *k);
+    }
+    card.h
+}
+
+fn settings_behaviour(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
+    section_label(d2d, b.x, b.y, b.w, "OPENING AND CLOSING");
+    let h = toggle_card(
+        d2d,
+        hits,
+        b.x,
+        b.y + 22.0,
+        b.w,
+        &[(
+            "Open on hover",
+            "Off means click the island to open it",
+            !cfg.open_click,
+            UiAction::ToggleOpenClick,
+        )],
+    );
+    let y = b.y + 22.0 + h + 10.0;
+    let h2 = stepper_card(
+        d2d,
+        hits,
+        cfg,
+        b.x,
+        y,
+        b.w,
+        &[
+            ("Hover to open", "How long the pointer must rest before it opens", Knob::HoverOpenDelay),
+            ("Hover to close", "How long after the pointer leaves before it closes", Knob::HoverCloseDelay),
+        ],
+    );
+    let y = y + h2 + 20.0;
+    section_label(d2d, b.x, y, b.w, "PLACEMENT");
+    let h3 = stepper_card(
+        d2d,
+        hits,
+        cfg,
+        b.x,
+        y + 22.0,
+        b.w,
+        &[("Gap from the top", "Space between the island and the screen edge", Knob::TopMargin)],
+    );
+    let y = y + 22.0 + h3 + 20.0;
+    section_label(d2d, b.x, y, b.w, "MOTION");
+    let h4 = toggle_card(
+        d2d,
+        hits,
+        b.x,
+        y + 22.0,
+        b.w,
+        &[
+            (
+                "Snappy animations",
+                "Shorter, tighter spring motion",
+                cfg.fast_animation,
+                UiAction::ToggleFastAnimation,
+            ),
+            (
+                "Mascot",
+                "A small companion that appears when the island is idle",
+                cfg.mascot_enabled,
+                UiAction::ToggleMascot,
+            ),
+        ],
+    );
+    let y = y + 22.0 + h4 + 10.0;
+    stepper_card(
+        d2d,
+        hits,
+        cfg,
+        b.x,
+        y,
+        b.w,
+        &[("Mascot wakes after", "Idle time before the mascot shows up", Knob::MascotIdle)],
+    );
+}
+
+fn settings_music_focus(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
+    section_label(d2d, b.x, b.y, b.w, "LYRICS");
+    let h = stepper_card(
+        d2d,
+        hits,
+        cfg,
+        b.x,
+        b.y + 22.0,
+        b.w,
+        &[("Default lyric sync", "Shift for songs without their own offset", Knob::LyricOffset)],
+    );
+    let y = b.y + 22.0 + h + 20.0;
+    section_label(d2d, b.x, y, b.w, "WATER");
+    let h2 = stepper_card(
+        d2d,
+        hits,
+        cfg,
+        b.x,
+        y + 22.0,
+        b.w,
+        &[
+            ("Daily goal", "How much you aim to drink per day", Knob::WaterGoal),
+            ("Bottle size", "Amount added by one tap", Knob::BottleSize),
+        ],
+    );
+    let y = y + 22.0 + h2 + 20.0;
+    section_label(d2d, b.x, y, b.w, "FOCUS TIMER");
+    stepper_card(
+        d2d,
+        hits,
+        cfg,
+        b.x,
+        y + 22.0,
+        b.w,
+        &[
+            ("Focus length", "Minutes per focus session", Knob::FocusMins),
+            ("Break length", "Minutes per short break", Knob::BreakMins),
+        ],
+    );
 }
 
 fn section_label(d2d: &D2dRenderer, x: f32, y: f32, w: f32, text: &str) {

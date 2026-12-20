@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetClientRect, IsWindow, WINDOW_EX_STYLE, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_PAINT, WM_SIZE, WM_TIMER, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_MOUSEWHEEL, WM_PAINT, WM_SIZE, WM_TIMER, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 /// Client size in DIPs.
@@ -119,7 +119,7 @@ impl WindowInner {
             water: &self.water.state,
             power: None,
             autostart: self.autostart,
-            scroll: 0,
+            scroll: self.settings_scroll,
             scroll2: 0,
             drag_active: false,
             sensors: self.sensors,
@@ -131,6 +131,10 @@ impl WindowInner {
         let Some(d2d) = self.settings_d2d.as_ref() else { return };
         d2d.begin_draw();
         draw_settings_window(d2d, &self.cfg, &data, SET_W, SET_H, &mut self.settings_hits);
+        let over = self.settings_scroll > self.settings_hits.scroll_max;
+        if over {
+            self.settings_scroll = self.settings_hits.scroll_max;
+        }
         if let Err(true) = d2d.end_draw() {
             if let Some(d) = self.settings_d2d.as_mut() {
                 d.recreate();
@@ -192,6 +196,14 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                 }
                 WM_MOUSELEAVE => {
                     w.settings_hits.mouse = None;
+                    w.paint_settings();
+                    return LRESULT(0);
+                }
+                WM_MOUSEWHEEL => {
+                    let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                    let step = (delta as f32 / 120.0 * 56.0) as i32;
+                    let max = w.settings_hits.scroll_max as i32;
+                    w.settings_scroll = (w.settings_scroll as i32 - step).clamp(0, max) as usize;
                     w.paint_settings();
                     return LRESULT(0);
                 }

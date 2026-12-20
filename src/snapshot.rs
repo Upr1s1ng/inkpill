@@ -309,7 +309,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     {
         let sm = NotchStateMachine::new(&cfg);
-        for p in 0..5 {
+        for p in 0..crate::ui::shell::SETTINGS_PAGE_COUNT {
             render(&format!("settings_window_p{p}"), &sm, &cfg, &media, &stopped, true);
         }
     }
