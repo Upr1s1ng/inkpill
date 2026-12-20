@@ -836,7 +836,20 @@ impl WindowInner {
                 self.ticker_idx = (None, None);
                 self.media_snap.title.clone()
             };
-            let max_text = self.cfg.expanded_width + 36.0 - 2.0 * 46.0 - 10.0;
+            // Keep the mic badge / speaker avatars inside the window: the island may not
+            // grow so wide that their ears fall outside the canvas.
+            let left: f32 = if self.last_badge { 44.0 } else { 12.0 };
+            let right = if self.last_slots > 0 {
+                18.0 + self.last_slots as f32 * crate::ui::shell::SPEAKER_SLOT
+            } else {
+                12.0
+            };
+            let max_w = (self.cfg.expanded_width + 36.0)
+                .min(self.canvas_dip().0 - 2.0 * left.max(right))
+                .max(252.0);
+            crate::state::MAX_ISLAND_W
+                .store(max_w.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            let max_text = max_w - 2.0 * 46.0 - 10.0;
             let (l1, l2) =
                 crate::ui::shell::wrap_lyric(&self.d2d, &text, self.d2d.lyric_font(), max_text);
             tall = l2.is_some();
@@ -844,7 +857,7 @@ impl WindowInner {
                 .d2d
                 .measure_text(&l1, self.d2d.lyric_font())
                 .max(l2.map_or(0.0, |s| self.d2d.measure_text(&s, self.d2d.lyric_font())));
-            Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, self.cfg.expanded_width + 36.0))
+            Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, max_w))
         } else {
             None
         };

@@ -139,6 +139,10 @@ pub fn radius_scale() -> f32 {
 
 pub static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Widest the collapsed island may grow (DIP, f32 bits; 0 = unset), leaving room for the
+/// mute badge / speaker avatars. Shared by the width calculation and the ticker wrap.
+pub static MAX_ISLAND_W: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 #[derive(Debug, Clone)]
 pub struct SpringValue {
     pub value: f32,

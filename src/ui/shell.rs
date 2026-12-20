@@ -1571,7 +1571,13 @@ fn draw_collapsed(
             y,
             tw,
             h,
-            cfg.expanded_width + 36.0 - 2.0 * GUTTER - 10.0,
+            {
+                let m = f32::from_bits(
+                    crate::state::MAX_ISLAND_W.load(std::sync::atomic::Ordering::Relaxed),
+                );
+                let full = cfg.expanded_width + 36.0;
+                (if m >= 252.0 { m.min(full) } else { full }) - 2.0 * GUTTER - 10.0
+            },
         ) {
             draw_swap_text(
                 d2d,
