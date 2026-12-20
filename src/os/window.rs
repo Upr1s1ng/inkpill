@@ -2002,6 +2002,16 @@ impl WindowInner {
                     self.spotify.toggle_pin(p);
                 }
             }
+            UiAction::SpView(q) => self.spotify.set_view_queue(q),
+            UiAction::SpAdd(i) => {
+                let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());
+                if let Some((p, _)) = rows.get(i) {
+                    if self.spotify.add_current_to(&p.id) {
+                        let cfg = self.cfg.clone();
+                        self.sm.show_peek(PeekKind::Notice, "Added to playlist", p.name.clone(), &cfg);
+                    }
+                }
+            }
             UiAction::SpotifyDisconnect => {
                 self.spotify.disconnect();
                 self.src_vol = None;

@@ -75,6 +75,10 @@ pub enum UiAction {
     /// Index into `spotify::playlist_rows`.
     SpPlay(usize),
     SpPin(usize),
+    /// Add the playing track to playlist row n.
+    SpAdd(usize),
+    /// Drawer view: false = playlists, true = up next.
+    SpView(bool),
     /// Selects a page in the Settings window.
     SettingsPage(u8),
     SetPeekStay(u64),
@@ -391,7 +395,7 @@ fn ease_out(t: f32) -> f32 {
 /// Compact music tab (cover + transport), plus a lyrics drawer when toggled on.
 const MUSIC_H: f32 = 204.0;
 const LYRICS_DRAWER_H: f32 = 106.0;
-const LISTS_DRAWER_H: f32 = 200.0;
+const LISTS_DRAWER_H: f32 = 224.0;
 
 /// How tall the expanded panel wants to be for a tab. Music hugs its content.
 pub fn expanded_height_for(
@@ -3463,6 +3467,39 @@ fn draw_playlist_drawer(
 ) {
     card(d2d, lr);
     let sp = data.spotify;
+    // View switch: Playlists | Up next.
+    for (k, label) in ["Playlists", "Up next"].iter().enumerate() {
+        let r = Rect::new(lr.x + 10.0 + k as f32 * 86.0, lr.y + 6.0, 80.0, 20.0);
+        let on = sp.view_queue == (k == 1);
+        if on {
+            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 10.0, with_alpha(accent, 0.22));
+        } else if hits.hovered(r) {
+            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 10.0, rgba(255, 255, 255, 0.08));
+        }
+        d2d.draw_text(label, r.x, r.y, r.w, r.h, if on { accent } else { TEXT_SECONDARY }, &d2d.font_small, 1);
+        hits.push(r, UiAction::SpView(k == 1));
+    }
+    let lr = Rect::new(lr.x, lr.y + 30.0, lr.w, lr.h - 30.0);
+    if sp.view_queue {
+        if sp.queue.is_empty() {
+            let msg = if sp.queue_loaded { "Nothing queued" } else { "Loading queue…" };
+            d2d.draw_text(msg, lr.x, lr.y, lr.w, lr.h, TEXT_MUTED, &d2d.font_small, 1);
+            return;
+        }
+        let rh = 26.0;
+        let vis = ((lr.h - 6.0) / rh).floor().max(1.0) as usize;
+        for (i, q) in sp.queue.iter().take(vis).enumerate() {
+            let y = lr.y + 3.0 + i as f32 * rh;
+            d2d.draw_text(&format!("{}", i + 1), lr.x + 8.0, y, 18.0, rh, TEXT_MUTED, &d2d.font_small, 1);
+            let tw = (lr.w - 40.0) * 0.6;
+            let t = fit_text(d2d, &q.title, &d2d.font_small, tw);
+            d2d.draw_text(&t, lr.x + 30.0, y, tw, rh, TEXT_PRIMARY, &d2d.font_small, 0);
+            let aw = lr.w - 40.0 - tw - 8.0;
+            let a = fit_text(d2d, &q.artist, &d2d.font_small, aw);
+            d2d.draw_text(&a, lr.x + 30.0 + tw + 8.0, y, aw, rh, TEXT_MUTED, &d2d.font_small, 0);
+        }
+        return;
+    }
     let rows = crate::modules::spotify::playlist_rows(sp);
     if rows.is_empty() {
         let (msg, reconnect) = if sp.scope_missing {
@@ -3603,6 +3640,16 @@ fn draw_playlist_drawer(
             );
         }
         hits.push_priority(pin, UiAction::SpPin(n));
+        // "+" badge bottom-right of the cover: add the playing song to this playlist.
+        if hov && !sp.track_id.is_empty() {
+            let add = Rect::new(cov.x + cov.w - 22.0, cov.y + cov.h - 22.0, 19.0, 19.0);
+            let ah = hits.hovered(add);
+            d2d.fill_circle(add.cx(), add.cy(), 9.5, if ah { with_alpha(accent, 0.9) } else { rgba(0, 0, 0, 0.62) });
+            let c = if ah { TEXT_PRIMARY } else { TEXT_SECONDARY };
+            d2d.draw_line(add.cx() - 4.0, add.cy(), add.cx() + 4.0, add.cy(), c, 1.8);
+            d2d.draw_line(add.cx(), add.cy() - 4.0, add.cx(), add.cy() + 4.0, c, 1.8);
+            hits.push_priority(add, UiAction::SpAdd(n));
+        }
     }
 }
 

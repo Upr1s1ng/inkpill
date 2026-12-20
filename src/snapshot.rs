@@ -98,7 +98,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         AppAudioSession { pid: 2, name: "Discord".into(), volume: 0.55, muted: false },
         AppAudioSession { pid: 3, name: "Chrome".into(), volume: 0.3, muted: true },
     ];
-    let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into(), shuffle: true, repeat: 1, track_id: "x".into(), context_playlist: "Late Night Drive".into(), liked: Some(true), playlists: ["Road Trip", "Focus Flow", "Late Night Drive", "Gym"].iter().map(|n| crate::modules::spotify::Playlist { id: n.to_string(), name: n.to_string(), image: String::new() }).collect(), pins: vec![crate::modules::spotify::Playlist { id: "Focus Flow".into(), name: "Focus Flow".into(), image: String::new() }], playlists_loaded: true, ..Default::default() };
+    let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into(), shuffle: true, repeat: 1, track_id: "x".into(), context_playlist: "Late Night Drive".into(), liked: Some(true), playlists: ["Road Trip", "Focus Flow", "Late Night Drive", "Gym"].iter().map(|n| crate::modules::spotify::Playlist { id: n.to_string(), name: n.to_string(), image: String::new() }).collect(), pins: vec![crate::modules::spotify::Playlist { id: "Focus Flow".into(), name: "Focus Flow".into(), image: String::new() }], playlists_loaded: true, queue: ["Midnight City","Time to Pretend","Kids","Electric Feel"].iter().map(|n| crate::modules::spotify::QueueItem { title: n.to_string(), artist: "MGMT".into() }).collect(), queue_loaded: true, ..Default::default() };
     let update = crate::modules::updater::UpdateState { status: crate::modules::updater::UpStatus::Available("0.1.5".into()) };
     let vu = |id: &str, name: &str, volume: f32, me: bool, sm: bool| crate::modules::discord::VoiceUser { id: id.into(), name: name.into(), volume, muted: false, self_mute: sm, self_deaf: false, is_me: me, speaking: id == "2", avatar: String::new() };
     let discord = DiscordVoiceState {
@@ -143,6 +143,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         .map(|(_, t)| *t);
         let command = cmd_text.and_then(|t| command::parse(t, &shortcuts));
         let sys_hist: std::collections::VecDeque<(f32, f32)> = (0..60).map(|i| (0.2 + 0.15 * ((i as f32) * 0.4).sin().abs(), 0.55 + 0.02 * (i as f32 / 10.0))).collect();
+        let mut spotify = spotify.clone();
+        spotify.view_queue = name.contains("queue");
         let data = ShellData {
             anim_t: 1.3,
             media,
@@ -150,7 +152,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             shot: if name.contains("image") { art_bmp.as_ref() } else { None },
             lyrics: &lyrics,
             show_lyrics,
-            show_lists: name.contains("lists"),
+            show_lists: name.contains("lists") || name.contains("queue"),
             sp_ctl: name.starts_with("tab_music") || name.contains("home"),
             src_vol: Some((0.72, false)),
             settings_page: name.strip_prefix("settings_window_p").and_then(|p| p.parse().ok()).unwrap_or(0),
@@ -349,6 +351,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm2.expand(ExpandedTab::Media, &cfg);
         settle(&mut sm2);
         render("tab_music_lists", &sm2, &cfg, &media, &stopped, false);
+        render("tab_music_queue", &sm2, &cfg, &media, &stopped, false);
         let mut sm = NotchStateMachine::new(&cfg);
         sm.set_live_width(Some(300.0), &cfg);
         settle(&mut sm);

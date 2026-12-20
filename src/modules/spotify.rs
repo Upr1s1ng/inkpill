@@ -23,7 +23,7 @@ use crate::modules::lyrics::{url_encode, winhttp_api, winhttp_api_body, winhttp_
 /// Must be registered verbatim in the Spotify developer app (loopback HTTP is allowed there).
 pub const REDIRECT_URI: &str = "http://127.0.0.1:43821/callback";
 pub const DASHBOARD_URL: &str = "https://developer.spotify.com/dashboard/create";
-const SCOPES: &str = "user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read user-library-modify";
+const SCOPES: &str = "user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read user-library-modify playlist-modify-private playlist-modify-public";
 const POLL_EVERY: Duration = Duration::from_millis(1800);
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -58,6 +58,16 @@ pub struct SpotifyState {
     pub playlists_loaded: bool,
     /// The saved link predates the playlist/library permissions: Connect again to grant them.
     pub scope_missing: bool,
+    /// Up-next list (fetched while the drawer shows it) and whether that view is open.
+    pub queue: Vec<QueueItem>,
+    pub queue_loaded: bool,
+    pub view_queue: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct QueueItem {
+    pub title: String,
+    pub artist: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -139,6 +149,9 @@ enum Cmd {
     Like(String, bool),
     Play(String),
     Playlists,
+    Queue,
+    /// Add a track id to a playlist id.
+    AddTo(String, String),
     /// Search and play the best match / add it to the queue / move playback to a device.
     SearchPlay(String),
     SearchQueue(String),
@@ -490,6 +503,23 @@ fn parse_playlists(body: &str) -> Vec<Playlist> {
         .collect()
 }
 
+/// Up-next tracks from a `/v1/me/player/queue` body.
+fn parse_queue(body: &str) -> Vec<QueueItem> {
+    let Ok(v) = json_mini::parse(body) else { return Vec::new() };
+    let Some(JsonVal::Arr(items)) = jget(&v, "queue") else { return Vec::new() };
+    items
+        .iter()
+        .filter_map(|it| {
+            let title = jget(it, "name")?.as_str()?.to_string();
+            let artist = match jget(it, "artists") {
+                Some(JsonVal::Arr(a)) => a.first().and_then(|x| jget(x, "name")).and_then(JsonVal::as_str).unwrap_or("").to_string(),
+                _ => String::new(),
+            };
+            Some(QueueItem { title, artist })
+        })
+        .collect()
+}
+
 /// (shuffle, repeat 0/1/2, track id) from a `/v1/me/player` body.
 fn parse_extras(body: &str) -> (bool, u8, String) {
     let Ok(v) = json_mini::parse(body) else { return (false, 0, String::new()) };
@@ -592,6 +622,26 @@ impl SpotifyController {
             (g.track_id.clone(), to)
         };
         let _ = self.tx.send(Cmd::Like(id, to));
+    }
+
+    /// Switches the drawer between playlists and the up-next list.
+    pub fn set_view_queue(&self, on: bool) {
+        if let Ok(mut g) = self.state.lock() {
+            g.view_queue = on;
+        }
+        if on {
+            let _ = self.tx.send(Cmd::Queue);
+        }
+    }
+
+    /// Adds the playing track to playlist `id`. Returns false when nothing is playing.
+    pub fn add_current_to(&self, id: &str) -> bool {
+        let tid = self.state.lock().map(|g| g.track_id.clone()).unwrap_or_default();
+        if tid.is_empty() {
+            return false;
+        }
+        let _ = self.tx.send(Cmd::AddTo(id.to_string(), tid));
+        true
     }
 
     pub fn refresh_playlists(&self) {
@@ -749,6 +799,24 @@ fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option
                 _ => r,
             }
         }
+        Cmd::Queue => {
+            let r = call(access, "GET", "/v1/me/player/queue");
+            if let Api::Ok(200, b) = &r {
+                if let Ok(mut g) = st.lock() {
+                    g.queue = parse_queue(b);
+                    g.queue_loaded = true;
+                }
+            }
+            r
+        }
+        Cmd::AddTo(pid, tid) => {
+            let uri = format!("spotify:track:{tid}");
+            // Newer "items" endpoint first, the older "tracks" one as fallback.
+            match call(access, "POST", &format!("/v1/playlists/{pid}/items?uris={}", url_encode(&uri))) {
+                Api::Ok(s, b) if (200..300).contains(&s) => Api::Ok(s, b),
+                _ => call(access, "POST", &format!("/v1/playlists/{pid}/tracks?uris={}", url_encode(&uri))),
+            }
+        }
         Cmd::Playlists => {
             let r = call(access, "GET", "/v1/me/playlists?limit=50");
             if let Api::Ok(200, b) = &r {
@@ -794,7 +862,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
     while !stop.load(Ordering::Relaxed) {
         match rx.recv_timeout(Duration::from_millis(120)) {
             Ok(Cmd::Volume(v)) => pending = Some(v),
-            Ok(c @ (Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_))) => actions.push(c),
+            Ok(c @ (Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::Queue | Cmd::AddTo(..) | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_))) => actions.push(c),
             Ok(Cmd::Disconnect) => {
                 let _ = fs::remove_file(token_path());
                 let _ = fs::remove_file(id_path());
@@ -819,7 +887,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
         while let Ok(c) = rx.try_recv() {
             match c {
                 Cmd::Volume(v) => pending = Some(v),
-                Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_) => actions.push(c),
+                Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::Queue | Cmd::AddTo(..) | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_) => actions.push(c),
                 _ => {}
             }
         }
@@ -901,6 +969,9 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
                         if id != g.track_id {
                             g.track_id = id;
                             g.liked = None;
+                            if g.view_queue {
+                                actions.push(Cmd::Queue);
+                            }
                         }
                     }
                     // Is the current track in the user's library? Asked once per track.
@@ -947,6 +1018,16 @@ mod tests {
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn queue_parses() {
+        let b = r#"{"currently_playing":{"name":"x"},"queue":[{"name":"A","artists":[{"name":"Z"}]},{"name":"B","artists":[]}]}"#;
+        let q = parse_queue(b);
+        assert_eq!(q.len(), 2);
+        assert_eq!((q[0].title.as_str(), q[0].artist.as_str()), ("A", "Z"));
+        assert_eq!(q[1].artist, "");
+        assert!(parse_queue("nope").is_empty());
     }
 
     #[test]
