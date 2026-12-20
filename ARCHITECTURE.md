@@ -24,4 +24,4 @@ Pure Rust on the `windows` crate: Direct2D/DirectWrite drawing, Win32 window, no
 
 ## Releases
 
-Push a `vX.Y.Z` tag: `release.yml` runs tests, builds, signs, and publishes `islet.exe` (+ identical `notch.exe` for old clients) and `SHA256SUMS.txt`. The in-app updater reads the latest release. Bump the version in `Cargo.toml`, `app.manifest` and `msix/AppxManifest.xml`.
+Push a `vX.Y.Z` tag: `release.yml` runs tests, builds, signs, and publishes `islet.exe` and `SHA256SUMS.txt`. The in-app updater reads the latest release. Bump the version in `Cargo.toml`, `app.manifest` and `msix/AppxManifest.xml`.
