@@ -1272,9 +1272,12 @@ pub fn draw_shell(
                 } else {
                     0.0
                 };
-                draw_collapsed(d2d, sm, cfg, data, x, y, w - dot_w, h.min(ch + 4.0), hits);
+                // A two-row lyric makes the island 16 DIP taller; the content box must follow it
+                // or the text sits against the top edge.
+                let cap = ch + if sm.live_tall { 20.0 } else { 4.0 };
+                draw_collapsed(d2d, sm, cfg, data, x, y, w - dot_w, h.min(cap), hits);
                 if dots > 0 {
-                    let cy = y + h.min(ch + 4.0) * 0.5;
+                    let cy = y + h.min(cap) * 0.5;
                     let mut dx = x + w - 14.0;
                     if data.sensors.camera {
                         d2d.fill_circle(dx, cy, 3.4, EMERALD);

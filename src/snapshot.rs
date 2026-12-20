@@ -77,7 +77,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     };
     let lyrics = LyricsResult {
         track_key: media.track_key(),
-        synced: [(10.0, "Driving through the city at night"), (16.0, "All the windows glowing gold"), (21.0, "Every light's a story waiting"), (27.0, "Every street a road we've known"), (33.0, ""), (38.0, "Hold on, hold on")]
+        synced: [(10.0, "Driving through the city at night"), (16.0, "All the windows glowing gold"), (21.0, "Every light's a story waiting"), (27.0, "Every street a road we've known"), (33.0, ""), (38.0, "Hold on, hold on"), (44.0, "Das Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto")]
             .iter()
             .map(|(t, s)| LrcLine { time_secs: *t, text: s.to_string() })
             .collect(),
@@ -252,6 +252,18 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         render(&format!("{tag}_timer"), &sm, &cfg, &idle, &timer, true);
     }
     cfg.style = NotchStyle::TopEdge;
+
+    // Wrapped (two-row) lyric line.
+    {
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.set_live_width(Some(520.0), &cfg);
+        sm.set_live_tall(true, &cfg);
+        settle(&mut sm);
+        media.position_secs = 46.0;
+        media.captured_at = Instant::now();
+        render("edge_wrapped", &sm, &cfg, &media, &stopped, true);
+        media.position_secs = 21.3;
+    }
 
     // Lyric transition mid-slide.
     {

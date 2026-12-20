@@ -687,13 +687,30 @@ impl Parser {
 /// Evaluates `s`. The flag says the expression did real work (an operator or
 /// function) rather than being a lone number or constant.
 pub fn eval(s: &str) -> Option<(f64, bool)> {
-    let t = tokenize(s)?;
+    let fixed = decimal_commas(s);
+    let t = tokenize(&fixed)?;
     if t.is_empty() {
         return None;
     }
     let mut p = Parser { t, p: 0, ops: 0 };
     let v = p.expr()?;
     (p.p == p.t.len() && v.is_finite()).then_some((v, p.ops > 0))
+}
+
+/// Locale decimal commas: "2,5*2" -> "2.5*2". Only a comma between digits with 1-2 digits
+/// after it (and no dot anywhere) is a decimal mark; "1,000" stays a thousands separator.
+fn decimal_commas(s: &str) -> String {
+    if s.contains('.') || s.matches(',').count() != 1 {
+        return s.to_string();
+    }
+    let i = s.find(',').unwrap();
+    let (a, b) = (&s[..i], &s[i + 1..]);
+    let after = b.chars().take_while(|c| c.is_ascii_digit()).count();
+    if a.ends_with(|c: char| c.is_ascii_digit()) && (1..=2).contains(&after) {
+        format!("{a}.{b}")
+    } else {
+        s.to_string()
+    }
 }
 
 /// A tool result that is copied on Enter (shown like a calculation).
@@ -1440,5 +1457,13 @@ mod open_guard_tests {
         assert!(!scheme_allowed("javascript:alert(1)"));
         assert!(!scheme_allowed("ms-msdt:/id x"));
         assert!(!scheme_allowed("search-ms:query=a"));
+    }
+
+    #[test]
+    fn decimal_comma_is_understood() {
+        assert_eq!(decimal_commas("2,5*2"), "2.5*2");
+        assert_eq!(decimal_commas("1,000"), "1,000");
+        assert_eq!(decimal_commas("1.5,2"), "1.5,2");
+        assert_eq!(eval("2,5*2").map(|v| v.0), Some(5.0));
     }
 }
