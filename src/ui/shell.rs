@@ -1361,16 +1361,17 @@ pub const SPEAKER_SLOT: f32 = 28.0;
 pub fn speaker_list<'a>(
     cfg: &AppConfig,
     dc: &'a DiscordVoiceState,
-) -> (Vec<&'a crate::modules::discord::VoiceUser>, usize) {
+) -> (Vec<(&'a crate::modules::discord::VoiceUser, f32)>, usize) {
     if cfg.speaker_mode == 0 || dc.rpc != crate::modules::discord::RpcStatus::Ready || dc.channel.is_none() {
         return (Vec::new(), 0);
     }
     let mut v: Vec<_> = dc
         .users
         .iter()
-        .filter(|u| !u.is_me && (cfg.speaker_mode == 2 || u.speaking))
+        .filter(|u| !u.is_me)
+        .filter_map(|u| speaker_alpha(cfg.speaker_mode, u).map(|a| (u, a)))
         .collect();
-    v.sort_by_key(|u| !u.speaking); // stable: talkers first
+    v.sort_by_key(|(u, _)| !u.speaking); // stable: talkers first
     let cap = cfg.speaker_max.clamp(1, 6) as usize;
     if v.len() <= cap {
         return (v, 0);
@@ -1380,6 +1381,40 @@ pub fn speaker_list<'a>(
     let extra = v.len() - keep;
     v.truncate(keep);
     (v, extra)
+}
+
+const SPEAKER_HOLD: f32 = 1.4;
+const SPEAKER_FADE: f32 = 0.35;
+
+thread_local! {
+    static LAST_SPOKE: std::cell::RefCell<std::collections::HashMap<String, std::time::Instant>> = Default::default();
+}
+
+/// Opacity of a user's avatar: 1 while talking, then it lingers `SPEAKER_HOLD` s and fades out
+/// (mode 1); mode 2 keeps everyone (dimmed by the caller when quiet).
+fn speaker_alpha(mode: u8, u: &crate::modules::discord::VoiceUser) -> Option<f32> {
+    if mode == 2 {
+        return Some(1.0);
+    }
+    LAST_SPOKE.with(|m| {
+        let mut m = m.borrow_mut();
+        if u.speaking {
+            m.insert(u.id.clone(), std::time::Instant::now());
+            return Some(1.0);
+        }
+        let t = m.get(&u.id)?.elapsed().as_secs_f32();
+        if t >= SPEAKER_HOLD {
+            m.remove(&u.id);
+            None
+        } else {
+            Some(((SPEAKER_HOLD - t) / SPEAKER_FADE).min(1.0))
+        }
+    })
+}
+
+/// True while someone is lingering / fading out, so the window keeps repainting.
+pub fn speaker_fading(cfg: &AppConfig, dc: &DiscordVoiceState) -> bool {
+    cfg.speaker_mode == 1 && speaker_list(cfg, dc).0.iter().any(|(u, _)| !u.speaking)
 }
 
 /// Slots (avatars + overflow chip) the speaker strip needs; widens the window region.
@@ -1392,8 +1427,9 @@ pub fn speaker_slots(cfg: &AppConfig, dc: &DiscordVoiceState) -> usize {
 fn draw_speakers(d2d: &D2dRenderer, cfg: &AppConfig, dc: &DiscordVoiceState, x_right: f32, cy: f32) {
     let (users, extra) = speaker_list(cfg, dc);
     let mut cx = x_right + 6.0 + SPEAKER_SLOT * 0.5;
-    for u in users {
+    for (u, alpha) in users {
         let r = 11.0;
+        let layered = alpha < 1.0 && d2d.push_opacity(alpha);
         if u.speaking {
             d2d.fill_glow(cx, cy, r + 5.0, r + 5.0, with_alpha(EMERALD, 0.30));
         }
@@ -1408,6 +1444,9 @@ fn draw_speakers(d2d: &D2dRenderer, cfg: &AppConfig, dc: &DiscordVoiceState, x_r
             d2d.draw_circle(cx, cy, r + 1.5, EMERALD, 2.0);
         } else {
             d2d.draw_circle(cx, cy, r + 0.5, rgba(255, 255, 255, 0.14), 1.0);
+        }
+        if layered {
+            d2d.pop_layer();
         }
         cx += SPEAKER_SLOT;
     }
@@ -7528,7 +7567,7 @@ mod speaker_tests {
         cfg.speaker_mode = 2;
         let st = state(4, &[3]);
         let (v, extra) = speaker_list(&cfg, &st);
-        assert_eq!(v[0].id, "3"); // talker first
+        assert_eq!(v[0].0.id, "3"); // talker first
         assert_eq!((v.len(), extra), (2, 2));
     }
 }

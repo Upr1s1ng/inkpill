@@ -700,8 +700,12 @@ impl WindowInner {
     fn update_ambient(&mut self) {
         let playing = self.media_snap.is_playing && self.media_snap.has_track();
         let counting = live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running;
+        let speakers_fading = self.last_slots > 0
+            && self.cfg.speaker_mode == 1
+            && crate::ui::shell::speaker_fading(&self.cfg, &self.discord.snapshot());
         let need = self.visible
-            && (self.accent_settling()
+            && (speakers_fading
+                || self.accent_settling()
                 || self.swapping()
                 || (self.sm.state == NotchState::Expanded
                     && self.sm.active_tab == ExpandedTab::Tasks
