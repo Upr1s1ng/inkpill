@@ -5,7 +5,11 @@
 //! notify <title>|<subtitle>
 //! progress <0-100> <label>
 //! timer <minutes> <label>
+//! status <text>
+//! clear
 //! ```
+//!
+//! `progress` and `status` stay on the island until 100, `clear`, or 15 minutes without an update.
 //!
 //! `islet.exe --notify "Build done" "all green"` and `islet.exe --progress 40 "Export"` write
 //! to the pipe, so no extra binary is needed.
@@ -29,6 +33,8 @@ pub enum LiveMsg {
     Notify { title: String, sub: String },
     Progress { pct: u8, label: String },
     Timer { secs: u64, label: String },
+    Status(String),
+    Clear,
 }
 
 fn clean(s: &str) -> String {
@@ -58,6 +64,11 @@ pub fn parse_line(line: &str) -> Option<LiveMsg> {
             // Up to a day, in minutes ("0.5" = 30 s).
             (mins > 0.0 && mins <= 1440.0).then(|| LiveMsg::Timer { secs: (mins * 60.0).round().max(1.0) as u64, label: clean(label) })
         }
+        "status" => {
+            let t = clean(rest);
+            (!t.is_empty()).then_some(LiveMsg::Status(t))
+        }
+        "clear" => Some(LiveMsg::Clear),
         _ => None,
     }
 }
@@ -128,12 +139,14 @@ pub fn send(line: &str) -> bool {
     std::fs::OpenOptions::new().write(true).open(PIPE_NAME).and_then(|mut f| f.write_all(line.as_bytes())).is_ok()
 }
 
-/// Handles `--notify <title> [sub]` / `--progress <pct> [label]` / `--timer <minutes> [label]`; returns true if the args were a live command.
+/// Handles `--notify <title> [sub]` / `--progress <pct> [label]` / `--timer <minutes> [label]` / `--status <text>` / `--clear`; returns true if the args were a live command.
 pub fn run_cli(args: &[String]) -> Option<bool> {
     let line = match args.get(1).map(String::as_str)? {
         "--notify" => format!("notify {}|{}", args.get(2)?, args.get(3).map(String::as_str).unwrap_or("")),
         "--progress" => format!("progress {} {}", args.get(2)?, args.get(3).map(String::as_str).unwrap_or("")),
         "--timer" => format!("timer {} {}", args.get(2)?, args.get(3).map(String::as_str).unwrap_or("")),
+        "--status" => format!("status {}", args.get(2)?),
+        "--clear" => "clear".to_string(),
         _ => return None,
     };
     Some(send(&line))
@@ -166,6 +179,13 @@ mod tests {
         for bad in ["timer 0", "timer -3", "timer 99999", "timer NaN", "timer x"] {
             assert_eq!(parse_line(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn status_and_clear_parse() {
+        assert_eq!(parse_line("status Deploying"), Some(LiveMsg::Status("Deploying".into())));
+        assert_eq!(parse_line("status"), None);
+        assert_eq!(parse_line("clear"), Some(LiveMsg::Clear));
     }
 
     #[test]

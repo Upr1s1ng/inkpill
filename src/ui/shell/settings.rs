@@ -20,6 +20,66 @@ pub(super) const SETTINGS_PAGES: [(&str, &str); SETTINGS_PAGE_COUNT] = [
     ("About", "Version, updates and credits"),
 ];
 
+thread_local! {
+    /// While searching, every row drawn is noted here: (title, description, y).
+    static ROWS: std::cell::RefCell<Option<Vec<(String, String, f32)>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn note_row(title: &str, desc: &str, y: f32) {
+    ROWS.with(|r| {
+        if let Some(v) = r.borrow_mut().as_mut() {
+            v.push((title.into(), desc.into(), y));
+        }
+    });
+}
+
+/// Does a setting answer `query` (every word, in English or the interface language)?
+fn row_matches(query: &str, title: &str, desc: &str) -> bool {
+    let hay = format!("{title} {desc} {} {}", crate::i18n::tr(title), crate::i18n::tr(desc)).to_lowercase();
+    query.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+}
+
+fn draw_page(d2d: &D2dRenderer, page: usize, cfg: &AppConfig, data: &ShellData<'_>, body: Rect, hits: &mut UiHitMap) {
+    match page {
+        0 => settings_general(d2d, cfg, data, body, hits),
+        1 => settings_behaviour(d2d, cfg, body, hits),
+        2 => settings_alerts(d2d, cfg, data, body, hits),
+        3 => settings_appearance(d2d, cfg, data, body, hits),
+        4 => settings_music_focus(d2d, cfg, body, hits),
+        5 => settings_integrations(d2d, data, body, hits),
+        _ => settings_about(d2d, cfg, data, body, hits),
+    }
+}
+
+/// Settings matching the search box, each leading to its page. The pages themselves are the
+/// index: they are laid out unseen and report their rows, so the search can never go stale.
+fn draw_search_results(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, body: Rect, hits: &mut UiHitMap) {
+    let mut found = Vec::new();
+    for (page, (page_name, _)) in SETTINGS_PAGES.iter().enumerate() {
+        ROWS.with(|r| *r.borrow_mut() = Some(Vec::new()));
+        d2d.push_clip(0.0, 0.0, 0.0, 0.0);
+        draw_page(d2d, page, cfg, data, Rect::new(body.x, 0.0, body.w, body.h), &mut UiHitMap::default());
+        d2d.pop_clip();
+        for (t, d, y) in ROWS.with(|r| r.borrow_mut().take()).unwrap_or_default() {
+            if row_matches(&data.live.find, &t, &d) {
+                found.push((page, *page_name, t, d, y));
+            }
+        }
+    }
+    if found.is_empty() {
+        d2d.draw_text("No setting matches", body.x, body.y, body.w, 60.0, TEXT_MUTED, &d2d.font_small, 1);
+        return;
+    }
+    for (i, (page, page_name, t, d, y)) in found.iter().enumerate() {
+        let r = Rect::new(body.x, body.y + i as f32 * 54.0, body.w, 48.0);
+        glass(d2d, r, 14.0, if hits.hovered(r) { 1.8 } else { 1.0 });
+        d2d.draw_text(t, r.x + 18.0, r.y + 6.0, r.w - 150.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
+        d2d.draw_text(d, r.x + 18.0, r.y + 25.0, r.w - 150.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+        d2d.draw_text(page_name, r.x + r.w - 128.0, r.y, 112.0, r.h, TEXT_SECONDARY, &d2d.font_tiny, 2);
+        hits.push(r, UiAction::SettingsGoto(*page as u8, (y - 24.0).max(0.0) as u16));
+    }
+}
+
 pub(super) fn settings_page_icon(page: usize, d2d: &D2dRenderer, cx: f32, cy: f32, col: D2D1_COLOR_F) {
     match page {
         0 => draw_icon_gear(d2d, cx, cy, 7.5, col),
@@ -81,9 +141,16 @@ pub fn draw_settings_window(
         &d2d.font_tiny,
         0,
     );
+    // Search box: typing anywhere in this window goes here.
+    let find = &data.live.find;
+    let sb = Rect::new(12.0, 82.0, SIDEBAR_W - 24.0, 32.0);
+    glass(d2d, sb, 16.0, if find.is_empty() { 0.9 } else { 1.8 });
+    draw_icon_search(d2d, sb.x + 17.0, sb.cy(), 5.0, TEXT_MUTED);
+    let (txt, col) = if find.is_empty() { ("Type to search", TEXT_MUTED) } else { (find.as_str(), TEXT_PRIMARY) };
+    d2d.draw_text(txt, sb.x + 32.0, sb.y, sb.w - 42.0, sb.h, col, &d2d.font_small, 0);
     for (i, (name, _)) in SETTINGS_PAGES.iter().enumerate() {
-        let r = Rect::new(12.0, 92.0 + i as f32 * 44.0, SIDEBAR_W - 24.0, 38.0);
-        let active = i == page;
+        let r = Rect::new(12.0, 126.0 + i as f32 * 44.0, SIDEBAR_W - 24.0, 38.0);
+        let active = i == page && find.is_empty();
         let hov = hits.hovered(r);
         if active {
             d2d.fill_round_rect_v(
@@ -152,8 +219,9 @@ pub fn draw_settings_window(
     // Page header + body.
     let cx = SIDEBAR_W + 28.0;
     let cw = w - cx - 28.0;
+    let (head, sub) = if find.is_empty() { SETTINGS_PAGES[page] } else { ("Search", "Click a result to go to it") };
     d2d.draw_text(
-        SETTINGS_PAGES[page].0,
+        head,
         cx,
         20.0,
         cw,
@@ -163,7 +231,7 @@ pub fn draw_settings_window(
         0,
     );
     d2d.draw_text(
-        SETTINGS_PAGES[page].1,
+        sub,
         cx,
         56.0,
         cw,
@@ -172,6 +240,10 @@ pub fn draw_settings_window(
         &d2d.font_small,
         0,
     );
+    if page < 5 && find.is_empty() {
+        let r = Rect::new(w - 28.0 - 132.0, 26.0, 132.0, 28.0);
+        button(d2d, hits, r, "Restore defaults", Btn::Secondary, UiAction::ResetPage(page as u8));
+    }
     // Scrollable body: pages draw top-down from `body.y`; we shift by the scroll offset, clip to
     // the visible band, then derive the scroll range from the lowest control that was placed.
     let view = Rect::new(cx - 8.0, 88.0, cw + 16.0, h - 88.0);
@@ -180,14 +252,10 @@ pub fn draw_settings_window(
     let first = hits.buttons.len();
     let first_sl = hits.sliders.len();
     d2d.push_clip(view.x, view.y, view.w, view.h);
-    match page {
-        0 => settings_general(d2d, cfg, data, body, hits),
-        1 => settings_behaviour(d2d, cfg, body, hits),
-        2 => settings_alerts(d2d, cfg, body, hits),
-        3 => settings_appearance(d2d, cfg, body, hits),
-        4 => settings_music_focus(d2d, cfg, body, hits),
-        5 => settings_integrations(d2d, data, body, hits),
-        _ => settings_about(d2d, cfg, data, body, hits),
+    if find.is_empty() {
+        draw_page(d2d, page, cfg, data, body, hits);
+    } else {
+        draw_search_results(d2d, cfg, data, body, hits);
     }
     d2d.pop_clip();
     let mut bottom = 0.0f32;
@@ -236,6 +304,7 @@ pub fn draw_settings_window(
         let ty = track_y + (track_h - thumb_h) * (scroll / max_scroll);
         d2d.fill_round_rect(w - 10.0, ty, 4.0, thumb_h, 2.0, rgba(255, 255, 255, 0.22));
     }
+    draw_nav(d2d, hits);
 }
 
 /// A numeric row: title + description, with a `−  value  +` stepper on the right.
@@ -248,6 +317,7 @@ pub(super) fn stepper_row(
     value: &str,
     knob: Knob,
 ) {
+    note_row(title, desc, r.y);
     d2d.draw_text(title, r.x + 18.0, r.y + 10.0, r.w - 240.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
     d2d.draw_text(desc, r.x + 18.0, r.y + 30.0, r.w - 240.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
     let (bw, vw) = (30.0, 84.0);
@@ -443,6 +513,7 @@ pub(super) fn setting_row(
     on: bool,
     action: UiAction,
 ) {
+    note_row(title, desc, r.y);
     let hov = hits.hovered(r);
     if hov {
         d2d.fill_round_rect(
@@ -533,6 +604,7 @@ pub(super) fn choice_row(
     active: usize,
     action: impl Fn(usize) -> UiAction,
 ) {
+    note_row(title, desc, r.y);
     d2d.draw_text(
         title,
         r.x + 18.0,
@@ -624,18 +696,6 @@ pub(super) fn settings_general(
         b.w,
         &[
             (
-                "Open on hover",
-                "Expand when the pointer rests on the island; off means click to open",
-                !cfg.open_click,
-                UiAction::ToggleOpenClick,
-            ),
-            (
-                "Snappy animations",
-                "Shorter, tighter spring motion",
-                cfg.fast_animation,
-                UiAction::ToggleFastAnimation,
-            ),
-            (
                 "Hide in fullscreen apps",
                 "Stay out of the way of games and videos",
                 cfg.hide_in_fullscreen,
@@ -718,9 +778,22 @@ pub(super) fn settings_general(
         cfg.hotkey_mods.min(2) as usize,
         |i| UiAction::SetHotkeyMods(i as u8),
     );
+    toggle_card(
+        d2d,
+        hits,
+        b.x,
+        mr.y + mr.h + 10.0,
+        b.w,
+        &[(
+            "Extra shortcuts",
+            "Same keys + P play or pause, + M mute Discord, + F start or pause focus",
+            cfg.on(Flag::MediaKeys),
+            UiAction::ToggleFlag(Flag::MediaKeys),
+        )],
+    );
 }
 
-pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
+pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let stays = [1250u64, 1875, 2500, 3750, 5000];
     let cur = stays
         .iter()
@@ -785,6 +858,22 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits:
                 UiAction::ToggleKeyAlerts,
             ),
             (
+                "Windows notifications",
+                if data.live.toast_denied {
+                    "Allow Islet under Windows Settings > Privacy & security > Notifications"
+                } else {
+                    "Mirror them here with an Open button. They never leave this PC"
+                },
+                cfg.on(Flag::MirrorToasts),
+                UiAction::ToggleFlag(Flag::MirrorToasts),
+            ),
+            (
+                "Rain soon",
+                "A heads-up for the city on your Home weather card",
+                cfg.on(Flag::RainAlerts),
+                UiAction::ToggleFlag(Flag::RainAlerts),
+            ),
+            (
                 "Quiet hours",
                 "In the quiet window only volume, battery and media peeks show",
                 cfg.quiet_hours,
@@ -795,6 +884,12 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits:
                 "A soft chime with timers and water reminders",
                 cfg.chimes_enabled,
                 UiAction::ToggleChimes,
+            ),
+            (
+                "Interface sounds",
+                "A quiet blip when an alert appears or the island opens",
+                cfg.on(Flag::UiSounds),
+                UiAction::ToggleFlag(Flag::UiSounds),
             ),
             (
                 "Mute / deafen badge",
@@ -817,8 +912,31 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits:
         cfg.quiet_window.min(2) as usize,
         |i| UiAction::SetQuietWindow(i as u8),
     );
+    let ly = qr.y + qr.h + 18.0;
+    section_label(d2d, b.x, ly, b.w, "LIVE ON THE ISLAND");
+    let lh = toggle_card(
+        d2d,
+        hits,
+        b.x,
+        ly + 22.0,
+        b.w,
+        &[
+            (
+                "Call timer",
+                "Zoom, Teams, Webex, Slack, Skype or WhatsApp using the microphone",
+                cfg.on(Flag::CallTimer),
+                UiAction::ToggleFlag(Flag::CallTimer),
+            ),
+            (
+                "Downloads in progress",
+                "Size and speed while a browser download is running",
+                cfg.on(Flag::DownloadProgress),
+                UiAction::ToggleFlag(Flag::DownloadProgress),
+            ),
+        ],
+    );
     // Discord call speakers beside the island.
-    let sy = qr.y + qr.h + 18.0;
+    let sy = ly + 22.0 + lh + 18.0;
     section_label(d2d, b.x, sy, b.w, "DISCORD SPEAKERS");
     let sr = Rect::new(b.x, sy + 22.0, b.w, 56.0 * 2.0);
     glass(d2d, sr, 18.0, 1.0);
@@ -846,144 +964,76 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits:
     );
 }
 
-pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
+pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let styles = [
         NotchStyle::TopEdge,
         NotchStyle::FloatingPill,
         NotchStyle::Minimal,
     ];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);
-    let top = Rect::new(b.x, b.y, b.w, 56.0 * 10.0);
+    let monitors: Vec<String> = (1..=data.live.monitors.min(3)).map(|i| i.to_string()).collect();
+    let mut monitor_labels = vec!["Main"];
+    monitor_labels.extend(monitors.iter().map(String::as_str));
+    // (title, description, control width, choices, active, action)
+    type Row<'a> = (&'a str, &'a str, f32, &'a [&'a str], usize, &'a dyn Fn(usize) -> UiAction);
+    let set_style = |i: usize| UiAction::SetStyle(styles[i]);
+    let mut rows: Vec<Row> = vec![
+        ("Style", "Shape and position of the island", 230.0, &["Notch", "Pill", "Minimal"], si, &set_style),
+        ("Theme", "Dark, light, or follow Windows", 230.0, &["Dark", "Light", "Auto"], cfg.theme.min(2) as usize, &|i| UiAction::SetTheme(i as u8)),
+        (
+            "Accent colour",
+            "Auto: cover art",
+            362.0,
+            &["Auto", "Blue", "Violet", "Rose", "Green", "Amber", "Custom"],
+            cfg.accent_theme.min(6) as usize,
+            &|i| if i == 6 { UiAction::PromptAccent } else { UiAction::SetAccentTheme(i as u8) },
+        ),
+        (
+            "Background",
+            "Lets the desktop show through",
+            230.0,
+            &["Solid", "Soft", "Glass"],
+            cfg.pick(Pick::Opacity) as usize,
+            &|i| UiAction::SetPick(Pick::Opacity, i as u8),
+        ),
+        ("Island size", "Scales the whole island", 230.0, &["Compact", "Regular", "Large"], cfg.ui_size.min(2) as usize, &|i| UiAction::SetUiSize(i as u8)),
+        ("Corner roundness", "How rounded the island's corners are", 230.0, &["Sharp", "Default", "Round"], cfg.roundness.min(2) as usize, &|i| UiAction::SetRoundness(i as u8)),
+        ("Position", "Where the island sits along the top edge", 230.0, &["Centre", "Left", "Right"], cfg.h_position.min(2) as usize, &|i| UiAction::SetHPosition(i as u8)),
+        (
+            "Font",
+            "Typeface used everywhere",
+            300.0,
+            &["System", "Bahnschrift", "Serif", "Mono"],
+            cfg.pick(Pick::Font) as usize,
+            &|i| UiAction::SetPick(Pick::Font, i as u8),
+        ),
+        ("Idle ring", "Progress dial beside the clock when idle", 230.0, &["Water", "Tasks", "Off"], cfg.status_ring.min(2) as usize, &|i| UiAction::SetStatusRing(i as u8)),
+        ("Lyric text size", "Collapsed ticker and lyrics drawer", 230.0, &["Small", "Regular", "Large"], cfg.lyric_size.min(2) as usize, &|i| UiAction::SetLyricSize(i as u8)),
+        ("Lyrics script", "Romanize Japanese kana and Korean (next song)", 230.0, &["Original", "Romanized"], cfg.romanize_lyrics as usize, &|i| UiAction::SetRomanize(i as u8)),
+        ("Language", "Interface language", 330.0, &crate::i18n::LANG_CODES, cfg.language.min(7) as usize, &|i| UiAction::SetLanguage(i as u8)),
+    ];
+    if data.live.monitors > 1 {
+        rows.insert(
+            7,
+            (
+                "Display",
+                "Numbered from left to right",
+                230.0,
+                &monitor_labels,
+                (cfg.pick(Pick::Monitor) as usize).min(monitor_labels.len() - 1),
+                &|i| UiAction::SetPick(Pick::Monitor, i as u8),
+            ),
+        );
+    }
+    let top = Rect::new(b.x, b.y, b.w, 56.0 * rows.len() as f32);
     glass(d2d, top, 18.0, 1.0);
-    let r1 = Rect::new(top.x, top.y, top.w, 56.0);
-    choice_row(
-        d2d,
-        hits,
-        r1,
-        "Style",
-        "Shape and position of the island",
-        230.0,
-        &["Notch", "Pill", "Minimal"],
-        si,
-        |i| UiAction::SetStyle(styles[i]),
-    );
-    let r2 = Rect::new(top.x, top.y + 56.0, top.w, 56.0);
-    row_divider(d2d, r2);
-    choice_row(
-        d2d,
-        hits,
-        r2,
-        "Idle ring",
-        "Progress dial beside the clock when idle",
-        230.0,
-        &["Water", "Tasks", "Off"],
-        cfg.status_ring.min(2) as usize,
-        |i| UiAction::SetStatusRing(i as u8),
-    );
-    let r3 = Rect::new(top.x, top.y + 112.0, top.w, 56.0);
-    row_divider(d2d, r3);
-    choice_row(
-        d2d,
-        hits,
-        r3,
-        "Accent colour",
-        "Auto follows the album art",
-        330.0,
-        &["Auto", "Blue", "Violet", "Rose", "Green", "Amber"],
-        cfg.accent_theme.min(5) as usize,
-        |i| UiAction::SetAccentTheme(i as u8),
-    );
-    let r4 = Rect::new(top.x, top.y + 168.0, top.w, 56.0);
-    row_divider(d2d, r4);
-    choice_row(
-        d2d,
-        hits,
-        r4,
-        "Island size",
-        "Scales the whole island",
-        230.0,
-        &["Compact", "Regular", "Large"],
-        cfg.ui_size.min(2) as usize,
-        |i| UiAction::SetUiSize(i as u8),
-    );
-    let r5 = Rect::new(top.x, top.y + 224.0, top.w, 56.0);
-    row_divider(d2d, r5);
-    choice_row(
-        d2d,
-        hits,
-        r5,
-        "Lyric text size",
-        "Collapsed ticker and lyrics drawer",
-        230.0,
-        &["Small", "Regular", "Large"],
-        cfg.lyric_size.min(2) as usize,
-        |i| UiAction::SetLyricSize(i as u8),
-    );
-    let r6 = Rect::new(top.x, top.y + 280.0, top.w, 56.0);
-    row_divider(d2d, r6);
-    choice_row(
-        d2d,
-        hits,
-        r6,
-        "Corner roundness",
-        "How rounded the island's corners are",
-        230.0,
-        &["Sharp", "Default", "Round"],
-        cfg.roundness.min(2) as usize,
-        |i| UiAction::SetRoundness(i as u8),
-    );
-    let r7 = Rect::new(top.x, top.y + 336.0, top.w, 56.0);
-    row_divider(d2d, r7);
-    choice_row(
-        d2d,
-        hits,
-        r7,
-        "Position",
-        "Where the island sits along the top edge",
-        230.0,
-        &["Centre", "Left", "Right"],
-        cfg.h_position.min(2) as usize,
-        |i| UiAction::SetHPosition(i as u8),
-    );
-    let r8 = Rect::new(top.x, top.y + 392.0, top.w, 56.0);
-    row_divider(d2d, r8);
-    choice_row(
-        d2d,
-        hits,
-        r8,
-        "Theme",
-        "Dark, light, or follow Windows",
-        230.0,
-        &["Dark", "Light", "Auto"],
-        cfg.theme.min(2) as usize,
-        |i| UiAction::SetTheme(i as u8),
-    );
-    let r9 = Rect::new(top.x, top.y + 448.0, top.w, 56.0);
-    row_divider(d2d, r9);
-    choice_row(
-        d2d,
-        hits,
-        r9,
-        "Language",
-        "Interface language",
-        330.0,
-        &crate::i18n::LANG_CODES,
-        cfg.language.min(7) as usize,
-        |i| UiAction::SetLanguage(i as u8),
-    );
-    let r10 = Rect::new(top.x, top.y + 504.0, top.w, 56.0);
-    row_divider(d2d, r10);
-    choice_row(
-        d2d,
-        hits,
-        r10,
-        "Lyrics script",
-        "Romanize Japanese kana and Korean (next song)",
-        230.0,
-        &["Original", "Romanized"],
-        cfg.romanize_lyrics as usize,
-        |i| UiAction::SetRomanize(i as u8),
-    );
+    for (i, (title, desc, w, labels, active, action)) in rows.into_iter().enumerate() {
+        let r = Rect::new(top.x, top.y + 56.0 * i as f32, top.w, 56.0);
+        if i > 0 {
+            row_divider(d2d, r);
+        }
+        choice_row(d2d, hits, r, title, desc, w, labels, active, action);
+    }
 
     let mut y = top.y + top.h;
     let rows_h = toggle_card(
@@ -998,6 +1048,12 @@ pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, h
                 "Show the animated eyes on the island",
                 cfg.mascot_enabled,
                 UiAction::ToggleMascot,
+            ),
+            (
+                "Glow with the music",
+                "A slow glow in the cover's colour while something plays",
+                cfg.on(Flag::Glow),
+                UiAction::ToggleFlag(Flag::Glow),
             ),
             (
                 "Discord controls on Home",
@@ -1032,11 +1088,37 @@ pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, h
     chip_card(
         d2d,
         hits,
-        Rect::new(b.x, y, b.w, 52.0),
+        Rect::new(b.x, y, b.w, 86.0),
         &crate::config::HOME_ITEMS,
         |k| cfg.home_hidden & (1 << k) == 0,
         UiAction::ToggleHomeItem,
     );
+    y += 86.0 + 14.0;
+
+    section_label(d2d, b.x, y, b.w, "HOME CARD ORDER  ·  CLICK ONE TO MOVE IT UP");
+    y += 20.0;
+    let order: Vec<&str> = cfg.home_order.iter().map(|c| crate::config::HOME_CARDS[*c as usize]).collect();
+    chip_card(
+        d2d,
+        hits,
+        Rect::new(b.x, y, b.w, 52.0),
+        &order,
+        |k| k > 0,
+        |k| UiAction::RaiseHomeCard(cfg.home_order[k]),
+    );
+    y += 52.0 + 14.0;
+
+    let r = Rect::new(b.x, y, b.w, 56.0);
+    glass(d2d, r, 18.0, 1.0);
+    note_row("Weather city", "Home weather card and rain alerts", r.y);
+    let city = if cfg.weather_city.is_empty() {
+        "None. Set one to add weather to Home (Open-Meteo)".to_string()
+    } else {
+        cfg.weather_city.clone()
+    };
+    d2d.draw_text("Weather city", r.x + 18.0, r.y + 10.0, r.w - 150.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
+    d2d.draw_text(&city, r.x + 18.0, r.y + 30.0, r.w - 150.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    button(d2d, hits, Rect::new(r.x + r.w - 116.0, r.cy() - 15.0, 100.0, 30.0), "Change", Btn::Secondary, UiAction::PromptCity);
 }
 
 /// A card holding one evenly spaced row of chips.
@@ -1049,11 +1131,17 @@ pub(super) fn chip_card(
     action: impl Fn(usize) -> UiAction,
 ) {
     glass(d2d, r, 18.0, 1.0);
-    let n = labels.len().max(1) as f32;
+    // More than eight chips wrap onto rows of five.
+    let cols = if labels.len() > 8 { 5 } else { labels.len().max(1) };
     let gap = 6.0;
-    let cw = (r.w - 28.0 - gap * (n - 1.0)) / n;
+    let cw = (r.w - 28.0 - gap * (cols as f32 - 1.0)) / cols as f32;
     for (k, label) in labels.iter().enumerate() {
-        let cr = Rect::new(r.x + 14.0 + k as f32 * (cw + gap), r.y + 12.0, cw, 28.0);
+        let cr = Rect::new(
+            r.x + 14.0 + (k % cols) as f32 * (cw + gap),
+            r.y + 12.0 + (k / cols) as f32 * 34.0,
+            cw,
+            28.0,
+        );
         chip(d2d, hits, cr, label, on(k), action(k));
     }
 }
@@ -1073,6 +1161,7 @@ pub(super) fn integration_card(
     icon: impl Fn(&D2dRenderer, f32, f32, D2D1_COLOR_F),
     buttons: &[(&str, Btn, UiAction)],
 ) {
+    note_row(name, note, r.y);
     card_tinted(d2d, r, tint, 0.16);
     let (bx, by) = (r.x + 18.0 + 20.0, r.y + 18.0 + 20.0);
     d2d.fill_glow(bx, by, 26.0, 26.0, with_alpha(tint, 0.25));
@@ -1320,12 +1409,20 @@ pub(super) fn settings_about(
         b.x,
         top.y + top.h + 10.0,
         b.w,
-        &[(
-            "Check automatically",
-            "Looks for a new version shortly after start, then every 12 hours",
-            cfg.auto_update,
-            UiAction::ToggleAutoUpdate,
-        )],
+        &[
+            (
+                "Check automatically",
+                "Looks for a new version shortly after start, then every 12 hours",
+                cfg.auto_update,
+                UiAction::ToggleAutoUpdate,
+            ),
+            (
+                "Try beta versions",
+                "Also offers pre-releases, which may have rough edges",
+                cfg.on(Flag::BetaUpdates),
+                UiAction::ToggleFlag(Flag::BetaUpdates),
+            ),
+        ],
     );
 
     let y = top.y + top.h + 10.0 + h + 18.0;
@@ -1422,4 +1519,42 @@ pub(super) fn settings_about(
         &d2d.font_tiny,
         0,
     );
+
+    let y3 = y2 + 48.0;
+    section_label(d2d, b.x, y3, b.w, "WHAT'S NEW");
+    button(d2d, hits, Rect::new(b.x + b.w - 112.0, y3 - 6.0, 112.0, 26.0), "All versions", Btn::Secondary, UiAction::OpenChangelog);
+    let notes = crate::modules::updater::latest_notes();
+    let nr = text_card(d2d, b.x, y3 + 26.0, b.w, &notes, TEXT_SECONDARY);
+    if !data.live.log_tail.is_empty() {
+        let y4 = nr + 18.0;
+        section_label(d2d, b.x, y4, b.w, "RECENT LOG");
+        let lines: Vec<&str> = data.live.log_tail.iter().map(String::as_str).collect();
+        text_card(d2d, b.x, y4 + 22.0, b.w, &lines, TEXT_MUTED);
+        // Text takes no clicks, but the page still has to scroll down to it.
+        hits.push_slider(Rect::new(b.x, y4 + 22.0 + 20.0 * lines.len() as f32 + 16.0, 0.0, 0.0), u8::MAX, 0);
+    } else {
+        hits.push_slider(Rect::new(b.x, nr, 0.0, 0.0), u8::MAX, 0);
+    }
+}
+
+/// Lines of small text on a card; returns its bottom edge.
+fn text_card(d2d: &D2dRenderer, x: f32, y: f32, w: f32, lines: &[&str], col: D2D1_COLOR_F) -> f32 {
+    let r = Rect::new(x, y, w, 20.0 * lines.len() as f32 + 16.0);
+    glass(d2d, r, 14.0, 1.0);
+    for (i, l) in lines.iter().enumerate() {
+        d2d.draw_text(l, x + 16.0, y + 8.0 + i as f32 * 20.0, w - 32.0, 20.0, col, &d2d.font_tiny, 0);
+    }
+    y + r.h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_matches;
+
+    #[test]
+    fn search_needs_every_word() {
+        assert!(row_matches("rain", "Rain soon", "A heads-up"));
+        assert!(row_matches("HEADS rain", "Rain soon", "A heads-up"));
+        assert!(!row_matches("rain snow", "Rain soon", "A heads-up"));
+    }
 }

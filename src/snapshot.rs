@@ -21,6 +21,7 @@ use crate::modules::tasks::{Repeat, TaskFilter, TaskItem};
 use crate::modules::timer::TimerState;
 use crate::modules::water::WaterState;
 use crate::os::d2d::D2dRenderer;
+use crate::modules::activity::{Activity, ActivityKind, LiveInfo};
 use crate::state::{ExpandedTab, FocusMode, NotchStateMachine, PeekKind};
 use crate::ui::shell::{draw_shell, expanded_height_for, ShellData, UiHitMap};
 use crate::ui::theme::{rgba, SKY};
@@ -145,7 +146,42 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         let sys_hist: std::collections::VecDeque<(f32, f32)> = (0..60).map(|i| (0.2 + 0.15 * ((i as f32) * 0.4).sin().abs(), 0.55 + 0.02 * (i as f32 / 10.0))).collect();
         let mut spotify = spotify.clone();
         spotify.view_queue = name.contains("queue");
+        let mut live = LiveInfo {
+            toast_app: "Messages".into(),
+            monitors: 2,
+            battery_health: Some(0.92),
+            find: if name.contains("_find") { "alert".into() } else { String::new() },
+            log_tail: vec!["2026-12-22 09:00:00 WARN  update check failed: Couldn't reach GitHub".into()],
+            weather: Some(crate::modules::weather::Report {
+                name: "Colombo".into(),
+                temp: 28.6,
+                code: 2,
+                wind: 11.0,
+                hours: [28.6, 29.4, 30.1, 30.4, 29.9, 28.7, 27.6, 26.9, 26.3, 25.9, 25.6, 25.4]
+                    .iter()
+                    .zip([5.0, 10.0, 30.0, 65.0, 80.0, 70.0, 40.0, 20.0, 10.0, 5.0, 0.0, 0.0])
+                    .map(|(t, r)| (*t, r))
+                    .collect(),
+            }),
+            ..Default::default()
+        };
+        if name.contains("_call") {
+            let mut a = Activity::new(ActivityKind::Call, "Zoom".into());
+            a.since -= std::time::Duration::from_secs(754);
+            live.call = Some(a);
+        }
+        if name.contains("_job") {
+            let mut a = Activity::new(ActivityKind::Job, "Rendering video".into());
+            (a.detail, a.frac) = ("42%".into(), Some(0.42));
+            live.job = Some(a);
+        }
+        if name.contains("_fetching") {
+            let mut a = Activity::new(ActivityKind::Download, "ubuntu-26.04-desktop.iso".into());
+            a.detail = "1.24 GB · 38.2 MB/s".into();
+            live.download = Some(a);
+        }
         let data = ShellData {
+            live: &live,
             anim_t: 1.3,
             media,
             art: if media.has_track() { art_bmp.as_ref() } else { None },
@@ -155,13 +191,13 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             show_lists: name.contains("lists") || name.contains("queue"),
             sp_ctl: name.starts_with("tab_music") || name.contains("home"),
             src_vol: Some((0.72, false)),
-            settings_page: name.strip_prefix("settings_window_p").and_then(|p| p.parse().ok()).unwrap_or(0),
+            settings_page: name.strip_prefix("settings_window_p").and_then(|p| p[..1].parse().ok()).unwrap_or(0),
             prev_art: if name.contains("swap") { art_bmp.as_ref() } else { None },
             art_swap: if name.contains("swap") { 0.4 } else { 1.0 },
             prev_title: if name.contains("swap") { "Previous Song" } else { "" },
             prev_artist: if name.contains("swap") { "Someone Else" } else { "" },
             swap: if name.contains("swap") { 0.4 } else { 1.0 },
-            seek_preview: None,
+            seek_preview: name.contains("_scrub").then_some(0.62),
             master_vol: 0.62,
             master_muted: false,
             brightness: BrightnessState { level: 0.7, supported: true },
@@ -212,6 +248,13 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },
         };
         let mut hits = UiHitMap::default();
+        if name.contains("_nav") {
+            // The ring needs last frame's controls.
+            hits.nav = Some(4);
+        }
+        if name.contains("_hover") {
+            hits.mouse = Some((cw * 0.5, 17.0));
+        }
         if name.ends_with("_tip") {
             hits.mouse = Some((cw * 0.5 + 226.0, 27.0));
             hits.tip_on = true;
@@ -305,6 +348,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_vpn_down", PeekKind::Network { kind: NetKind::Vpn, up: false }, "VPN disconnected", "Work VPN"),
         ("peek_offline", PeekKind::Network { kind: NetKind::Offline, up: false }, "No internet", "Connection lost"),
         ("peek_copied", PeekKind::Copied, "Copied", "1,440.5"),
+        ("peek_toast", PeekKind::Toast(7), "Dinner at 7?", "Messages · Alex: I booked the usual table"),
+        ("peek_info", PeekKind::Info, "Rain soon", "Colombo · in about 2 hours"),
         ("peek_notice", PeekKind::Notice, "Couldn't open", "nosuchapp"),
     ];
     for (name, kind, t, s) in peeks {
@@ -312,6 +357,40 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.show_peek(kind, t, s, &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &media, &stopped, true);
+    }
+
+    // Live activities, hover controls and scrubbing on the resting island.
+    for (name, width, m) in [
+        ("edge_call", 220.0, &media),
+        ("edge_job", 232.0, &none),
+        ("edge_fetching", 390.0, &none),
+        ("edge_music_job", 300.0, &media),
+        ("edge_hover", 300.0, &media),
+        ("edge_scrub", 300.0, &media),
+    ] {
+        let mut c2 = cfg.clone();
+        c2.open_click = name.contains("hover");
+        let mut sm = NotchStateMachine::new(&c2);
+        sm.hover_active = c2.open_click;
+        sm.set_live_width(Some(width), &c2);
+        settle(&mut sm);
+        render(name, &sm, &c2, m, &stopped, false);
+    }
+    {
+        let mut c2 = cfg.clone();
+        c2.weather_city = "Colombo".into();
+        c2.home_hidden = 0;
+        let mut sm = NotchStateMachine::new(&c2);
+        sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
+        sm.expand(ExpandedTab::Today, &c2);
+        settle(&mut sm);
+        render("home_everything_nav", &sm, &c2, &media, &stopped, false);
+        c2.home_order = vec![3, 2, 0, 1, 4];
+        c2.home_hidden = 0b1_1110;
+        sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
+        sm.expand(ExpandedTab::Today, &c2);
+        settle(&mut sm);
+        render("home_reordered", &sm, &c2, &media, &stopped, false);
     }
 
     // Expanded tabs
@@ -330,6 +409,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         for p in 0..crate::ui::shell::SETTINGS_PAGE_COUNT {
             render(&format!("settings_window_p{p}"), &sm, &cfg, &media, &stopped, true);
         }
+        render("settings_window_p3_nav", &sm, &cfg, &media, &stopped, true);
+        render("settings_window_find", &sm, &cfg, &media, &stopped, true);
     }
 
     // Pill style expanded: glow must stay inside the rounded corners.
@@ -372,7 +453,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
 
     // Home with the right column mostly switched off.
-    for (name, mask) in [("home_launch_only", 0b11110u8), ("home_week_launch", 0b11100u8), ("home_player_only", 0b111110u8)] {
+    for (name, mask) in [("home_launch_only", 0b1_0001_1110u16), ("home_week_launch", 0b1_0001_1100u16), ("home_player_only", 0b1_1011_1110u16)] {
         let mut c2 = cfg.clone();
         c2.home_hidden = mask;
         let mut sm = NotchStateMachine::new(&c2);
@@ -383,7 +464,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
 
     // Home with the optional Discord card (full layout, and with the right column mostly off).
-    for (name, mask) in [("home_discord", 0u8), ("home_discord_only", 0b111110u8)] {
+    for (name, mask) in [("home_discord", 0x100u16), ("home_discord_only", 0b1_1011_1110u16)] {
         let mut c2 = cfg.clone();
         c2.home_hidden = mask;
         c2.home_discord = true;

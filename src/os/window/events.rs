@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// Shown one after another behind the welcome on the first run.
+const TOUR: [(&str, &str); 3] = [
+    ("Search or calculate", "Ctrl + Alt + Space, then try 20 usd to eur"),
+    ("Drop files on it", "They wait on the shelf until you need them"),
+    ("Make it yours", "Right-click the island for Settings"),
+];
+
+fn high_contrast_on() -> bool {
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+    let mut hc = HIGHCONTRASTW { cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, Some(&mut hc as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+    };
+    ok.is_ok() && hc.dwFlags.0 & HCF_HIGHCONTRASTON.0 != 0
+}
+
 impl WindowInner {
     /// Layout / charger / battery events. Runs on the 1 s tick and straight away when Windows
     /// broadcasts a power-status change, so unplugging shows its alert without the poll delay.
@@ -62,11 +79,16 @@ impl WindowInner {
             if ok {
                 crate::state::REDUCED_MOTION.store(!on.as_bool(), Ordering::Relaxed);
             }
+            let contrast = high_contrast_on();
+            if crate::state::HIGH_CONTRAST.swap(contrast, Ordering::Relaxed) != contrast {
+                self.paint();
+            }
             if self.cfg.theme == 2 {
                 self.cfg.apply_globals();
             }
         }
-        if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD {
+        let home_stats = self.sm.active_tab == ExpandedTab::Today && self.cfg.home_hidden & (1 << 8) == 0;
+        if self.sm.state == NotchState::Expanded && (self.sm.active_tab == ExpandedTab::HUD || home_stats) {
             self.stats.sample();
             self.paint();
         }
@@ -83,13 +105,19 @@ impl WindowInner {
         }
         if self.slow_ticks.is_multiple_of(10) {
             if let Some((t, sub)) = crate::modules::agenda::due_soon(&mut self.agenda_announced) {
-                self.sm.show_peek(PeekKind::Notice, t, sub, &cfg);
+                self.sm.show_peek(PeekKind::Info, t, sub, &cfg);
             }
         }
         if self.slow_ticks == 3 {
             if let Some((t, sub)) = crate::modules::updater::whats_new_once() {
                 let cfg = self.cfg.clone();
-                self.sm.show_peek(PeekKind::Notice, t, sub, &cfg);
+                let first_run = t == crate::modules::updater::WELCOME;
+                self.sm.show_peek(PeekKind::Info, t, sub, &cfg);
+                if first_run {
+                    for (t, s) in TOUR {
+                        self.sm.show_peek(PeekKind::Info, t, s, &cfg);
+                    }
+                }
             }
         }
         if self.slow_ticks.is_multiple_of(2) {
@@ -107,6 +135,7 @@ impl WindowInner {
                 self.master_vol = v;
                 self.master_muted = m;
             }
+            self.poll_activities();
             let sensors = sensors_in_use();
             if sensors != self.sensors {
                 for (now, was, cap, label) in [
@@ -126,7 +155,7 @@ impl WindowInner {
                     if now && !was && self.cfg.device_alerts {
                         if let Some(app) = crate::modules::privacy::capability_app(cap) {
                             let cfg = self.cfg.clone();
-                            self.sm.show_peek(PeekKind::Notice, label, app, &cfg);
+                            self.sm.show_peek(PeekKind::Info, label, app, &cfg);
                         }
                     }
                 }
@@ -209,7 +238,8 @@ impl WindowInner {
         }
         let has_live = self.media_snap.is_playing
             || live_timer(&self.timer, &self.quick).is_some()
-            || self.stopwatch.running;
+            || self.stopwatch.running
+            || self.live_info.main().is_some();
         self.sm.update_mascot_idle(&cfg, has_live);
         self.drain_lyrics();
         self.update_live_width();
@@ -299,32 +329,131 @@ impl WindowInner {
             return;
         }
         let cfg = self.cfg.clone();
-        for m in msgs.into_iter().rev().take(1) {
+        for m in msgs {
             match m {
                 LiveMsg::Notify { title, sub } => {
-                    self.sm.show_peek(PeekKind::Notice, title, sub, &cfg)
+                    self.sm.show_peek(PeekKind::Info, title, sub, &cfg)
                 }
                 LiveMsg::Timer { secs, label } => {
                     self.quick
                         .start_quick(secs, if label.is_empty() { "Timer" } else { &label });
                     self.focus_mode = FocusMode::Timer;
-                    self.update_live_width();
                 }
                 LiveMsg::Progress { pct, label } => {
-                    let sub = if label.is_empty() {
-                        format!("{pct}%")
+                    let label = if label.is_empty() { "In progress".to_string() } else { label };
+                    if pct >= 100 {
+                        self.live_info.job = None;
+                        self.sm.show_peek(PeekKind::Info, "Done", label, &cfg);
                     } else {
-                        format!("{pct}% · {label}")
-                    };
-                    self.sm.show_peek(
-                        PeekKind::Download,
-                        if pct >= 100 { "Done" } else { "In progress" },
-                        sub,
-                        &cfg,
-                    );
+                        self.set_job(label, format!("{pct}%"), Some(pct as f32 / 100.0));
+                    }
                 }
+                LiveMsg::Status(text) => self.set_job(text, String::new(), None),
+                LiveMsg::Clear => self.live_info.job = None,
             }
         }
+        self.update_live_width();
+        self.tick();
+        if self.visible {
+            self.paint();
+        }
+    }
+
+    /// Shows or updates the script activity; its clock keeps running while the label stays.
+    fn set_job(&mut self, label: String, detail: String, frac: Option<f32>) {
+        let mut a = Activity::new(ActivityKind::Job, label);
+        if let Some(old) = self.live_info.job.as_ref().filter(|o| o.label == a.label) {
+            a.since = old.since;
+        }
+        (a.detail, a.frac) = (detail, frac);
+        self.live_info.job = Some(a);
+    }
+
+    /// Every 2 s: calls, running downloads, Home weather and what only Settings shows.
+    fn poll_activities(&mut self) {
+        self.live_info.expire();
+        let call = if self.cfg.on(Flag::CallTimer) {
+            let apps = crate::modules::privacy::capability_apps("microphone");
+            apps.iter().find_map(|a| activity::meeting_app(a))
+        } else {
+            None
+        };
+        match call {
+            Some(app) if self.live_info.call.as_ref().is_some_and(|c| c.label == app) => {}
+            Some(app) => self.live_info.call = Some(Activity::new(ActivityKind::Call, app.into())),
+            None => self.live_info.call = None,
+        }
+        let running = if self.cfg.on(Flag::DownloadProgress) { self.downloads.progress() } else { None };
+        self.live_info.download = running.map(|(name, bytes, rate)| {
+            let since = self.live_info.download.as_ref().map(|d| d.since);
+            let mut a = Activity::new(ActivityKind::Download, name);
+            a.since = since.unwrap_or(a.since);
+            a.detail = if rate > 1.0 {
+                format!("{} · {}/s", activity::fmt_size(bytes), activity::fmt_size(rate as u64))
+            } else {
+                activity::fmt_size(bytes)
+            };
+            a
+        });
+        self.live_info.toast_denied = self.cfg.on(Flag::MirrorToasts) && self.toasts.denied();
+        if !self.cfg.weather_city.is_empty() {
+            self.live_info.weather = crate::modules::weather::current(&self.cfg.weather_city).0;
+            self.warn_about_rain();
+        }
+        let home_open = self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Today;
+        if home_open && self.live_info.battery_health.is_none() && self.cfg.home_hidden & (1 << 8) == 0 {
+            self.live_info.battery_health = crate::modules::sysstats::battery_health();
+        }
+        if self.settings_hwnd.is_some() && self.settings_page == 6 {
+            self.live_info.log_tail = crate::log::tail(8);
+        }
+    }
+
+    /// One heads-up when rain is likely within two hours, then quiet for six.
+    fn warn_about_rain(&mut self) {
+        let Some(h) = self.live_info.weather.as_ref().and_then(|w| w.rain_in()) else {
+            return;
+        };
+        let recent = self.rain_warned.is_some_and(|t| t.elapsed() < Duration::from_secs(6 * 3600));
+        if !(1..=2).contains(&h) || recent || !self.cfg.on(Flag::RainAlerts) || self.sm.state != NotchState::Collapsed {
+            return;
+        }
+        self.rain_warned = Some(Instant::now());
+        let cfg = self.cfg.clone();
+        let when = if h == 1 { "within the hour".to_string() } else { format!("in about {h} hours") };
+        self.sm.show_peek(PeekKind::Info, "Rain soon", format!("{} · {when}", cfg.weather_city), &cfg);
+    }
+
+    /// Exchange rates or weather arrived.
+    pub(super) fn on_fetched(&mut self) {
+        if !self.cfg.weather_city.is_empty() {
+            self.live_info.weather = crate::modules::weather::current(&self.cfg.weather_city).0;
+        }
+        if self.visible {
+            self.paint();
+        }
+    }
+
+    pub(super) fn on_display_change(&mut self) {
+        self.live_info.monitors = monitor_rects().len();
+        self.relayout();
+        self.paint();
+    }
+
+    /// Mirrored Windows notifications.
+    pub(super) fn on_toasts(&mut self) {
+        let new = self.toasts.drain();
+        if !self.cfg.on(Flag::MirrorToasts) {
+            return;
+        }
+        let cfg = self.cfg.clone();
+        for t in new {
+            let sub = if t.body.is_empty() || t.title == t.app { t.body.clone() } else { format!("{} · {}", t.app, t.body) };
+            self.sm.show_peek(PeekKind::Toast(t.id), t.title.clone(), sub, &cfg);
+            self.toast_log.push(t);
+        }
+        let extra = self.toast_log.len().saturating_sub(16);
+        self.toast_log.drain(..extra);
         self.tick();
         if self.visible {
             self.paint();
@@ -370,7 +499,7 @@ impl WindowInner {
                 w.update_announced = v.clone();
                 let cfg = w.cfg.clone();
                 w.sm.show_peek(
-                    PeekKind::Download,
+                    PeekKind::Info,
                     "Update available",
                     format!("Islet v{v} · open Settings to install"),
                     &cfg,

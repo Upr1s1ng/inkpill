@@ -65,7 +65,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-use crate::config::{AppConfig, NotchStyle};
+use crate::config::{AppConfig, Flag, NotchStyle, Pick};
+use crate::modules::activity::{self, Activity, ActivityKind, LiveInfo};
 use crate::modules::audio::{looks_like_headphones, AppAudioSession, AudioController};
 use crate::modules::brightness::{BrightnessState, BrightnessWorker};
 use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
@@ -77,6 +78,7 @@ use crate::modules::lyrics::{
     active_line_index, fetch_lyrics_async, line_transition_near, LyricsResult,
 };
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
+use crate::modules::notifications::{Toast, ToastFeed};
 use crate::modules::privacy::{sensors_in_use, SensorUse};
 use crate::modules::screenshot::{
     clipboard_has_only_image, read_clipboard_image, screenshots_dir, ClipImage,
@@ -134,17 +136,22 @@ const HOTKEY_SEARCH: i32 = 2;
 const HOTKEY_EXPAND: i32 = 3;
 const HOTKEY_PREV_TAB: i32 = 4;
 const HOTKEY_NEXT_TAB: i32 = 5;
+/// Opt-in extras (`Flag::MediaKeys`).
+const HOTKEY_PLAY: i32 = 6;
+const HOTKEY_MUTE: i32 = 7;
+const HOTKEY_FOCUS: i32 = 8;
+const ALL_HOTKEYS: std::ops::RangeInclusive<i32> = HOTKEY_TOGGLE_HIDE..=HOTKEY_FOCUS;
 
-/// (Re)registers the three global shortcuts with the chosen modifier preset.
-fn register_hotkeys(hwnd: HWND, preset: u8) {
+/// (Re)registers the global shortcuts with the chosen modifier preset.
+fn register_hotkeys(hwnd: HWND, cfg: &AppConfig) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_SHIFT, MOD_WIN};
-    let m = match preset {
+    let m = match cfg.hotkey_mods {
         1 => MOD_CONTROL.0 | MOD_SHIFT.0,
         2 => MOD_WIN.0 | MOD_ALT.0,
         _ => MOD_CONTROL.0 | MOD_ALT.0,
     } | MOD_NOREPEAT.0;
     unsafe {
-        for id in [HOTKEY_TOGGLE_HIDE, HOTKEY_SEARCH, HOTKEY_EXPAND, HOTKEY_PREV_TAB, HOTKEY_NEXT_TAB] {
+        for id in ALL_HOTKEYS {
             let _ = UnregisterHotKey(Some(hwnd), id);
         }
         let _ = RegisterHotKey(
@@ -163,6 +170,11 @@ fn register_hotkeys(hwnd: HWND, preset: u8) {
         // Keyboard navigation: the island never takes focus, so tab switching is a hotkey.
         let _ = RegisterHotKey(Some(hwnd), HOTKEY_PREV_TAB, HOT_KEY_MODIFIERS(m), 0x25); // VK_LEFT
         let _ = RegisterHotKey(Some(hwnd), HOTKEY_NEXT_TAB, HOT_KEY_MODIFIERS(m), 0x27); // VK_RIGHT
+        if cfg.on(Flag::MediaKeys) {
+            for (id, key) in [(HOTKEY_PLAY, b'P'), (HOTKEY_MUTE, b'M'), (HOTKEY_FOCUS, b'F')] {
+                let _ = RegisterHotKey(Some(hwnd), id, HOT_KEY_MODIFIERS(m), key as u32);
+            }
+        }
     }
 }
 const WM_TRAY: u32 = WM_APP + 1;
@@ -180,6 +192,14 @@ const WM_UPDATE_STATE: u32 = WM_APP + 11;
 const WM_LIVE_UPDATE: u32 = WM_APP + 12;
 /// Master volume or mute changed (Core Audio callback).
 const WM_VOLUME: u32 = WM_APP + 13;
+/// New Windows notifications to mirror.
+const WM_TOASTS: u32 = WM_APP + 14;
+static MISSED_TOASTS: AtomicBool = AtomicBool::new(false);
+/// The display layout changed while the window state was borrowed.
+static MISSED_LAYOUT: AtomicBool = AtomicBool::new(false);
+static MISSED_TASKBAR: AtomicBool = AtomicBool::new(false);
+/// Last global shortcut pressed while the window state was borrowed (0 = none).
+static MISSED_HOTKEY: AtomicU32 = AtomicU32::new(0);
 static MISSED_LIVE: AtomicBool = AtomicBool::new(false);
 const WM_DEVICECHANGE: u32 = 0x0219;
 
@@ -257,6 +277,11 @@ struct WindowInner {
     drag: Option<(u8, u32)>,
     /// Button pressed on a shelf row (DIP position, index): moving far enough drags the file out.
     shelf_press: Option<(f32, f32, usize)>,
+    /// Button held on the resting island (see `input`).
+    press: Option<input::Press>,
+    /// `sm.peek_seq` last sounded and announced.
+    peek_heard: u32,
+    rain_warned: Option<Instant>,
     /// Header tab being pressed: (tab, start x, dragging yet). Dragging reorders the tabs.
     tab_press: Option<(ExpandedTab, f32, bool)>,
     /// Standalone Settings window (see `settings_win`).
@@ -282,6 +307,10 @@ struct WindowInner {
     update_announced: String,
     downloads: DownloadWatcher,
     live: crate::modules::live::LiveFeed,
+    live_info: LiveInfo,
+    toasts: ToastFeed,
+    /// Recent mirrored toasts, so a peek's buttons know their app.
+    toast_log: Vec<Toast>,
     last_download: Option<String>,
     /// Thumbnail of the last clipboard image (fingerprint, pixels) and its device bitmap.
     shot_thumb: Option<(u64, ClipImage)>,
@@ -350,6 +379,7 @@ enum GlideKind {
 
 mod actions;
 mod events;
+mod input;
 mod proc;
 mod settings_win;
 mod step_aside;
@@ -471,6 +501,8 @@ impl NotchWindow {
         let mut timer = TimerState::default();
         timer.configure(cfg.pomodoro_focus_mins, cfg.pomodoro_short_break_mins);
         let now = Instant::now();
+        let toasts = ToastFeed::spawn(hwnd, WM_TOASTS, cfg.on(Flag::MirrorToasts));
+        updater.set_beta(cfg.on(Flag::BetaUpdates));
 
         let inner = Rc::new(RefCell::new(WindowInner {
             hwnd,
@@ -516,6 +548,9 @@ impl NotchWindow {
             agenda_announced: 0,
             drag: None,
             shelf_press: None,
+            press: None,
+            peek_heard: 0,
+            rain_warned: None,
             tab_press: None,
             settings_hwnd: None,
             settings_d2d: None,
@@ -538,6 +573,9 @@ impl NotchWindow {
             update_announced: String::new(),
             downloads: DownloadWatcher::spawn(hwnd, WM_DOWNLOAD_DONE),
             live: crate::modules::live::LiveFeed::spawn(hwnd, WM_LIVE_UPDATE),
+            live_info: LiveInfo { monitors: monitor_rects().len(), ..Default::default() },
+            toasts,
+            toast_log: Vec::new(),
             last_download: None,
             shot_thumb: None,
             shot_cache: None,
@@ -585,7 +623,7 @@ impl NotchWindow {
         ACTIVE_WINDOW.with(|slot| *slot.borrow_mut() = Some(inner.clone()));
 
         unsafe {
-            register_hotkeys(hwnd, inner.borrow().cfg.hotkey_mods);
+            register_hotkeys(hwnd, &inner.borrow().cfg);
             SetTimer(Some(hwnd), TIMER_SLOW_ID, 1000, None);
             SetTimer(Some(hwnd), TIMER_FAST_ID, 100, None);
         }
@@ -664,9 +702,15 @@ impl WindowInner {
         )
     }
 
-    /// Positions and sizes the window for the primary monitor and current DPI.
+    /// The display picked in Settings, or the main one while that is not connected.
+    fn chosen_monitor(&self) -> RECT {
+        let n = self.cfg.pick(Pick::Monitor) as usize;
+        n.checked_sub(1).and_then(|i| monitor_rects().get(i).copied()).unwrap_or_else(primary_monitor_rect)
+    }
+
+    /// Positions and sizes the window for the chosen monitor and current DPI.
     fn relayout(&mut self) {
-        self.mon_rect = primary_monitor_rect();
+        self.mon_rect = self.chosen_monitor();
         let (cw, ch) = self.canvas_dip();
         let s = self.scale();
         let pw = (cw * s).ceil() as i32;
@@ -737,7 +781,8 @@ impl WindowInner {
                     && self.task_pop_state().is_some())
                 || match self.sm.state {
                     NotchState::Collapsed => {
-                        playing && !counting && self.cfg.style != NotchStyle::Minimal
+                        ((playing && !counting) || self.live_info.main().is_some())
+                            && self.cfg.style != NotchStyle::Minimal
                     }
                     NotchState::Peek => self
                         .sm
@@ -890,6 +935,10 @@ impl WindowInner {
             3 => (255, 92, 138),
             4 => (48, 232, 160),
             5 => (255, 196, 46),
+            6 => {
+                let c = self.cfg.accent_custom;
+                ((c >> 16) as u8, (c >> 8) as u8, c as u8)
+            }
             _ => target_in.unwrap_or(DEFAULT_ACCENT),
         };
         self.last_media_accent = target_in;
@@ -1093,8 +1142,13 @@ impl WindowInner {
         if cmd.as_ref().is_some_and(|c| c.uses_rates) {
             crate::modules::rates::ensure_fresh(self.hwnd.0 as isize, WM_RATES_READY);
         }
+        if let Some(PeekKind::Toast(id)) = self.sm.peek.as_ref().map(|p| p.kind.clone()) {
+            let app = self.toast_log.iter().find(|t| t.id == id).map(|t| t.app.clone());
+            self.live_info.toast_app = app.unwrap_or_default();
+        }
         let (ar, ag, ab) = self.accent_rgb();
         let data = ShellData {
+            live: &self.live_info,
             anim_t: self.started.elapsed().as_secs_f32(),
             media: &self.media_snap,
             art: art.as_ref(),
@@ -1190,7 +1244,25 @@ impl WindowInner {
         }
     }
 
+    /// Sounds and speaks a peek once, when it appears.
+    fn notice_new_peek(&mut self) {
+        if self.peek_heard == self.sm.peek_seq {
+            return;
+        }
+        self.peek_heard = self.sm.peek_seq;
+        let Some(p) = self.sm.peek.as_ref().filter(|p| !p.kind.is_hud()) else {
+            return;
+        };
+        crate::os::accessibility::announce(self.hwnd, &format!("{}. {}", p.title, p.subtitle));
+        // Reminders already have their own chime.
+        let chimes = matches!(p.kind, PeekKind::Water | PeekKind::Task | PeekKind::Timer);
+        if self.cfg.on(Flag::UiSounds) && !chimes {
+            crate::os::sounds::peek();
+        }
+    }
+
     fn tick(&mut self) {
+        self.notice_new_peek();
         let want_h = expanded_height_for(
             &self.cfg,
             self.sm.active_tab,
@@ -1236,6 +1308,9 @@ impl WindowInner {
             return;
         }
         self.focused_input = input_id;
+        if input_id != Some(input::NAV) {
+            self.hits.nav = None;
+        }
         let enabled = input_id.is_some();
         self.sm.input_focused = enabled;
         unsafe {
@@ -1382,8 +1457,43 @@ impl WindowInner {
         }
     }
 
+    /// Makes everything outside `cfg` follow it, after settings were reset or imported.
+    fn apply_settings(&mut self) {
+        self.cfg.apply_globals();
+        self.cfg.save();
+        self.apply_capture_exclusion();
+        register_hotkeys(self.hwnd, &self.cfg);
+        self.toasts.set_enabled(self.cfg.on(Flag::MirrorToasts));
+        self.updater.set_auto(self.cfg.auto_update);
+        self.updater.set_beta(self.cfg.on(Flag::BetaUpdates));
+        crate::modules::lyrics::set_lyric_lead_ms(self.cfg.lyric_offset_ms);
+        self.timer.configure(self.cfg.pomodoro_focus_mins, self.cfg.pomodoro_short_break_mins);
+        self.water.state.goal_ml = self.cfg.daily_goal_ml;
+        self.water.save();
+        self.show_lyrics = self.cfg.show_lyrics;
+        self.reload_fonts();
+        let cfg = self.cfg.clone();
+        self.sm.set_tab_order(&cfg.tab_order);
+        self.sm.apply_targets(&cfg);
+        self.relayout();
+        let t = self.last_media_accent;
+        self.sync_accent(t);
+    }
+
+    fn reload_fonts(&mut self) {
+        self.d2d.reload_fonts();
+        if let Some(d) = &mut self.settings_d2d {
+            d.reload_fonts();
+        }
+    }
+
     fn toggle_privacy(&mut self) {
         self.cfg.exclude_from_capture = !self.cfg.exclude_from_capture;
+        self.apply_capture_exclusion();
+        self.cfg.save();
+    }
+
+    fn apply_capture_exclusion(&self) {
         unsafe {
             let _ = SetWindowDisplayAffinity(
                 self.hwnd,
@@ -1394,7 +1504,6 @@ impl WindowInner {
                 },
             );
         }
-        self.cfg.save();
     }
 
     fn apply_slider(&mut self, kind: u8, id: u32, ratio: f32, commit: bool) {
@@ -1511,6 +1620,10 @@ impl WindowInner {
             self.drawer_open(),
             self.lists_open(),
         );
+        if self.sm.state != NotchState::Expanded && cfg.on(Flag::UiSounds) {
+            crate::os::sounds::open();
+        }
+        self.hits.nav = None;
         self.sm.expand(tab, &cfg);
         if tab == ExpandedTab::HUD {
             self.app_sessions = self.audio.list_app_sessions();
@@ -1531,13 +1644,14 @@ impl WindowInner {
         self.discord.stop();
         self.spotify.stop();
         self.remove_tray_icon();
+        crate::os::accessibility::shutdown(self.hwnd);
         unsafe {
             let _ = RemoveClipboardFormatListener(self.hwnd);
             let _ = RevokeDragDrop(self.hwnd);
             for id in [TIMER_SLOW_ID, TIMER_FAST_ID, TIMER_AMBIENT_ID] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
-            for id in [HOTKEY_TOGGLE_HIDE, HOTKEY_SEARCH, HOTKEY_EXPAND, HOTKEY_PREV_TAB, HOTKEY_NEXT_TAB] {
+            for id in ALL_HOTKEYS {
                 let _ = UnregisterHotKey(Some(self.hwnd), id);
             }
             if !self.win_event_hook.is_invalid() {
@@ -1561,6 +1675,21 @@ impl WindowInner {
             .find(|(_, k, i)| *k == kind && *i == id)
             .map(|(r, _, _)| ((px - r.x) / r.w.max(1.0)).clamp(0.0, 1.0))
     }
+}
+
+/// Every display, left to right (then top to bottom).
+fn monitor_rects() -> Vec<RECT> {
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+    unsafe extern "system" fn add(_: HMONITOR, _: HDC, r: *mut RECT, out: LPARAM) -> windows::core::BOOL {
+        (*(out.0 as *mut Vec<RECT>)).push(*r);
+        true.into()
+    }
+    let mut v: Vec<RECT> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(add), LPARAM(&mut v as *mut _ as isize));
+    }
+    v.sort_by_key(|r| (r.left, r.top));
+    v
 }
 
 fn primary_monitor_rect() -> RECT {

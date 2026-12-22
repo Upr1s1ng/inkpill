@@ -1,6 +1,6 @@
 [package]
 name = "islet"
-version = "0.1.78"
+version = "0.1.79"
 edition = "2021"
 description = "Lightweight native Windows 10/11 Dynamic Island notch in Pure Rust + Direct2D (built with AI assistance)"
 repository = "https://github.com/Upr1s1ng/islet"
@@ -22,6 +22,11 @@ features = [
     "Media_Control",
     "Networking_Connectivity",
     "Storage_Streams",
+    "UI_Notifications",
+    "UI_Notifications_Management",
+    "ApplicationModel",
+    "Devices_Power",
+    "System",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Devices_FunctionDiscovery",

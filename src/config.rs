@@ -116,7 +116,7 @@ pub struct AppConfig {
     /// Header order as indices into `ExpandedTab::ALL` (a permutation; drag tabs to change).
     pub tab_order: Vec<u8>,
     /// Bit set = that Home element is hidden (see `HOME_ITEMS`).
-    pub home_hidden: u8,
+    pub home_hidden: u16,
     /// Peek when a download finishes and put the file on the shelf.
     pub download_alerts: bool,
     /// Peek for USB, Bluetooth and network (Wi-Fi / Ethernet / VPN) changes.
@@ -140,6 +140,72 @@ pub struct AppConfig {
     pub speaker_max: u8,
     /// Look for new releases in the background (installing is always a click).
     pub auto_update: bool,
+    /// Bits of [`Flag`].
+    pub flags: u32,
+    /// Values of [`Pick`].
+    pub picks: [u8; Pick::ALL.len()],
+    /// Accent used when `accent_theme` is 6 (0xRRGGBB).
+    pub accent_custom: u32,
+    /// City of the Home weather card and rain alerts; empty = no weather requests.
+    pub weather_city: String,
+    /// Order of the cards in the right half of Home (indices into `HOME_CARDS`).
+    pub home_order: Vec<u8>,
+}
+
+/// On/off options kept in one bit set (`AppConfig::flags`), so adding one needs a line here and a
+/// row in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flag {
+    /// Show Windows notifications as peeks.
+    MirrorToasts,
+    UiSounds,
+    /// Drive the music bars from the real audio output.
+    LiveSpectrum,
+    /// The island glows gently in the cover colour while music plays.
+    Glow,
+    /// Show meeting apps that are using the microphone as a live call timer.
+    CallTimer,
+    DownloadProgress,
+    RainAlerts,
+    BetaUpdates,
+    TranslateLyrics,
+    /// Extra global shortcuts: play/pause, Discord mute, focus timer.
+    MediaKeys,
+}
+
+impl Flag {
+    /// (flag, config key, default)
+    pub const ALL: [(Flag, &'static str, bool); 10] = [
+        (Flag::MirrorToasts, "mirror_toasts", false),
+        (Flag::UiSounds, "ui_sounds", false),
+        (Flag::LiveSpectrum, "live_spectrum", false),
+        (Flag::Glow, "music_glow", true),
+        (Flag::CallTimer, "call_timer", true),
+        (Flag::DownloadProgress, "download_progress", true),
+        (Flag::RainAlerts, "rain_alerts", true),
+        (Flag::BetaUpdates, "beta_updates", false),
+        (Flag::TranslateLyrics, "translate_lyrics", false),
+        (Flag::MediaKeys, "media_keys", false),
+    ];
+}
+
+/// Small multiple-choice options stored by index (`AppConfig::picks`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// 0 = primary, n = the n-th display from the left.
+    Monitor,
+    Font,
+    /// Island background: 0 solid, 1 slightly see-through, 2 more.
+    Opacity,
+}
+
+impl Pick {
+    /// (pick, config key, number of choices); the default is always 0.
+    pub const ALL: [(Pick, &'static str, u8); 3] = [
+        (Pick::Monitor, "monitor", 4),
+        (Pick::Font, "font", 4),
+        (Pick::Opacity, "opacity", 3),
+    ];
 }
 
 /// Number of header tabs (`ExpandedTab::ALL`).
@@ -193,7 +259,8 @@ impl Default for AppConfig {
             lyric_offset_ms: 900,
             hidden_tabs: 0,
             tab_order: (0..TAB_COUNT as u8).collect(),
-            home_hidden: 0,
+            // The system card is opt-in; weather only shows once a city is set.
+            home_hidden: 1 << 8,
             download_alerts: true,
             device_alerts: true,
             quiet_hours: false,
@@ -206,8 +273,25 @@ impl Default for AppConfig {
             speaker_mode: 1,
             speaker_max: 3,
             auto_update: true,
+            flags: Flag::ALL.iter().filter(|f| f.2).fold(0, |a, f| a | 1 << f.0 as u32),
+            picks: [0; Pick::ALL.len()],
+            accent_custom: 0x84_76_FF,
+            weather_city: String::new(),
+            home_order: (0..HOME_CARDS.len() as u8).collect(),
         }
     }
+}
+
+/// Parses "2,0,1" as a permutation of `0..n`; anything else is rejected.
+fn parse_order(s: &str, n: usize) -> Option<Vec<u8>> {
+    let v: Vec<u8> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+    let mut sorted = v.clone();
+    sorted.sort_unstable();
+    (sorted == (0..n as u8).collect::<Vec<_>>()).then_some(v)
+}
+
+fn order_text(v: &[u8]) -> JsonVal {
+    JsonVal::Str(v.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","))
 }
 
 pub fn app_data_dir() -> PathBuf {
@@ -236,17 +320,103 @@ pub fn app_data_dir() -> PathBuf {
 }
 
 impl AppConfig {
+    pub fn on(&self, f: Flag) -> bool {
+        self.flags & (1 << f as u32) != 0
+    }
+
+    pub fn set_flag(&mut self, f: Flag, on: bool) {
+        self.flags = self.flags & !(1 << f as u32) | (on as u32) << f as u32;
+    }
+
+    pub fn pick(&self, p: Pick) -> u8 {
+        self.picks[p as usize]
+    }
+
     /// Pushes settings that the renderer reads from globals.
     pub fn apply_globals(&self) {
         use std::sync::atomic::Ordering::Relaxed;
         crate::state::LYRIC_SIZE.store(self.lyric_size, Relaxed);
         crate::i18n::set_lang(self.language);
+        crate::state::FONT.store(self.pick(Pick::Font), Relaxed);
+        crate::state::OPACITY.store(self.pick(Pick::Opacity), Relaxed);
         crate::modules::romanize::ROMANIZE.store(self.romanize_lyrics, Relaxed);
         crate::state::ROUNDNESS.store(self.roundness, Relaxed);
         crate::state::LIGHT_THEME.store(
             self.theme == 1 || (self.theme == 2 && crate::state::windows_uses_light()),
             Relaxed,
         );
+    }
+
+    /// Puts the settings shown on one Settings page (see `SETTINGS_PAGES`) back to their defaults.
+    pub fn reset_page(&mut self, page: u8) {
+        let d = Self::default();
+        let flags: &[Flag] = match page {
+            0 => {
+                self.hide_in_fullscreen = d.hide_in_fullscreen;
+                self.exclude_from_capture = d.exclude_from_capture;
+                self.hotkey_mods = d.hotkey_mods;
+                &[Flag::MediaKeys]
+            }
+            1 => {
+                self.open_click = d.open_click;
+                self.step_aside = d.step_aside;
+                self.hover_expand_delay_ms = d.hover_expand_delay_ms;
+                self.hover_collapse_delay_ms = d.hover_collapse_delay_ms;
+                self.top_margin_px = d.top_margin_px;
+                self.fast_animation = d.fast_animation;
+                self.mascot_enabled = d.mascot_enabled;
+                self.mascot_idle_secs = d.mascot_idle_secs;
+                &[]
+            }
+            2 => {
+                self.peek_duration_ms = d.peek_duration_ms;
+                self.hud_enabled = d.hud_enabled;
+                self.download_alerts = d.download_alerts;
+                self.device_alerts = d.device_alerts;
+                self.power_alerts = d.power_alerts;
+                self.reminder_alerts = d.reminder_alerts;
+                self.key_alerts = d.key_alerts;
+                self.quiet_hours = d.quiet_hours;
+                self.quiet_window = d.quiet_window;
+                self.chimes_enabled = d.chimes_enabled;
+                self.mute_indicator = d.mute_indicator;
+                self.speaker_mode = d.speaker_mode;
+                self.speaker_max = d.speaker_max;
+                &[Flag::MirrorToasts, Flag::RainAlerts, Flag::UiSounds, Flag::CallTimer, Flag::DownloadProgress]
+            }
+            3 => {
+                self.style = d.style;
+                self.theme = d.theme;
+                self.accent_theme = d.accent_theme;
+                self.ui_size = d.ui_size;
+                self.roundness = d.roundness;
+                self.h_position = d.h_position;
+                self.status_ring = d.status_ring;
+                self.lyric_size = d.lyric_size;
+                self.romanize_lyrics = d.romanize_lyrics;
+                self.language = d.language;
+                self.mascot_enabled = d.mascot_enabled;
+                self.home_discord = d.home_discord;
+                self.hidden_tabs = d.hidden_tabs;
+                self.tab_order = d.tab_order.clone();
+                self.home_hidden = d.home_hidden;
+                self.home_order = d.home_order.clone();
+                self.picks = d.picks;
+                &[Flag::Glow]
+            }
+            4 => {
+                self.lyric_offset_ms = d.lyric_offset_ms;
+                self.daily_goal_ml = d.daily_goal_ml;
+                self.bottle_size_ml = d.bottle_size_ml;
+                self.pomodoro_focus_mins = d.pomodoro_focus_mins;
+                self.pomodoro_short_break_mins = d.pomodoro_short_break_mins;
+                &[]
+            }
+            _ => &[],
+        };
+        for f in flags {
+            self.set_flag(*f, d.on(*f));
+        }
     }
 
     /// One-line, secret-free summary of the settings for bug reports.
@@ -335,21 +505,38 @@ impl AppConfig {
             cfg.show_lyrics = b;
         }
         if let Some(n) = map.get("home_hidden").and_then(JsonVal::as_f64) {
-            cfg.home_hidden = n as u8;
+            cfg.home_hidden = n as u16;
         }
         if let Some(s) = map.get("tab_order").and_then(JsonVal::as_str) {
-            let v: Vec<u8> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
-            let mut seen = [false; TAB_COUNT];
-            if v.len() == TAB_COUNT
-                && v.iter().all(|&i| {
-                    (i as usize) < TAB_COUNT && !std::mem::replace(&mut seen[i as usize], true)
-                })
-            {
+            if let Some(v) = parse_order(s, TAB_COUNT) {
                 cfg.tab_order = v;
             }
         }
         if let Some(n) = map.get("hidden_tabs").and_then(JsonVal::as_f64) {
             cfg.hidden_tabs = (n as u8) & !1;
+        }
+        for (f, key, _) in Flag::ALL {
+            if let Some(b) = map.get(key).and_then(JsonVal::as_bool) {
+                cfg.set_flag(f, b);
+            }
+        }
+        for (p, key, n) in Pick::ALL {
+            if let Some(v) = map.get(key).and_then(JsonVal::as_f64) {
+                cfg.picks[p as usize] = (v as u8).min(n - 1);
+            }
+        }
+        if let Some(n) = map.get("accent_custom").and_then(JsonVal::as_f64) {
+            cfg.accent_custom = n as u32 & 0xFF_FF_FF;
+        }
+        if let Some(s) = map.get("weather_city").and_then(JsonVal::as_str) {
+            cfg.weather_city = s.chars().filter(|c| !c.is_control()).take(60).collect();
+        }
+        if let Some(v) = map
+            .get("home_order")
+            .and_then(JsonVal::as_str)
+            .and_then(|s| parse_order(s, HOME_CARDS.len()))
+        {
+            cfg.home_order = v;
         }
         if let Some(b) = map.get("download_alerts").and_then(JsonVal::as_bool) {
             cfg.download_alerts = b;
@@ -421,7 +608,7 @@ impl AppConfig {
             cfg.ui_size = (n as u8).min(2);
         }
         if let Some(n) = map.get("accent_theme").and_then(JsonVal::as_f64) {
-            cfg.accent_theme = (n as u8).min(5);
+            cfg.accent_theme = (n as u8).min(6);
         }
         if let Some(n) = map.get("status_ring").and_then(JsonVal::as_f64) {
             cfg.status_ring = (n as u8).min(2);
@@ -499,14 +686,17 @@ impl AppConfig {
         map.insert("hidden_tabs".into(), JsonVal::Num(self.hidden_tabs as f64));
         map.insert(
             "tab_order".into(),
-            JsonVal::Str(
-                self.tab_order
-                    .iter()
-                    .map(|i| i.to_string())
-                    .collect::<Vec<_>>()
-                    .join(","),
-            ),
+            order_text(&self.tab_order),
         );
+        map.insert("home_order".into(), order_text(&self.home_order));
+        for (f, key, _) in Flag::ALL {
+            map.insert(key.into(), JsonVal::Bool(self.on(f)));
+        }
+        for (p, key, _) in Pick::ALL {
+            map.insert(key.into(), JsonVal::Num(self.pick(p) as f64));
+        }
+        map.insert("accent_custom".into(), JsonVal::Num(self.accent_custom as f64));
+        map.insert("weather_city".into(), JsonVal::Str(self.weather_city.clone()));
         map.insert("quiet_hours".into(), JsonVal::Bool(self.quiet_hours));
         map.insert("power_alerts".into(), JsonVal::Bool(self.power_alerts));
         map.insert(
@@ -571,9 +761,12 @@ impl AppConfig {
 }
 
 /// Elements of the Home tab that can be switched off (bit = index into `AppConfig::home_hidden`).
-pub const HOME_ITEMS: [&str; 7] = [
-    "Clock", "Week", "Tasks", "Water", "Focus", "Launch", "Player",
+pub const HOME_ITEMS: [&str; 9] = [
+    "Clock", "Week", "Tasks", "Water", "Focus", "Launch", "Player", "Weather", "System",
 ];
+
+/// Cards in the right half of Home, in their default order (see `AppConfig::home_order`).
+pub const HOME_CARDS: [&str; 5] = ["Week", "Rings", "Weather", "System", "Launch"];
 
 #[cfg(test)]
 mod tests {
@@ -632,6 +825,20 @@ mod tests {
         }
         let c = AppConfig::load_from(&tmp("order-ok", r#"{"tab_order":"7,6,5,4,3,2,1,0"}"#));
         assert_eq!(c.tab_order[0], 7);
+    }
+
+    #[test]
+    fn flags_and_picks_load_and_clamp() {
+        let c = AppConfig::load_from(&tmp(
+            "flags",
+            r#"{"mirror_toasts":true,"music_glow":false,"font":99,"home_order":"4,3,2,1,0","accent_custom":16711680}"#,
+        ));
+        assert!(c.on(Flag::MirrorToasts) && !c.on(Flag::Glow) && c.on(Flag::CallTimer));
+        assert_eq!(c.pick(Pick::Font), 3);
+        assert_eq!(c.home_order, [4, 3, 2, 1, 0]);
+        assert_eq!(c.accent_custom, 0xFF0000);
+        let d = AppConfig::load_from(&tmp("flags2", r#"{"home_order":"0,0,1,2,3"}"#));
+        assert_eq!(d.home_order, [0, 1, 2, 3, 4]);
     }
 
     #[test]

@@ -70,6 +70,111 @@ pub(super) fn stat_ring(
     hits.push(r, action);
 }
 
+/// Resting height of each entry of `HOME_CARDS`.
+pub(super) const HOME_CARD_H: [f32; 5] = [86.0, 58.0, 78.0, 58.0, 60.0];
+const CARD_WEEK: usize = 0;
+const CARD_RINGS: usize = 1;
+const CARD_WEATHER: usize = 2;
+const CARD_SYSTEM: usize = 3;
+const CARD_LAUNCH: usize = 4;
+
+/// Which of the focus rings (tasks, water, focus) are on.
+fn rings_on(cfg: &AppConfig) -> [bool; 3] {
+    let show = |i: usize| cfg.home_hidden & (1 << i) == 0;
+    let tabs = ExpandedTab::visible(cfg.hidden_tabs);
+    [
+        show(2) && tabs.contains(&ExpandedTab::Tasks),
+        show(3) && tabs.contains(&ExpandedTab::Water),
+        show(4) && tabs.contains(&ExpandedTab::Timer),
+    ]
+}
+
+/// Cards of the right column (indices into `HOME_CARDS`) that are switched on, top to bottom.
+pub(super) fn home_cards(cfg: &AppConfig) -> Vec<usize> {
+    let show = |i: usize| cfg.home_hidden & (1 << i) == 0;
+    let on = |c: usize| match c {
+        CARD_WEEK => show(1),
+        CARD_RINGS => rings_on(cfg).contains(&true),
+        CARD_WEATHER => show(7) && !cfg.weather_city.is_empty(),
+        CARD_SYSTEM => show(8),
+        CARD_LAUNCH => show(5),
+        _ => false,
+    };
+    cfg.home_order.iter().map(|c| *c as usize).filter(|c| on(*c)).collect()
+}
+
+/// Temperature now, and the coming hours as a line over bars for the chance of rain.
+fn draw_weather_card(d2d: &D2dRenderer, r: Rect, city: &str, rep: Option<&crate::modules::weather::Report>) {
+    card(d2d, r);
+    let Some(w) = rep else {
+        d2d.draw_text(&format!("Fetching weather for {city}…"), r.x + 14.0, r.y, r.w - 28.0, r.h, TEXT_MUTED, &d2d.font_small, 0);
+        return;
+    };
+    let ty = r.cy() - 26.0;
+    d2d.draw_text(&format!("{:.0}°", w.temp), r.x + 14.0, ty, 64.0, 36.0, TEXT_PRIMARY, &d2d.font_hero, 0);
+    let words = match w.rain_in() {
+        Some(0) => "Rain now".to_string(),
+        Some(h) => format!("Rain in {h}h"),
+        None => crate::modules::weather::code_text(w.code).to_string(),
+    };
+    d2d.draw_text(&words, r.x + 80.0, ty + 1.0, 96.0, 18.0, TEXT_PRIMARY, &d2d.font_semibold, 0);
+    let name = fit_text(d2d, &w.name, &d2d.font_tiny, 96.0);
+    d2d.draw_text(&name, r.x + 80.0, ty + 19.0, 96.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    d2d.draw_text(
+        &format!("Wind {:.0} km/h", w.wind),
+        r.x + 80.0,
+        ty + 34.0,
+        96.0,
+        16.0,
+        TEXT_MUTED,
+        &d2d.font_tiny,
+        0,
+    );
+    let n = w.hours.len();
+    let g = Rect::new(r.x + 184.0, r.cy() - 26.0, r.w - 184.0 - 16.0, 38.0);
+    if n < 2 || g.w < 40.0 {
+        return;
+    }
+    let (lo, hi) = w.hours.iter().fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v.0), h.max(v.0)));
+    let step = g.w / (n - 1) as f32;
+    let at = |i: usize| (g.x + i as f32 * step, g.y + 4.0 + (g.h - 8.0) * (1.0 - (w.hours[i].0 - lo) / (hi - lo).max(1.0)));
+    for (i, (_, rain)) in w.hours.iter().enumerate() {
+        let bh = g.h * rain.clamp(0.0, 100.0) / 100.0;
+        d2d.fill_round_rect(g.x + i as f32 * step - 3.0, g.y + g.h - bh, 6.0, bh, 2.0, with_alpha(SKY, 0.32));
+    }
+    for i in 1..n {
+        let (a, b) = (at(i - 1), at(i));
+        d2d.draw_line(a.0, a.1, b.0, b.1, AMBER, 1.8);
+    }
+    d2d.fill_circle(at(0).0, at(0).1, 2.8, AMBER);
+    let hour = local_now().wHour as usize;
+    for i in [0, n / 2, n - 1] {
+        let label = if i == 0 { "Now".to_string() } else { format!("{:02}", (hour + i) % 24) };
+        d2d.draw_text(&label, at(i).0 - 16.0, g.y + g.h + 1.0, 32.0, 14.0, TEXT_MUTED, &d2d.font_tiny, 1);
+    }
+}
+
+/// CPU, memory and battery health with the last minute as bars.
+fn draw_system_card(d2d: &D2dRenderer, r: Rect, data: &ShellData<'_>) {
+    card(d2d, r);
+    let pct = |v: f32| format!("{}%", (v * 100.0).round() as i32);
+    let mut cells = vec![("CPU", pct(data.sys.cpu), SKY), ("RAM", pct(data.sys.ram), VIOLET)];
+    if let Some(h) = data.live.battery_health {
+        cells.push(("Battery health", pct(h), EMERALD));
+    }
+    let mut x = r.x + 14.0;
+    for (label, val, col) in cells {
+        let w = d2d.measure_text(label, &d2d.font_tiny).max(36.0);
+        d2d.draw_text(&val, x, r.cy() - 19.0, w, 20.0, lighten(col, 0.35), &d2d.font_bold, 0);
+        d2d.draw_text(label, x, r.cy() + 2.0, w + 2.0, 14.0, TEXT_MUTED, &d2d.font_tiny, 0);
+        x += w + 16.0;
+    }
+    let w = r.x + r.w - 14.0 - x;
+    if w > 30.0 {
+        draw_sparkline(d2d, data.sys_hist, x, r.cy() - 16.0, w, 32.0);
+    }
+}
+
 pub(super) fn draw_home_tab(
     d2d: &D2dRenderer,
     cfg: &AppConfig,
@@ -78,7 +183,6 @@ pub(super) fn draw_home_tab(
     hits: &mut UiHitMap,
 ) {
     let show = |i: usize| cfg.home_hidden & (1 << i) == 0;
-    let tab_on = |t: ExpandedTab| ExpandedTab::visible(cfg.hidden_tabs).contains(&t);
     // ---- Top row: search + greeting/clock ----
     let clock_w = if show(0) { 236.0 } else { 0.0 };
     let sr = Rect::new(
@@ -168,13 +272,9 @@ pub(super) fn draw_home_tab(
     let top = b.y + 46.0;
     let hgt = b.h - 46.0;
     let gap = 10.0;
-    let rings_on = [
-        show(2) && tab_on(ExpandedTab::Tasks),
-        show(3) && tab_on(ExpandedTab::Water),
-        show(4) && tab_on(ExpandedTab::Timer),
-    ];
-    let sec_on = [show(1), rings_on.iter().any(|v| *v), show(5)];
-    let n_on = sec_on.iter().filter(|v| **v).count();
+    let rings_on = rings_on(cfg);
+    let cards = home_cards(cfg);
+    let n_on = cards.len();
     // The two halves adapt: whichever is switched off hands its space to the other.
     let dc_on = cfg.home_discord;
     let (left_w, right_w) = match (show(6), n_on > 0 || dc_on) {
@@ -516,32 +616,28 @@ pub(super) fn draw_home_tab(
     }
 
     // ---- Right column: week strip, gauges, quick launch (each can be switched off) ----
-    let base_h = [86.0_f32, 58.0, 0.0];
-    let mut heights = [0.0_f32; 3];
-    let mut used = 0.0;
-    for k in 0..3 {
-        if sec_on[k] {
-            heights[k] = if k == 2 { 0.0 } else { base_h[k] };
-            used += heights[k];
-        }
-    }
-    let spare = right.h - used - 8.0 * (n_on.max(1) as f32 - 1.0);
+    let used: f32 = cards.iter().map(|c| HOME_CARD_H[*c]).sum();
+    let spare = (right.h - used - 8.0 * (n_on.max(1) as f32 - 1.0)).max(0.0);
     // Quick launch takes what is left; without it the last card grows instead.
-    if sec_on[2] {
-        heights[2] = spare.max(48.0);
-    } else if let Some(k) = (0..2).rev().find(|k| sec_on[*k]) {
-        heights[k] += spare;
-    }
-    let mut cy0 = right.y;
-    let mut slot = |k: usize| -> Option<Rect> {
-        if !sec_on[k] {
-            return None;
+    let grow = cards.iter().copied().find(|c| *c == CARD_LAUNCH).or(cards.last().copied());
+    let slot = |k: usize| -> Option<Rect> {
+        let mut y = right.y;
+        for c in &cards {
+            let h = HOME_CARD_H[*c] + if Some(*c) == grow { spare } else { 0.0 };
+            if *c == k {
+                return Some(Rect::new(right.x, y, right.w, h));
+            }
+            y += h + 8.0;
         }
-        let r = Rect::new(right.x, cy0, right.w, heights[k]);
-        cy0 += heights[k] + 8.0;
-        Some(r)
+        None
     };
-    let (rt, rg, rb) = (slot(0), slot(1), slot(2));
+    let (rt, rg, rb) = (slot(CARD_WEEK), slot(CARD_RINGS), slot(CARD_LAUNCH));
+    if let Some(r) = slot(CARD_WEATHER) {
+        draw_weather_card(d2d, r, &cfg.weather_city, data.live.weather.as_ref());
+    }
+    if let Some(r) = slot(CARD_SYSTEM) {
+        draw_system_card(d2d, r, data);
+    }
     if let Some(dr) = dc_rect {
         draw_discord_card(d2d, hits, data, dr);
     }
@@ -860,7 +956,8 @@ pub(super) fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: 
         CmdKind::Calc | CmdKind::Convert => SKY,
         CmdKind::Timer { .. } => SKY,
         CmdKind::Stopwatch => AMBER,
-        CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } => VIOLET,
+        CmdKind::Accent(rgb) => rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 1.0),
+        CmdKind::City(_) | CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } => VIOLET,
         CmdKind::Power(_) => ROSE,
     };
     let hov = ready && hits.hovered(r);
@@ -903,7 +1000,8 @@ pub(super) fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: 
         }
         CmdKind::Timer { .. } => draw_icon_timer_dial(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Stopwatch => draw_icon_stopwatch(d2d, badge.cx(), badge.cy(), 7.5, col),
-        CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } => {
+        CmdKind::Accent(_) => d2d.fill_circle(badge.cx(), badge.cy(), 8.0, col),
+        CmdKind::City(_) | CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } => {
             draw_icon_widgets(d2d, badge.cx(), badge.cy(), 7.5, col)
         }
         CmdKind::Power(_) => {

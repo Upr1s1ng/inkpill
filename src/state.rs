@@ -126,6 +126,11 @@ pub fn windows_uses_light() -> bool {
     }
 }
 
+/// Font family and background opacity choices (`config::Pick`), and Windows high contrast.
+pub static FONT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub static OPACITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub static HIGH_CONTRAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// True while the light theme is active (resolved from `cfg.theme`, 2 = follow Windows).
 pub static LIGHT_THEME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -204,6 +209,9 @@ impl SpringValue {
     }
 }
 
+/// Most peeks kept waiting at once.
+const PEEK_QUEUE: usize = 4;
+
 /// What a transient peek is about; drives its icon, size and layout.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PeekKind {
@@ -233,6 +241,10 @@ pub enum PeekKind {
     Copied,
     /// A command could not be carried out.
     Notice,
+    /// Something worth knowing (settings saved, a meeting soon, a script's message).
+    Info,
+    /// A mirrored Windows notification (its id in the Action Center).
+    Toast(u32),
 }
 
 /// True when `now` (minutes since midnight) lies in `[start, end)`, wrapping past midnight.
@@ -269,8 +281,15 @@ impl PeekKind {
         )
     }
 
+    /// Updates replace a peek of the same kind in place; messages line up instead.
     fn same_slot(&self, other: &PeekKind) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
+            && !matches!(self, Self::Toast(_) | Self::Info | Self::Task)
+    }
+
+    /// Peeks that may interrupt another one: they answer a key press or warn about power.
+    fn urgent(&self) -> bool {
+        self.is_hud() || matches!(self, Self::LowBattery(_) | Self::Layout | Self::Copied | Self::Notice)
     }
 }
 
@@ -297,6 +316,10 @@ pub struct NotchStateMachine {
     pub top_offset: SpringValue,
     pub corner_radius: SpringValue,
     pub peek: Option<PeekBanner>,
+    /// Peeks waiting for the current one to finish.
+    queue: std::collections::VecDeque<PeekBanner>,
+    /// Counts peeks as they appear (drives the optional sound and Narrator).
+    pub peek_seq: u32,
     pub pinned_open: bool,
     pub fullscreen_hidden: bool,
     pub manual_hidden: bool,
@@ -337,6 +360,8 @@ impl NotchStateMachine {
             top_offset: SpringValue::new(top),
             corner_radius: SpringValue::new(rad),
             peek: None,
+            queue: Default::default(),
+            peek_seq: 0,
             pinned_open: false,
             fullscreen_hidden: false,
             manual_hidden: false,
@@ -452,6 +477,7 @@ impl NotchStateMachine {
             NotchState::Collapsed
         };
         self.peek = None;
+        self.queue.clear();
         self.hover_since = None;
         self.leave_since = None;
         self.last_interaction = Instant::now();
@@ -474,6 +500,7 @@ impl NotchStateMachine {
         self.state = NotchState::Expanded;
         self.active_tab = tab;
         self.peek = None;
+        self.queue.clear();
         self.hover_since = None;
         self.leave_since = None;
         self.last_interaction = Instant::now();
@@ -528,7 +555,8 @@ impl NotchStateMachine {
             PeekKind::Download => 3.5,
             PeekKind::Image => 3.0,
             PeekKind::Copied => 1.8,
-            PeekKind::Notice => 3.5,
+            PeekKind::Notice | PeekKind::Info => 3.5,
+            PeekKind::Toast(_) => 5.0,
             _ => 2.5,
         };
         // The "Alerts stay" setting scales every banner (2.5 s = normal).
@@ -549,16 +577,52 @@ impl NotchStateMachine {
                 return;
             }
         }
-        self.state = NotchState::Peek;
-        self.peek = Some(PeekBanner {
+        let banner = PeekBanner {
             kind,
             title: title.into(),
             subtitle: subtitle.into(),
             started_at: now,
             duration_secs,
-        });
-        self.last_interaction = now;
+        };
+        if self.state == NotchState::Peek {
+            if let Some(cur) = self.peek.take() {
+                if !banner.kind.urgent() {
+                    // Let the one on screen finish; drop the oldest waiting one when too many pile up.
+                    self.peek = Some(cur);
+                    if self.queue.len() >= PEEK_QUEUE {
+                        self.queue.pop_front();
+                    }
+                    self.queue.push_back(banner);
+                    return;
+                }
+                if !cur.kind.urgent() {
+                    self.queue.push_front(cur);
+                }
+            }
+        }
+        self.present(banner, cfg);
+    }
+
+    fn present(&mut self, mut p: PeekBanner, cfg: &AppConfig) {
+        p.started_at = Instant::now();
+        self.last_interaction = p.started_at;
+        self.state = NotchState::Peek;
+        self.peek = Some(p);
+        self.peek_seq = self.peek_seq.wrapping_add(1);
         self.apply_targets(cfg);
+    }
+
+    /// Ends the current peek: the next waiting one takes its place, else the island collapses.
+    pub fn dismiss_peek(&mut self, cfg: &AppConfig) {
+        match self.queue.pop_front() {
+            Some(next) => self.present(next, cfg),
+            None => self.collapse(cfg),
+        }
+    }
+
+    /// Number of peeks waiting behind the current one.
+    pub fn waiting(&self) -> usize {
+        self.queue.len()
     }
 
     /// Applies a new header order and keeps the highlight on the active tab.
@@ -600,6 +664,7 @@ impl NotchStateMachine {
             NotchState::Collapsed
         };
         self.peek = None;
+        self.queue.clear();
         self.apply_targets(cfg);
     }
 
@@ -689,7 +754,7 @@ impl NotchStateMachine {
             }
             if let Some(p) = &self.peek {
                 if now.duration_since(p.started_at).as_secs_f32() >= p.duration_secs {
-                    self.collapse(cfg);
+                    self.dismiss_peek(cfg);
                     changed = true;
                 }
             }
@@ -753,6 +818,57 @@ mod motion_tests {
         m.set_target(100.0);
         assert!(m.step_motion(0.016, false, false));
         assert!(m.value < 100.0);
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    fn machine() -> (NotchStateMachine, AppConfig) {
+        let cfg = AppConfig::default();
+        (NotchStateMachine::new(&cfg), cfg)
+    }
+
+    fn title(sm: &NotchStateMachine) -> &str {
+        sm.peek.as_ref().map(|p| p.title.as_str()).unwrap_or("")
+    }
+
+    #[test]
+    fn messages_wait_their_turn() {
+        let (mut sm, cfg) = machine();
+        for t in ["a", "b", "c"] {
+            sm.show_peek(PeekKind::Toast(1), t, "", &cfg);
+        }
+        assert_eq!((title(&sm), sm.waiting()), ("a", 2));
+        sm.dismiss_peek(&cfg);
+        assert_eq!(title(&sm), "b");
+        sm.dismiss_peek(&cfg);
+        sm.dismiss_peek(&cfg);
+        assert_eq!(sm.state, NotchState::Collapsed);
+    }
+
+    #[test]
+    fn hud_interrupts_and_the_message_returns() {
+        let (mut sm, cfg) = machine();
+        sm.show_peek(PeekKind::Toast(1), "msg", "", &cfg);
+        for level in [0.3, 0.4] {
+            sm.show_peek(PeekKind::Volume { level, muted: false }, "Volume", "", &cfg);
+        }
+        assert_eq!((title(&sm), sm.waiting()), ("Volume", 1));
+        sm.dismiss_peek(&cfg);
+        assert_eq!(title(&sm), "msg");
+    }
+
+    #[test]
+    fn queue_is_bounded_and_cleared_by_opening() {
+        let (mut sm, cfg) = machine();
+        for i in 0..20 {
+            sm.show_peek(PeekKind::Toast(i), i.to_string(), "", &cfg);
+        }
+        assert_eq!(sm.waiting(), PEEK_QUEUE);
+        sm.expand(ExpandedTab::Today, &cfg);
+        assert_eq!(sm.waiting(), 0);
     }
 }
 

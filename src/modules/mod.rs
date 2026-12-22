@@ -13,6 +13,8 @@ pub mod live;
 pub mod sysstats;
 pub mod lyrics;
 pub mod media;
+pub mod activity;
+pub mod notifications;
 pub mod privacy;
 pub mod rates;
 pub mod screenshot;

@@ -30,10 +30,21 @@ pub fn mix(a: D2D1_COLOR_F, b: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
 /// Applies the active theme to a colour on its way to the GPU. Dark is the identity; Light flips
 /// the lightness of neutral colours (backgrounds, glass, text) and leaves saturated accents alone.
 pub fn themed(c: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    use std::sync::atomic::Ordering::Relaxed;
+    let c = if crate::state::HIGH_CONTRAST.load(Relaxed) { high_contrast(c) } else { c };
     if !crate::state::LIGHT_THEME.load(std::sync::atomic::Ordering::Relaxed) {
         return c;
     }
     light_of(c)
+}
+
+/// Windows high contrast: text and icons solid, hairlines and glass clearly visible.
+pub fn high_contrast(c: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    let l = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    if l < 0.4 || c.a <= 0.0 {
+        return c;
+    }
+    with_alpha(c, if c.a >= 0.4 { 1.0 } else { (c.a * 2.2).min(0.6) })
 }
 
 pub fn light_of(c: D2D1_COLOR_F) -> D2D1_COLOR_F {

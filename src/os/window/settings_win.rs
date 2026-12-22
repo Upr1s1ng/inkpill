@@ -55,6 +55,8 @@ impl WindowInner {
             let dark = 1i32;
             let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(20), &dark as *const i32 as *const _, 4);
             self.settings_hwnd = Some(h);
+            self.live_info.find.clear();
+            self.settings_hits.nav = None;
             let dpi_w = GetDpiForWindow(h).max(96) as f32;
             if let Ok(d) = D2dRenderer::new(h, (SET_W * dpi_w / 96.0) as u32, (SET_H * dpi_w / 96.0) as u32, dpi_w) {
                 self.settings_d2d = Some(d);
@@ -75,6 +77,7 @@ impl WindowInner {
         let sp_state = self.spotify.snapshot();
         let up_state = self.updater.snapshot();
         let data = ShellData {
+            live: &self.live_info,
             anim_t: self.started.elapsed().as_secs_f32(),
             media: &self.media_snap,
             art: None,
@@ -139,6 +142,40 @@ impl WindowInner {
             if let Some(d) = self.settings_d2d.as_mut() {
                 d.recreate();
             }
+        }
+    }
+
+    /// Tab / arrows move the ring, Enter or Space presses what it is on.
+    fn settings_key(&mut self, vk: u16) {
+        use crate::ui::shell::NavItem;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_DOWN, VK_SHIFT, VK_TAB, VK_UP};
+        let items = self.settings_hits.nav_items();
+        let cur = self.settings_hits.nav.filter(|i| *i < items.len());
+        let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        if vk == VK_TAB.0 || vk == VK_DOWN.0 || vk == VK_UP.0 {
+            let back = if vk == VK_TAB.0 { shift } else { vk == VK_UP.0 };
+            // Walking off the end of the view scrolls it before the ring wraps around.
+            let edge = cur == Some(if back { 0 } else { items.len().saturating_sub(1) });
+            let max = self.settings_hits.scroll_max;
+            if edge && (if back { self.settings_scroll > 0 } else { self.settings_scroll < max }) {
+                self.settings_scroll =
+                    if back { self.settings_scroll.saturating_sub(280) } else { (self.settings_scroll + 280).min(max) };
+                self.paint_settings();
+                let n = self.settings_hits.nav_items().len();
+                self.settings_hits.nav = cur.map(|c| c.min(n.saturating_sub(1)));
+            } else {
+                self.settings_hits.nav = input::step_focus(cur, items.len(), back);
+            }
+        } else if vk == VK_RETURN.0 || (vk == VK_SPACE.0 && self.live_info.find.is_empty()) {
+            if let Some(NavItem::Act(a)) = cur.map(|i| items[i].1) {
+                self.handle_action(a);
+            }
+        } else {
+            return;
+        }
+        self.paint_settings();
+        if let (Some(h), Some(t)) = (self.settings_hwnd, self.settings_hits.nav_label()) {
+            crate::os::accessibility::announce(h, &t);
         }
     }
 
@@ -216,7 +253,35 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                     return LRESULT(0);
                 }
                 WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
-                    let _ = DestroyWindow(hwnd);
+                    if w.live_info.find.is_empty() {
+                        // The borrow must be gone before WM_DESTROY arrives.
+                        drop(w);
+                        let _ = DestroyWindow(hwnd);
+                    } else {
+                        w.live_info.find.clear();
+                        w.paint_settings();
+                    }
+                    return LRESULT(0);
+                }
+                WM_KEYDOWN => {
+                    w.settings_key(wparam.0 as u16);
+                    return LRESULT(0);
+                }
+                WM_CHAR => {
+                    let find = &mut w.live_info.find;
+                    match char::from_u32(wparam.0 as u32) {
+                        Some('\u{8}') => {
+                            find.pop();
+                        }
+                        // A leading space is the "press this" key, not a search.
+                        Some(c) if !c.is_control() && !(c == ' ' && find.is_empty()) && find.chars().count() < 40 => {
+                            find.push(c)
+                        }
+                        _ => return LRESULT(0),
+                    }
+                    w.settings_scroll = 0;
+                    w.settings_hits.nav = None;
+                    w.paint_settings();
                     return LRESULT(0);
                 }
                 WM_DESTROY => {

@@ -19,6 +19,10 @@ use crate::modules::timer::QUICK_MAX_SECS;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CmdKind {
+    /// Custom accent colour (0xRRGGBB).
+    Accent(u32),
+    /// City for the Home weather card; empty switches it off.
+    City(String),
     Calc,
     Convert,
     Timer { secs: u64, label: String },
@@ -110,6 +114,7 @@ pub fn parse(input: &str, shortcuts: &[AppShortcut]) -> Option<Command> {
         return None;
     }
     parse_timer(s)
+        .or_else(|| parse_setting(s))
         .or_else(|| parse_power(s))
         .or_else(|| parse_tool(s))
         .or_else(|| parse_open(s, shortcuts))
@@ -138,6 +143,31 @@ fn split_word(s: &str) -> (&str, &str) {
     match s.find(char::is_whitespace) {
         Some(i) => (&s[..i], s[i..].trim_start()),
         None => (s, ""),
+    }
+}
+
+/// `set accent #ff8800` and `set city colombo`: settings that need typing.
+fn parse_setting(s: &str) -> Option<Command> {
+    let (set, rest) = split_word(s);
+    if !set.eq_ignore_ascii_case("set") {
+        return None;
+    }
+    let (word, rest) = split_word(rest);
+    match word.to_ascii_lowercase().as_str() {
+        "accent" => {
+            let hex = rest.trim_start_matches('#');
+            let ok = hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+            let rgb = u32::from_str_radix(hex, 16).ok().filter(|_| ok)?;
+            Some(Command::new(CmdKind::Accent(rgb), format!("Use #{} as the accent colour", hex.to_uppercase()), "Enter to apply"))
+        }
+        "city" if rest.eq_ignore_ascii_case("off") => {
+            Some(Command::new(CmdKind::City(String::new()), "Turn Home weather off".into(), "Enter to apply"))
+        }
+        "city" if rest.len() > 1 => {
+            let city: String = rest.chars().filter(|c| !c.is_control()).take(60).collect();
+            Some(Command::new(CmdKind::City(city.clone()), format!("Show {city}'s weather on Home"), "Enter to apply"))
+        }
+        _ => None,
     }
 }
 
@@ -1217,6 +1247,14 @@ mod tests {
 
     fn sc(name: &str, target: &str) -> AppShortcut {
         AppShortcut { id: 1, name: name.into(), target: target.into() }
+    }
+
+    #[test]
+    fn typed_settings() {
+        assert_eq!(parse("set accent #FF8800", &[]).unwrap().kind, CmdKind::Accent(0xFF8800));
+        assert!(!matches!(parse("set accent +12345", &[]), Some(Command { kind: CmdKind::Accent(_), .. })));
+        assert_eq!(parse("set city Colombo", &[]).unwrap().kind, CmdKind::City("Colombo".into()));
+        assert_eq!(parse("set city off", &[]).unwrap().kind, CmdKind::City(String::new()));
     }
 
     #[test]

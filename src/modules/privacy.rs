@@ -72,23 +72,28 @@ fn capability_in_use(cap: &str) -> bool {
 
 /// Friendly name of an app currently using `cap` ("microphone" / "webcam"), if any.
 pub fn capability_app(cap: &str) -> Option<String> {
-    let root = open(HKEY_CURRENT_USER, &format!(r"{BASE}\{cap}"))?;
-    let mut found: Option<String> = None;
+    capability_apps(cap).into_iter().next()
+}
+
+/// Every app currently using `cap`.
+pub fn capability_apps(cap: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let Some(root) = open(HKEY_CURRENT_USER, &format!(r"{BASE}\{cap}")) else {
+        return found;
+    };
     any_subkey(root, &mut |k, name| {
         if name.eq_ignore_ascii_case("NonPackaged") {
             any_subkey(k, &mut |app, n| {
-                let hit = active(app);
-                if hit {
-                    found = Some(friendly_app_name(n));
+                if active(app) {
+                    found.push(friendly_app_name(n));
                 }
-                hit
+                false
             })
         } else {
-            let hit = active(k);
-            if hit {
-                found = Some(friendly_app_name(name));
+            if active(k) {
+                found.push(friendly_app_name(name));
             }
-            hit
+            false
         }
     });
     unsafe {

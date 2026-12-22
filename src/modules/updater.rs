@@ -66,6 +66,10 @@ impl Updater {
         UpdateState { status: self.inner.lock().map(|i| i.status.clone()).unwrap_or_default() }
     }
 
+    pub fn set_beta(&self, on: bool) {
+        BETA.store(on, Ordering::Relaxed);
+    }
+
     pub fn set_auto(&self, on: bool) {
         self.auto.store(on, Ordering::Relaxed);
     }
@@ -159,11 +163,20 @@ fn run_check(inner: &Arc<Mutex<Inner>>, hwnd: isize, msg: u32) {
     notify(hwnd, msg);
 }
 
+/// Offer pre-releases too.
+static BETA: AtomicBool = AtomicBool::new(false);
+
 /// `Some((version, exe_url, sums_url))` when a newer release exists.
 fn fetch_latest() -> Result<Option<(String, String, String)>, String> {
-    let body = winhttp_get("api.github.com", &format!("/repos/{REPO}/releases/latest")).map_err(|_| "Couldn't reach GitHub".to_string())?;
+    // The newest release of any kind, or `latest`, which skips pre-releases.
+    let what = if BETA.load(Ordering::Relaxed) { "?per_page=1" } else { "/latest" };
+    let body = winhttp_get("api.github.com", &format!("/repos/{REPO}/releases{what}")).map_err(|_| "Couldn't reach GitHub".to_string())?;
     let json = json_mini::parse(&body).map_err(|_| "Unexpected reply".to_string())?;
-    let obj = json.as_obj().ok_or("Unexpected reply")?;
+    let first = match &json {
+        JsonVal::Arr(a) => a.first().ok_or("No release published yet")?,
+        one => one,
+    };
+    let obj = first.as_obj().ok_or("Unexpected reply")?;
     let tag = obj.get("tag_name").and_then(JsonVal::as_str).ok_or("No release published yet")?;
     if !is_newer(tag, CURRENT) {
         return Ok(None);
@@ -294,10 +307,21 @@ fn download_and_swap(exe_url: &str, sums_url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The newest section of the changelog, one line per entry.
+pub fn latest_notes() -> Vec<&'static str> {
+    notes_of(include_str!("../../CHANGELOG.md"))
+}
+
+fn notes_of(md: &str) -> Vec<&str> {
+    md.split("\n## ").nth(1).unwrap_or("").lines().skip(1).filter_map(|l| l.trim().strip_prefix("- ")).take(8).collect()
+}
+
+pub const WELCOME: &str = "Welcome to Islet";
+
 /// What to tell the user at start-up: `prev` is the version recorded on the last run.
 pub fn whats_new(prev: Option<&str>, current: &str) -> Option<(String, String)> {
     match prev.map(str::trim).filter(|p| !p.is_empty()) {
-        None => Some(("Welcome to Islet".into(), "Hover the island to explore".into())),
+        None => Some((WELCOME.into(), "Hover the island to explore".into())),
         Some(p) if is_newer(current, p) => Some((format!("Updated to v{current}"), format!("from v{}", p.trim_start_matches(['v', 'V'])))),
         _ => None,
     }
@@ -318,6 +342,14 @@ pub fn whats_new_once() -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changelog_starts_with_this_version() {
+        assert!(!latest_notes().is_empty());
+        let head = include_str!("../../CHANGELOG.md").split("\n## ").nth(1).unwrap();
+        assert!(head.starts_with(CURRENT), "add a CHANGELOG section for {CURRENT}");
+        assert_eq!(notes_of("# C\n\n## 2\n\n- a\n- b\n\n## 1\n\n- c\n"), ["a", "b"]);
+    }
 
     #[test]
     fn whats_new_cases() {

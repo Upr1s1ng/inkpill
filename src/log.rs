@@ -50,6 +50,14 @@ pub fn write(level: Level, msg: &str) {
     }
 }
 
+/// Last `n` lines of the log.
+pub fn tail(n: usize) -> Vec<String> {
+    let text = std::fs::read(crate::config::app_data_dir().join("logs").join("islet.log")).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].iter().map(|l| l.chars().take(110).collect()).collect()
+}
+
 pub fn info(msg: &str) {
     write(Level::Info, msg);
 }

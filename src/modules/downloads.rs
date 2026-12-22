@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows::core::{HSTRING, PWSTR};
@@ -24,21 +25,70 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 pub struct DownloadWatcher {
     rx: Receiver<PathBuf>,
+    /// The partial file that appeared last, while it still exists.
+    partial: Arc<Mutex<Option<Partial>>>,
+}
+
+struct Partial {
+    path: PathBuf,
+    size: u64,
+    rate: f64,
+    at: Instant,
+    grew: Instant,
+}
+
+/// A paused or abandoned download leaves the island after this long without growing.
+const STALLED: Duration = Duration::from_secs(20);
+
+/// "movie.mkv.crdownload" -> "movie.mkv"; browsers that hide the name give "Download".
+pub fn partial_label(name: &str) -> String {
+    let base = name.rsplit_once('.').map_or(name, |(b, _)| b);
+    if base.is_empty() || base.to_ascii_lowercase().starts_with("unconfirmed ") {
+        "Download".into()
+    } else {
+        base.into()
+    }
 }
 
 impl DownloadWatcher {
     pub fn spawn(hwnd: HWND, msg: u32) -> Self {
         let (tx, rx) = mpsc::channel();
         let raw = hwnd.0 as isize;
+        let partial = Arc::new(Mutex::new(None));
+        let shared = partial.clone();
         std::thread::Builder::new()
             .name("notch-downloads".into())
             .spawn(move || {
                 if let Some(dir) = downloads_dir() {
-                    watch(&dir, &tx, raw, msg);
+                    watch(&dir, &tx, raw, msg, &shared);
                 }
             })
             .ok();
-        Self { rx }
+        Self { rx, partial }
+    }
+
+    /// (name, bytes so far, bytes per second) of a download still arriving. Costs one file query.
+    pub fn progress(&self) -> Option<(String, u64, f64)> {
+        let mut slot = self.partial.lock().unwrap_or_else(|e| e.into_inner());
+        let p = slot.as_mut()?;
+        let Ok(meta) = std::fs::metadata(&p.path) else {
+            *slot = None;
+            return None;
+        };
+        let dt = p.at.elapsed().as_secs_f64();
+        if dt >= 0.5 {
+            let now = meta.len().saturating_sub(p.size) as f64 / dt;
+            p.rate = if p.rate > 0.0 { p.rate * 0.6 + now * 0.4 } else { now };
+            if meta.len() != p.size {
+                p.grew = Instant::now();
+            }
+            (p.size, p.at) = (meta.len(), Instant::now());
+        }
+        if p.grew.elapsed() > STALLED {
+            return None;
+        }
+        let name = p.path.file_name()?.to_string_lossy();
+        Some((partial_label(&name), p.size, p.rate))
     }
 
     /// Finished downloads since the last call (oldest first).
@@ -66,7 +116,7 @@ pub fn is_partial_name(name: &str) -> bool {
     TEMP.iter().any(|ext| lower.ends_with(ext))
 }
 
-fn watch(dir: &Path, tx: &Sender<PathBuf>, hwnd: isize, msg: u32) {
+fn watch(dir: &Path, tx: &Sender<PathBuf>, hwnd: isize, msg: u32, partial: &Mutex<Option<Partial>>) {
     let handle = unsafe {
         CreateFileW(
             &HSTRING::from(dir.as_os_str()),
@@ -112,8 +162,15 @@ fn watch(dir: &Path, tx: &Sender<PathBuf>, hwnd: isize, msg: u32) {
             let info = unsafe { &*(base.add(offset) as *const FILE_NOTIFY_INFORMATION) };
             let len = info.FileNameLength as usize / 2;
             let name = unsafe { String::from_utf16_lossy(std::slice::from_raw_parts(info.FileName.as_ptr(), len)) };
-            if (info.Action == FILE_ACTION_ADDED || info.Action == FILE_ACTION_RENAMED_NEW_NAME) && !is_partial_name(&name) {
-                names.push(name);
+            if info.Action == FILE_ACTION_ADDED || info.Action == FILE_ACTION_RENAMED_NEW_NAME {
+                if !is_partial_name(&name) {
+                    names.push(name);
+                } else if !name.starts_with(['~', '.']) {
+                    let path = dir.join(&name);
+                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    *partial.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(Partial { path, size, rate: 0.0, at: Instant::now(), grew: Instant::now() });
+                }
             }
             if info.NextEntryOffset == 0 {
                 break;
@@ -156,7 +213,14 @@ fn watch(dir: &Path, tx: &Sender<PathBuf>, hwnd: isize, msg: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::is_partial_name;
+    use super::{is_partial_name, partial_label};
+
+    #[test]
+    fn partial_labels() {
+        assert_eq!(partial_label("movie.mkv.crdownload"), "movie.mkv");
+        assert_eq!(partial_label("Unconfirmed 1234.crdownload"), "Download");
+        assert_eq!(partial_label("setup.exe.part"), "setup.exe");
+    }
 
     #[test]
     fn partial_names() {

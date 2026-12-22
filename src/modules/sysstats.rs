@@ -211,7 +211,16 @@ pub fn battery_text() -> String {
     }
     let state = if s.ACLineStatus == 1 { if s.BatteryLifePercent >= 100 { "full" } else { "charging" } } else { "on battery" };
     let left = if s.ACLineStatus != 1 && s.BatteryLifeTime != u32::MAX { format!(" · {} left", fmt_duration(s.BatteryLifeTime as u64)) } else { String::new() };
-    format!("Battery {}% · {state}{left}", s.BatteryLifePercent)
+    let health = battery_health().map(|h| format!(" · health {:.0}%", h * 100.0)).unwrap_or_default();
+    format!("Battery {}% · {state}{left}{health}", s.BatteryLifePercent)
+}
+
+/// Full-charge capacity as a share of the design capacity, when the battery reports both.
+pub fn battery_health() -> Option<f32> {
+    let r = windows::Devices::Power::Battery::AggregateBattery().ok()?.GetReport().ok()?;
+    let full = r.FullChargeCapacityInMilliwattHours().ok()?.Value().ok()?;
+    let design = r.DesignCapacityInMilliwattHours().ok()?.Value().ok()?;
+    (full > 0 && design > 0).then(|| (full as f32 / design as f32).min(1.0))
 }
 
 /// Time since boot.

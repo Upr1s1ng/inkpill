@@ -21,6 +21,12 @@ pub(super) unsafe extern "system" fn win_event_proc(
 }
 
 pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Narrator and friends ask at any time, even while the state is borrowed.
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_GETOBJECT {
+        if let Some(r) = crate::os::accessibility::on_get_object(hwnd, wparam, lparam) {
+            return r;
+        }
+    }
     let rc_opt = ACTIVE_WINDOW.with(|slot| slot.borrow().clone());
     let Some(rc) = rc_opt else {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
@@ -35,6 +41,14 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             WM_RATES_READY => Some(&MISSED_RATES),
             WM_UPDATE_STATE => Some(&MISSED_UPDATE),
             WM_LIVE_UPDATE => Some(&MISSED_LIVE),
+            WM_TOASTS => Some(&MISSED_TOASTS),
+            WM_DISPLAYCHANGE | WM_DPICHANGED => Some(&MISSED_LAYOUT),
+            WM_HOTKEY => {
+                MISSED_HOTKEY.store(wparam.0 as u32, Ordering::Relaxed);
+                SetTimer(Some(hwnd), TIMER_REPLAY_ID, 150, None);
+                return LRESULT(0);
+            }
+            m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => Some(&MISSED_TASKBAR),
             WM_DEVICECHANGE => {
                 if let Some(ev) = devices::usb_event(wparam.0, lparam.0) {
                     MISSED_USB.with(|q| q.borrow_mut().push(ev));
@@ -123,15 +137,16 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             w.on_live();
             LRESULT(0)
         }
+        WM_TOASTS => {
+            w.on_toasts();
+            LRESULT(0)
+        }
         WM_UPDATE_STATE => {
             w.on_update_state();
             LRESULT(0)
         }
         WM_RATES_READY => {
-            // The answer to "20 usd to eur" is ready: redraw so the result row updates.
-            if w.visible {
-                w.paint();
-            }
+            w.on_fetched();
             LRESULT(0)
         }
         WM_DEVICECHANGE => {
@@ -178,9 +193,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             w.set_smart_focus(None);
             LRESULT(0)
         }
-        WM_CAPTURECHANGED if w.drag.is_some() => {
+        WM_CAPTURECHANGED if w.drag.is_some() || w.press.is_some() => {
             // Capture lost mid-drag (Win key, Alt+Tab, UAC): end the drag cleanly.
             w.drag = None;
+            w.press = None;
             w.seek_preview = None;
             w.tick();
             w.paint();
@@ -205,6 +221,9 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             w.sm.update_cursor_look(px, cw * 0.5);
             let prev = w.hits.mouse;
             w.hits.mouse = Some((px, py));
+            if w.drag_press(px, py) {
+                return LRESULT(0);
+            }
             if w.sm.state == NotchState::Expanded && prev != w.hits.mouse {
                 w.hits.tip_on = false;
                 SetTimer(Some(hwnd), TIMER_TIP_ID, TIP_DELAY_MS, None);
@@ -254,7 +273,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 }
             }
             w.tick();
-            if prev != w.hits.mouse && (w.sm.state == NotchState::Expanded || w.drag.is_some()) {
+            // Hover buttons on the resting island need the repaint too.
+            let live_bar = w.cfg.open_click && w.sm.state == NotchState::Collapsed;
+            if prev != w.hits.mouse
+                && (matches!(w.sm.state, NotchState::Expanded | NotchState::Peek) || live_bar || w.drag.is_some())
+            {
                 w.paint();
             }
             LRESULT(0)
@@ -293,12 +316,17 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     w.tab_press = Some((t, px, false));
                     SetCapture(hwnd);
                 }
+            } else {
+                w.begin_press(px, py);
             }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let (px, py) = w.mouse_dip(lparam);
             w.shelf_press = None;
+            if w.end_press() {
+                return LRESULT(0);
+            }
             if let Some((_, _, dragged)) = w.tab_press.take() {
                 let _ = ReleaseCapture();
                 if dragged {
@@ -323,7 +351,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            w.show_tray_menu();
+            if w.sm.state == NotchState::Peek {
+                w.dismiss_peek();
+            } else {
+                w.show_tray_menu();
+            }
             LRESULT(0)
         }
         WM_MBUTTONUP => {
@@ -372,26 +404,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 .slider_at(px, py)
                 .filter(|(_, k, _)| *k != SLIDER_SEEK)
             {
-                let cur = match kind {
-                    SLIDER_VOLUME => w.master_vol,
-                    SLIDER_BRIGHTNESS => w.bright_state.level,
-                    SLIDER_SRC => w.src_vol.map(|v| v.0).unwrap_or(0.5),
-                    SLIDER_DC_IN => w.discord.snapshot().input_vol / 100.0,
-                    SLIDER_DC_OUT => w.discord.snapshot().output_vol / 200.0,
-                    SLIDER_DC_USER => w
-                        .discord
-                        .snapshot()
-                        .users
-                        .get(id as usize)
-                        .map(|u| u.volume / 200.0)
-                        .unwrap_or(0.5),
-                    _ => w
-                        .app_sessions
-                        .iter()
-                        .find(|s| s.pid == id)
-                        .map(|s| s.volume)
-                        .unwrap_or(0.5),
-                };
+                let cur = w.slider_value(kind, id);
                 w.apply_slider(kind, id, cur + step as f32 * 0.04, true);
                 w.paint();
             } else if w
@@ -437,8 +450,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     Some(0) => w.handle_action(UiAction::SubmitSearch),
                     Some(1) => w.handle_action(UiAction::AddTask),
                     Some(2) => w.handle_action(UiAction::AddShortcut),
-                    _ => w.set_smart_focus(None),
+                    _ => w.on_nav_key(wparam.0 as u16),
                 }
+            } else {
+                w.on_nav_key(wparam.0 as u16);
             }
             LRESULT(0)
         }
@@ -495,8 +510,21 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     if MISSED_BRIGHT.swap(false, Ordering::Relaxed) {
                         w.on_brightness_update();
                     }
-                    if MISSED_RATES.swap(false, Ordering::Relaxed) && w.visible {
-                        w.paint();
+                    if MISSED_RATES.swap(false, Ordering::Relaxed) {
+                        w.on_fetched();
+                    }
+                    if MISSED_TOASTS.swap(false, Ordering::Relaxed) {
+                        w.on_toasts();
+                    }
+                    if MISSED_TASKBAR.swap(false, Ordering::Relaxed) {
+                        w.add_tray_icon();
+                    }
+                    if MISSED_LAYOUT.swap(false, Ordering::Relaxed) {
+                        w.on_display_change();
+                    }
+                    let key = MISSED_HOTKEY.swap(0, Ordering::Relaxed);
+                    if key != 0 {
+                        w.on_hotkey(key as i32);
                     }
                     if MISSED_LIVE.swap(false, Ordering::Relaxed) {
                         w.on_live();
@@ -540,54 +568,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_HOTKEY => {
-            let cfg = w.cfg.clone();
-            match wparam.0 as i32 {
-                HOTKEY_TOGGLE_HIDE => {
-                    w.sm.toggle_manual_hide(&cfg);
-                    w.replay_missed();
-                    w.tick();
-                    w.paint();
-                }
-                HOTKEY_SEARCH => {
-                    if w.sm.manual_hidden {
-                        w.sm.toggle_manual_hide(&cfg);
-                    }
-                    w.select_tab(ExpandedTab::Today);
-                    w.tick();
-                    w.paint();
-                    w.set_smart_focus(Some(0));
-                }
-                HOTKEY_EXPAND => {
-                    if w.sm.manual_hidden {
-                        w.sm.toggle_manual_hide(&cfg);
-                    }
-                    w.handle_action(UiAction::ToggleExpand);
-                    if w.sm.state == NotchState::Expanded && !w.sm.hover_active {
-                        w.sm.arm_auto_collapse(Duration::from_secs(4));
-                    }
-                }
-                HOTKEY_PREV_TAB | HOTKEY_NEXT_TAB => {
-                    if w.sm.manual_hidden {
-                        w.sm.toggle_manual_hide(&cfg);
-                    }
-                    let tabs = ExpandedTab::visible_ordered(cfg.hidden_tabs, &cfg.tab_order);
-                    let n = tabs.len().max(1);
-                    let cur = if w.sm.state == NotchState::Expanded {
-                        tabs.iter().position(|t| *t == w.sm.active_tab).unwrap_or(0)
-                    } else {
-                        0
-                    };
-                    let next = if wparam.0 as i32 == HOTKEY_NEXT_TAB { (cur + 1) % n } else { (cur + n - 1) % n };
-                    let first_open = w.sm.state != NotchState::Expanded;
-                    w.select_tab(tabs[if first_open { cur } else { next }]);
-                    if first_open && !w.sm.hover_active {
-                        w.sm.arm_auto_collapse(Duration::from_secs(4));
-                    }
-                    w.tick();
-                    w.paint();
-                }
-                _ => {}
-            }
+            w.on_hotkey(wparam.0 as i32);
             LRESULT(0)
         }
         WM_TRAY => {
@@ -637,13 +618,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_DPICHANGED => {
             w.dpi = (wparam.0 & 0xFFFF).max(96) as f32;
-            w.relayout();
-            w.paint();
+            w.on_display_change();
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
-            w.relayout();
-            w.paint();
+            w.on_display_change();
             LRESULT(0)
         }
         WM_POWERBROADCAST if wparam.0 == 0xA => {

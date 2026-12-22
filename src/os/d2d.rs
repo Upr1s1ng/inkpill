@@ -105,6 +105,8 @@ pub struct D2dRenderer {
     pub font_title: IDWriteTextFormat,
     pub font_hero: IDWriteTextFormat,
     pub font_mono: IDWriteTextFormat,
+    /// Widths by (format, text): layout is the costliest call of a frame without gradients.
+    widths: RefCell<HashMap<(usize, String), f32>>,
 }
 
 impl D2dRenderer {
@@ -193,8 +195,7 @@ impl D2dRenderer {
         dpi: f32,
     ) -> windows::core::Result<Self> {
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-        let text_family = pick_family(&dwrite, &["Segoe UI Variable Text", "Segoe UI"]);
-        let display_family = pick_family(&dwrite, &["Segoe UI Variable Display", "Segoe UI"]);
+        let (text_family, display_family) = Self::families(&dwrite);
         let mk = |fam: &str, size: f32, weight: DWRITE_FONT_WEIGHT| {
             Self::make_font(&dwrite, fam, size, weight)
         };
@@ -246,7 +247,49 @@ impl D2dRenderer {
             font_title,
             font_hero,
             font_mono,
+            widths: RefCell::new(HashMap::new()),
         })
+    }
+
+    /// (text, display) families for the user's font choice.
+    fn families(dwrite: &IDWriteFactory) -> (&'static str, &'static str) {
+        let alt: &[&'static str] = match crate::state::FONT.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => &["Bahnschrift", "Segoe UI"],
+            2 => &["Georgia", "Segoe UI"],
+            3 => &["Cascadia Mono", "Consolas", "Segoe UI"],
+            _ => {
+                return (
+                    pick_family(dwrite, &["Segoe UI Variable Text", "Segoe UI"]),
+                    pick_family(dwrite, &["Segoe UI Variable Display", "Segoe UI"]),
+                )
+            }
+        };
+        let f = pick_family(dwrite, alt);
+        (f, f)
+    }
+
+    /// Rebuilds the text formats after the font setting changed.
+    pub fn reload_fonts(&mut self) {
+        let made = (|| -> windows::core::Result<()> {
+            let (text, display) = Self::families(&self.dwrite);
+            let dw = self.dwrite.clone();
+            let mk = |fam: &str, size: f32, weight| Self::make_font(&dw, fam, size, weight);
+            let (n, sb) = (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            self.font_regular = mk(text, 13.0, n)?;
+            self.font_bold = mk(text, 13.0, sb)?;
+            self.font_small = mk(text, 11.5, n)?;
+            self.font_tiny = mk(text, 10.0, n)?;
+            self.font_semibold = mk(text, 11.5, sb)?;
+            self.font_lyric = mk(text, 14.5, sb)?;
+            self.font_lyric_alt = [mk(text, 12.5, sb)?, mk(text, 16.5, sb)?];
+            self.font_title = mk(display, 16.0, sb)?;
+            self.font_hero = mk(display, 30.0, sb)?;
+            Ok(())
+        })();
+        if let Err(e) = made {
+            crate::log::warn(&format!("font change failed: {e}"));
+        }
+        self.widths.borrow_mut().clear();
     }
 
     /// Lyric font for the user's size setting (0 small, 1 regular, 2 large).
@@ -988,6 +1031,20 @@ impl D2dRenderer {
         if text.is_empty() {
             return 0.0;
         }
+        let key = (fmt.as_raw() as usize, text.to_string());
+        if let Some(w) = self.widths.borrow().get(&key) {
+            return *w;
+        }
+        let w = self.measure_uncached(text, fmt);
+        let mut map = self.widths.borrow_mut();
+        if map.len() >= 512 {
+            map.clear();
+        }
+        map.insert(key, w);
+        w
+    }
+
+    fn measure_uncached(&self, text: &str, fmt: &IDWriteTextFormat) -> f32 {
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let Ok(layout) = self.dwrite.CreateTextLayout(&wide, fmt, 10_000.0, 100.0) else {

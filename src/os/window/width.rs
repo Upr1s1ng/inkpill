@@ -65,8 +65,16 @@ impl WindowInner {
         }
         let old_idx = self.ticker_idx;
         let mut tall = false;
+        let playing = self.media_snap.is_playing && self.media_snap.has_track();
+        // Same priority as `draw_collapsed`.
+        let live = self.live_info.main().filter(|a| a.kind == ActivityKind::Call || !playing);
         let w = if live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running {
             Some(250.0)
+        } else if let Some(a) = live {
+            let tw = self.d2d.measure_text(&a.label, &self.d2d.font_small);
+            let dw = if a.detail.is_empty() { 44.0 } else { self.d2d.measure_text(&a.detail, &self.d2d.font_semibold) };
+            // Whole steps, so a changing number does not make the island tremble.
+            Some(((tw + dw + 82.0) / 12.0).ceil().mul_add(12.0, 0.0).clamp(220.0, 400.0))
         } else if self.media_snap.is_playing && self.media_snap.has_track() {
             // The island hugs whatever it shows: the sung lyric line, else the title, and
             // springs to the new width whenever that text changes.

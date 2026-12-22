@@ -36,10 +36,28 @@ impl WindowInner {
             }
             CmdKind::Power(a) => {
                 if a.run() {
-                    (PeekKind::Notice, a.label(), String::new())
+                    (PeekKind::Info, a.label(), String::new())
                 } else {
                     (PeekKind::Notice, "Couldn't run", a.label().to_string())
                 }
+            }
+            CmdKind::Accent(rgb) => {
+                self.cfg.accent_custom = rgb;
+                self.handle_action(UiAction::SetAccentTheme(6));
+                (PeekKind::Info, "Accent colour set", format!("#{rgb:06X}"))
+            }
+            CmdKind::City(ref city) => {
+                self.cfg.weather_city = city.clone();
+                self.live_info.weather = None;
+                if city.is_empty() {
+                    self.cfg.home_hidden |= 1 << 7;
+                } else {
+                    self.cfg.home_hidden &= !(1 << 7);
+                    let _ = crate::modules::weather::current(city);
+                }
+                self.cfg.save();
+                let t = if city.is_empty() { "Home weather is off" } else { "Weather added to Home" };
+                (PeekKind::Info, t, city.clone())
             }
             CmdKind::SpotifySearch { ref query, queue } => {
                 if queue {
@@ -132,7 +150,7 @@ impl WindowInner {
             UiAction::SaveClipImage => self.save_clipboard_image(),
             UiAction::SnoozeTask => {
                 self.tasks.snooze_last(10);
-                self.sm.peek = None;
+                self.sm.dismiss_peek(&cfg);
             }
             UiAction::ToggleDownloadAlerts => {
                 self.cfg.download_alerts = !self.cfg.download_alerts;
@@ -191,12 +209,64 @@ impl WindowInner {
             }
             UiAction::ResetSettings => {
                 self.cfg = AppConfig::default();
+                self.apply_settings();
+            }
+            UiAction::ResetPage(p) => {
+                self.cfg.reset_page(p);
+                self.apply_settings();
+            }
+            UiAction::SettingsGoto(page, scroll) => {
+                self.live_info.find.clear();
+                self.settings_page = page;
+                self.settings_scroll = scroll as usize;
+            }
+            UiAction::OpenChangelog => {
+                command::launch("https://github.com/Upr1s1ng/islet/releases");
+            }
+            UiAction::PromptCity | UiAction::PromptAccent => {
+                self.select_tab(ExpandedTab::Today);
+                self.search_text = if act == UiAction::PromptCity { "set city " } else { "set accent #" }.into();
+                self.set_smart_focus(Some(0));
+            }
+            UiAction::RaiseHomeCard(card) => {
+                if let Some(i) = self.cfg.home_order.iter().position(|c| *c == card).filter(|i| *i > 0) {
+                    self.cfg.home_order.swap(i, i - 1);
+                    self.cfg.save();
+                }
+            }
+            UiAction::ToggleFlag(f) => {
+                let on = !self.cfg.on(f);
+                self.cfg.set_flag(f, on);
+                self.cfg.save();
+                match f {
+                    Flag::MirrorToasts => self.toasts.set_enabled(on),
+                    Flag::BetaUpdates => self.updater.set_beta(on),
+                    Flag::MediaKeys => register_hotkeys(self.hwnd, &self.cfg),
+                    Flag::UiSounds if on => crate::os::sounds::peek(),
+                    _ => {}
+                }
+            }
+            UiAction::SetPick(p, i) => {
+                self.cfg.picks[p as usize] = i.min(Pick::ALL[p as usize].2 - 1);
                 self.cfg.apply_globals();
                 self.cfg.save();
-                let cfg = self.cfg.clone();
-                self.sm.apply_targets(&cfg);
-                let t = self.last_media_accent;
-                self.sync_accent(t);
+                match p {
+                    Pick::Font => self.reload_fonts(),
+                    Pick::Monitor => self.relayout(),
+                    Pick::Opacity => {}
+                }
+            }
+            UiAction::ToastOpen | UiAction::ToastMute => {
+                if let Some(PeekKind::Toast(id)) = self.sm.peek.as_ref().map(|p| p.kind.clone()) {
+                    if let Some(t) = self.toast_log.iter().find(|t| t.id == id) {
+                        if act == UiAction::ToastMute {
+                            crate::modules::notifications::mute_app(&t.app);
+                        } else if crate::modules::notifications::open_app(&t.aumid) {
+                            crate::modules::notifications::dismiss(id);
+                        }
+                    }
+                }
+                self.sm.dismiss_peek(&cfg);
             }
             UiAction::ExportSettings => {
                 self.cfg.save();
@@ -208,19 +278,16 @@ impl WindowInner {
                 } else {
                     ("Export failed", "Couldn't write to the Desktop")
                 };
-                self.sm.show_peek(PeekKind::Notice, t, s.to_string(), &cfg);
+                let kind = if ok { PeekKind::Info } else { PeekKind::Notice };
+                self.sm.show_peek(kind, t, s.to_string(), &cfg);
             }
             UiAction::ImportSettings => match Self::settings_share_path().filter(|p| p.exists()) {
                 Some(p) => {
                     self.cfg = AppConfig::load_from(&p);
-                    self.cfg.apply_globals();
-                    self.cfg.save();
+                    self.apply_settings();
                     let cfg = self.cfg.clone();
-                    self.sm.apply_targets(&cfg);
-                    let t = self.last_media_accent;
-                    self.sync_accent(t);
                     self.sm.show_peek(
-                        PeekKind::Notice,
+                        PeekKind::Info,
                         "Settings imported",
                         "from islet-settings.json".to_string(),
                         &cfg,
@@ -295,6 +362,10 @@ impl WindowInner {
             UiAction::StopwatchLap => self.stopwatch.lap(),
             UiAction::StopwatchReset => self.stopwatch.reset(),
             UiAction::SettingsPage(i) => {
+                self.live_info.find.clear();
+                if i == 6 {
+                    self.live_info.log_tail = crate::log::tail(8);
+                }
                 self.settings_page = i;
                 self.settings_scroll = 0;
             }
@@ -361,7 +432,7 @@ impl WindowInner {
                 if let Some((p, _)) = rows.get(i) {
                     if self.spotify.add_current_to(&p.id) {
                         let cfg = self.cfg.clone();
-                        self.sm.show_peek(PeekKind::Notice, "Added to playlist", p.name.clone(), &cfg);
+                        self.sm.show_peek(PeekKind::Info, "Added to playlist", p.name.clone(), &cfg);
                     }
                 }
             }
@@ -560,7 +631,7 @@ impl WindowInner {
             UiAction::SetHotkeyMods(i) => {
                 self.cfg.hotkey_mods = i.min(2);
                 self.cfg.save();
-                register_hotkeys(self.hwnd, self.cfg.hotkey_mods);
+                register_hotkeys(self.hwnd, &self.cfg);
             }
             UiAction::SetQuietWindow(i) => {
                 self.cfg.quiet_window = i.min(2);
@@ -606,7 +677,7 @@ impl WindowInner {
                 self.cfg.save();
             }
             UiAction::SetAccentTheme(i) => {
-                self.cfg.accent_theme = i.min(5);
+                self.cfg.accent_theme = i.min(6);
                 self.cfg.save();
                 let t = self.last_media_accent;
                 self.sync_accent(t);

@@ -3,7 +3,8 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
-use crate::config::{AppConfig, NotchStyle};
+use crate::config::{AppConfig, Flag, NotchStyle, Pick};
+use crate::modules::activity::{Activity, ActivityKind, LiveInfo};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::brightness::BrightnessState;
 use crate::modules::clipboard::ClipEntry;
@@ -193,6 +194,29 @@ pub enum UiAction {
     SetWaterGoal(u32),
     /// Step a numeric setting up (+1) or down (-1) from the Settings window.
     Adjust(Knob, i8),
+    ToggleFlag(Flag),
+    SetPick(Pick, u8),
+    /// The toast on screen: open its app, or never mirror that app again.
+    ToastOpen,
+    ToastMute,
+    /// Moves a Home card (index into `HOME_CARDS`) one place up.
+    RaiseHomeCard(u8),
+    /// Opens Home with "set city " typed, ready for a name.
+    PromptCity,
+    /// Opens Home with "set accent #" typed.
+    PromptAccent,
+    /// Restores the defaults of one Settings page.
+    ResetPage(u8),
+    /// Search result: page and scroll offset of a setting.
+    SettingsGoto(u8, u16),
+    OpenChangelog,
+}
+
+/// Something the keyboard can land on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NavItem {
+    Act(UiAction),
+    Slider(u8, u32),
 }
 
 /// Numeric settings with a stepper row in the Settings window.
@@ -240,6 +264,8 @@ pub struct UiHitMap {
     pub scroll_max2: usize,
     /// The pointer has rested: show the name of the icon under it.
     pub tip_on: bool,
+    /// Keyboard focus: index into `nav_items`.
+    pub nav: Option<usize>,
 }
 
 impl UiHitMap {
@@ -288,6 +314,35 @@ impl UiHitMap {
             .copied()
     }
 
+    /// Everything the keyboard can reach, in reading order.
+    pub fn nav_items(&self) -> Vec<(Rect, NavItem)> {
+        let mut v: Vec<(Rect, NavItem)> = Vec::new();
+        for (r, a) in self.buttons.iter().chain(&self.priority) {
+            let item = NavItem::Act(*a);
+            if *a != UiAction::ToggleExpand && !v.iter().any(|(_, i)| *i == item) {
+                v.push((*r, item));
+            }
+        }
+        v.extend(self.sliders.iter().map(|(r, k, id)| (*r, NavItem::Slider(*k, *id))));
+        // Controls whose centres sit within half a row of each other count as one row.
+        v.sort_by_key(|(r, _)| ((r.cy() / 18.0) as i32, r.x as i32));
+        v
+    }
+
+    /// Spoken name of the focused control.
+    pub fn nav_label(&self) -> Option<String> {
+        Some(match self.nav_items().get(self.nav?)?.1 {
+            NavItem::Act(a) => tooltip(a).map(str::to_string).unwrap_or_else(|| spoken(&format!("{a:?}"))),
+            NavItem::Slider(k, _) => match k {
+                SLIDER_SEEK => "Song position",
+                SLIDER_BRIGHTNESS => "Brightness",
+                SLIDER_DC_IN => "Microphone volume",
+                _ => "Volume",
+            }
+            .to_string(),
+        })
+    }
+
     pub fn hovered(&self, r: Rect) -> bool {
         self.mouse.map(|(x, y)| r.contains(x, y)).unwrap_or(false)
     }
@@ -300,6 +355,7 @@ impl UiHitMap {
                     || self
                         .buttons
                         .iter()
+                        .chain(&self.priority)
                         .any(|(r, a)| r.contains(x, y) && *a != UiAction::ToggleExpand)
             }
             None => false,
@@ -307,7 +363,31 @@ impl UiHitMap {
     }
 }
 
+/// "MediaTogglePlay" -> "Media toggle play"; anything after the variant name is dropped.
+fn spoken(debug: &str) -> String {
+    let name: String = debug.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() {
+            out.push(' ');
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Ring around the control that has keyboard focus.
+fn draw_nav(d2d: &D2dRenderer, hits: &UiHitMap) {
+    if let Some((r, _)) = hits.nav.and_then(|i| hits.nav_items().get(i).copied()) {
+        let rad = (r.h * 0.5 + 2.0).min(14.0);
+        d2d.draw_round_rect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, rad, TEXT_PRIMARY, 2.0);
+    }
+}
+
 pub struct ShellData<'a> {
+    pub live: &'a LiveInfo,
     /// Monotonic seconds, drives ambient animation (EQ bars, pulses).
     pub anim_t: f32,
     pub media: &'a MediaSnapshot,
@@ -388,18 +468,6 @@ impl ShellData<'_> {
     }
 }
 
-/// "40% · Export" -> Some(0.4); anything else -> None.
-fn leading_percent(s: &str) -> Option<f32> {
-    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() || !s[digits.len()..].starts_with('%') {
-        return None;
-    }
-    digits
-        .parse::<f32>()
-        .ok()
-        .map(|n| (n / 100.0).clamp(0.0, 1.0))
-}
-
 fn clock_hhmm() -> String {
     let t = local_now();
     format!("{:02}:{:02}", t.wHour, t.wMinute)
@@ -449,21 +517,9 @@ pub fn expanded_height_for(
 /// Height of the Home card area (below search row) that fits exactly what is switched on.
 fn home_body_h(cfg: &AppConfig) -> f32 {
     let show = |i: usize| cfg.home_hidden & (1 << i) == 0;
-    let tab_on = |t: ExpandedTab| ExpandedTab::visible(cfg.hidden_tabs).contains(&t);
-    let rings = (show(2) && tab_on(ExpandedTab::Tasks))
-        || (show(3) && tab_on(ExpandedTab::Water))
-        || (show(4) && tab_on(ExpandedTab::Timer));
-    let mut parts: Vec<f32> = Vec::new();
-    if show(1) {
-        parts.push(86.0);
-    }
-    if rings {
-        parts.push(58.0);
-    }
-    if show(5) {
-        parts.push(60.0);
-    }
-    let mut right: f32 = parts.iter().sum::<f32>() + 8.0 * (parts.len().max(1) as f32 - 1.0);
+    let parts = home_cards(cfg);
+    let mut right: f32 =
+        parts.iter().map(|c| HOME_CARD_H[*c]).sum::<f32>() + 8.0 * (parts.len().max(1) as f32 - 1.0);
     if cfg.home_discord {
         right += if parts.is_empty() { 44.0 } else { 52.0 };
     }
@@ -1186,6 +1242,8 @@ pub fn draw_shell(
             SKY
         } else if data.stopwatch.running {
             AMBER
+        } else if data.live.call.is_some() {
+            EMERALD
         } else if data.media.is_playing {
             data.accent()
         } else if data.discord.in_voice() {
@@ -1203,12 +1261,17 @@ pub fn draw_shell(
         return;
     }
 
+    let alpha = [1.0, 0.86, 0.70][cfg.pick(Pick::Opacity).min(2) as usize];
+    let contrast = crate::state::HIGH_CONTRAST.load(std::sync::atomic::Ordering::Relaxed);
+    let bg = |c: D2D1_COLOR_F| if contrast { c } else { with_alpha(c, c.a * alpha) };
     let ch = cfg.collapsed_height;
     let exp_p = ease((h - ch) / (sm.expanded_h - ch).max(1.0));
     let tint = panel_tint(sm, data);
     // Live music: the island's edge picks up the cover colour.
     let live_music = data.media.has_track() && data.media.is_playing;
-    let edge = if exp_p > 0.02 {
+    let edge = if contrast {
+        rgba(255, 255, 255, 0.9)
+    } else if exp_p > 0.02 {
         mix(rgba(255, 255, 255, 0.06), with_alpha(tint, 0.34), exp_p)
     } else if live_music {
         with_alpha(data.accent(), 0.30)
@@ -1217,7 +1280,7 @@ pub fn draw_shell(
     };
     match cfg.style {
         NotchStyle::FloatingPill => {
-            if let Ok(grad) = d2d.linear_gradient(y, y + h, BG_TOP, BG_BOTTOM) {
+            if let Ok(grad) = d2d.linear_gradient(y, y + h, bg(BG_TOP), bg(BG_BOTTOM)) {
                 let rr = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT {
                     rect: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
                         left: x,
@@ -1247,7 +1310,7 @@ pub fn draw_shell(
         }
         _ => {
             let ear = (r * 0.45).clamp(8.0, 14.0);
-            d2d.draw_top_edge_notch(x, y, w, h, r, ear, BG_TOP, BG_BOTTOM, edge);
+            d2d.draw_top_edge_notch(x, y, w, h, r, ear, bg(BG_TOP), bg(BG_BOTTOM), edge);
             let outline = (x, y, w, h, r, ear);
             if exp_p > 0.02 {
                 // Aurora: tab-tinted light pooling bottom-left, a violet wash top-right.
@@ -1261,11 +1324,14 @@ pub fn draw_shell(
                     (x + w * 0.94, y + h * 0.0, w * 0.46, h * 0.75),
                     with_alpha(mix(tint, VIOLET, 0.65), 0.15 * exp_p),
                 );
-            } else if live_music {
+            } else if live_music && cfg.on(Flag::Glow) {
+                // Breathes slowly unless Windows animations are off.
+                let still = crate::state::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed);
+                let breath = if still { 1.0 } else { 0.8 + 0.2 * (data.anim_t * 1.5).sin() };
                 d2d.glow_in_notch(
                     outline,
                     (x + 26.0, y + h * 0.5, w * 0.55, h * 1.6),
-                    with_alpha(data.accent(), 0.22),
+                    with_alpha(data.accent(), 0.24 * breath),
                 );
             }
         }
@@ -1354,6 +1420,9 @@ pub fn draw_shell(
     if hits.tip_on && sm.state == NotchState::Expanded {
         draw_tooltip(d2d, sm, hits, Rect::new(x, y, w, h));
     }
+    if sm.state == NotchState::Expanded {
+        draw_nav(d2d, hits);
+    }
     d2d.pop_clip();
 
     // Muted / deafened badge just left of the island (not while the panel is open).
@@ -1397,6 +1466,10 @@ fn tooltip(act: UiAction) -> Option<&'static str> {
         UiAction::RemoveShelfItem(_) | UiAction::RemoveClip(_) | UiAction::RemoveShortcut(_) => "Remove",
         UiAction::DeleteTask(_) => "Delete",
         UiAction::TimerReset | UiAction::StopwatchReset => "Reset",
+        UiAction::MediaTogglePlay => "Play or pause",
+        UiAction::MediaNext => "Next",
+        UiAction::MediaPrev => "Previous",
+        UiAction::ToastMute => "Never mirror this app",
         _ => return None,
     })
 }
@@ -1621,8 +1694,49 @@ fn draw_collapsed(
         return;
     }
 
+    let playing = data.media.has_track() && data.media.is_playing;
+    // A call outranks music; scripts and downloads only take the island while nothing plays.
+    if let Some(a) = data.live.main().filter(|a| a.kind == ActivityKind::Call || !playing) {
+        draw_activity(d2d, a, data.anim_t, x, y, w, h);
+        return;
+    }
+
+    // Dragging along the bar scrubs the song.
+    if let (Some(r), true) = (data.seek_preview, data.media.has_track()) {
+        let at = fmt_duration(data.media.duration_secs * r as f64);
+        d2d.draw_text(&at, x + 14.0, y, 50.0, h, TEXT_PRIMARY, &d2d.font_semibold, 0);
+        let bar = Rect::new(x + 66.0, cy - 2.5, w - 132.0, 5.0);
+        d2d.fill_round_rect(bar.x, bar.y, bar.w, bar.h, 2.5, rgba(255, 255, 255, 0.16));
+        d2d.fill_round_rect(bar.x, bar.y, (bar.w * r).max(5.0), bar.h, 2.5, data.accent());
+        let total = fmt_duration(data.media.duration_secs);
+        d2d.draw_text(&total, x + w - 64.0, y, 50.0, h, TEXT_MUTED, &d2d.font_small, 2);
+        return;
+    }
+
+    // Click-to-open leaves hover free: it offers the transport instead.
+    if cfg.open_click && sm.hover_active && data.media.has_track() {
+        draw_art(d2d, data, Rect::new(x + 10.0, cy - 11.0, 22.0, 22.0), 8.0);
+        let mid = x + w * 0.5;
+        for (dx, act) in [(-40.0, UiAction::MediaPrev), (0.0, UiAction::MediaTogglePlay), (40.0, UiAction::MediaNext)] {
+            let r = Rect::new(mid + dx - 16.0, cy - 13.0, 32.0, 26.0);
+            let hov = hits.hovered(r);
+            if hov {
+                d2d.fill_round_rect(r.x, r.y, r.w, r.h, 13.0, rgba(255, 255, 255, 0.12));
+            }
+            let col = if hov { TEXT_PRIMARY } else { TEXT_SECONDARY };
+            match act {
+                UiAction::MediaPrev => draw_icon_prev(d2d, r.cx(), cy, 5.5, col),
+                UiAction::MediaNext => draw_icon_next(d2d, r.cx(), cy, 5.5, col),
+                _ if data.media.is_playing => draw_icon_pause(d2d, r.cx(), cy, 6.0, col),
+                _ => draw_icon_play(d2d, r.cx() + 1.0, cy, 6.0, col),
+            }
+            hits.push_priority(r, act);
+        }
+        return;
+    }
+
     // Live activity: music
-    if data.media.has_track() && data.media.is_playing {
+    if playing {
         let art = Rect::new(x + 10.0, cy - 11.0, 22.0, 22.0);
         // A soft halo of the cover colour behind the art.
         d2d.fill_glow(
@@ -1664,6 +1778,11 @@ fn draw_collapsed(
                 d2d.lyric_font(),
                 1,
             );
+        }
+        // A running job or download shrinks to a ring in the spectrum's place.
+        if let Some(a) = data.live.background() {
+            draw_activity_ring(d2d, a, data.anim_t, x + w - 26.0, cy);
+            return;
         }
         draw_spectrum(
             d2d,
@@ -1746,6 +1865,39 @@ fn draw_collapsed(
             5.0,
         );
     }
+}
+
+fn activity_color(kind: ActivityKind) -> D2D1_COLOR_F {
+    match kind {
+        ActivityKind::Call | ActivityKind::Download => EMERALD,
+        ActivityKind::Job => VIOLET,
+    }
+}
+
+/// Progress ring, or a slowly turning arc while the total is unknown.
+fn draw_activity_ring(d2d: &D2dRenderer, a: &Activity, t: f32, cx: f32, cy: f32) {
+    let col = activity_color(a.kind);
+    d2d.draw_circle(cx, cy, 7.5, rgba(255, 255, 255, 0.15), 2.2);
+    match a.frac {
+        Some(f) => d2d.draw_arc_ring(cx, cy, 7.5, -90.0, f.clamp(0.0, 1.0) * 360.0, col, 2.2),
+        None => d2d.draw_arc_ring(cx, cy, 7.5, (t * 120.0) % 360.0, 100.0, col, 2.2),
+    }
+}
+
+/// Icon or ring | what it is | how far along it is.
+fn draw_activity(d2d: &D2dRenderer, a: &Activity, t: f32, x: f32, y: f32, w: f32, h: f32) {
+    let col = activity_color(a.kind);
+    let cy = y + h * 0.5;
+    if a.kind == ActivityKind::Call {
+        draw_icon_mic(d2d, x + 22.0, cy, 6.5, col, false);
+    } else {
+        draw_activity_ring(d2d, a, t, x + 22.0, cy);
+    }
+    let detail = if a.detail.is_empty() { format_clock(a.since.elapsed()) } else { a.detail.clone() };
+    let dw = d2d.measure_text(&detail, &d2d.font_semibold) + 4.0;
+    let label = fit_text(d2d, &a.label, &d2d.font_small, w - 36.0 - dw - 24.0);
+    d2d.draw_text(&label, x + 36.0, y, w - 36.0 - dw - 20.0, h, TEXT_SECONDARY, &d2d.font_small, 0);
+    d2d.draw_text(&detail, x + w - 16.0 - dw, y, dw, h, col, &d2d.font_semibold, 2);
 }
 
 /// Whether the collapsed bar should show the live lyric line.
@@ -2253,14 +2405,22 @@ fn draw_peek(
             );
             trailing_w = 94.0;
         }
+        PeekKind::Toast(_) => {
+            let col = name_color(&data.live.toast_app);
+            badge(d2d, lead, col);
+            let initial: String =
+                data.live.toast_app.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            d2d.draw_text(&initial, lead.x, lead.y, lead.w, lead.h, lighten(col, 0.45), &d2d.font_title, 1);
+            icon_button(d2d, hits, x + w - 86.0, cy, 13.0, false, UiAction::ToastMute, |d, x, y, c| {
+                draw_icon_speaker(d, x, y, 5.6, c, true)
+            });
+            let open = Rect::new(x + w - 66.0, cy - 14.0, 52.0, 28.0);
+            button(d2d, hits, open, "Open", Btn::Secondary, UiAction::ToastOpen);
+            trailing_w = 104.0;
+        }
         PeekKind::Download => {
             badge(d2d, lead, EMERALD);
             draw_icon_download(d2d, lead.cx(), lead.cy(), 8.5, EMERALD);
-            if let Some(f) = leading_percent(&p.subtitle) {
-                let rad = lead.w * 0.5 + 1.5;
-                d2d.draw_circle(lead.cx(), lead.cy(), rad, rgba(255, 255, 255, 0.10), 2.5);
-                d2d.draw_arc_ring(lead.cx(), lead.cy(), rad, -90.0, f * 360.0, EMERALD, 2.5);
-            }
             // Whole peek reveals the file in Explorer; the pill opens it.
             hits.push(Rect::new(x, y, w, h), UiAction::RevealDownload);
             let open = Rect::new(x + w - 70.0, cy - 14.0, 56.0, 28.0);
@@ -2316,6 +2476,12 @@ fn draw_peek(
             badge(d2d, lead, col);
             icon(d2d, lead.cx(), lead.cy(), 8.5, lighten(col, 0.35));
         }
+    }
+    // One dot per peek waiting behind this one.
+    let n = sm.waiting();
+    for i in 0..n {
+        let dx = (i as f32 - (n as f32 - 1.0) * 0.5) * 7.0;
+        d2d.fill_circle(x + w * 0.5 + dx, y + h - 5.0, 1.6, rgba(255, 255, 255, 0.45));
     }
     let tx = x + 66.0;
     let tw = w - 66.0 - trailing_w;
@@ -2567,16 +2733,31 @@ fn draw_expanded(
 }
 
 #[cfg(test)]
-mod percent_tests {
-    use super::leading_percent;
+mod nav_tests {
+    use super::*;
 
     #[test]
-    fn parses_leading_percent() {
-        assert_eq!(leading_percent("40% · Export"), Some(0.4));
-        assert_eq!(leading_percent("100%"), Some(1.0));
-        assert_eq!(leading_percent("250%"), Some(1.0));
-        assert_eq!(leading_percent("Saved to Downloads"), None);
-        assert_eq!(leading_percent("%"), None);
+    fn items_come_in_reading_order_without_duplicates() {
+        let mut h = UiHitMap::default();
+        h.push(Rect::new(0.0, 0.0, 500.0, 200.0), UiAction::ToggleExpand);
+        h.push(Rect::new(100.0, 60.0, 20.0, 20.0), UiAction::MediaNext);
+        h.push(Rect::new(50.0, 61.0, 20.0, 20.0), UiAction::MediaPrev);
+        h.push(Rect::new(50.0, 61.0, 20.0, 20.0), UiAction::MediaPrev);
+        h.push_slider(Rect::new(0.0, 100.0, 90.0, 10.0), SLIDER_SEEK, 0);
+        h.push(Rect::new(300.0, 10.0, 20.0, 20.0), UiAction::Collapse);
+        let acts: Vec<NavItem> = h.nav_items().iter().map(|i| i.1).collect();
+        assert_eq!(
+            acts,
+            [
+                NavItem::Act(UiAction::Collapse),
+                NavItem::Act(UiAction::MediaPrev),
+                NavItem::Act(UiAction::MediaNext),
+                NavItem::Slider(SLIDER_SEEK, 0)
+            ]
+        );
+        h.nav = Some(0);
+        assert_eq!(h.nav_label().unwrap(), "Close");
+        assert_eq!(spoken("QuickTimer(300)"), "Quick timer");
     }
 }
 
