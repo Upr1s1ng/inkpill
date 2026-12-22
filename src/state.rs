@@ -480,6 +480,7 @@ impl NotchStateMachine {
         self.queue.clear();
         self.hover_since = None;
         self.leave_since = None;
+        self.collapse_deadline = None;
         self.last_interaction = Instant::now();
         self.apply_targets(cfg);
     }
@@ -503,6 +504,7 @@ impl NotchStateMachine {
         self.queue.clear();
         self.hover_since = None;
         self.leave_since = None;
+        self.collapse_deadline = None;
         self.last_interaction = Instant::now();
         self.mascot_mood = MascotMood::Wave;
         self.apply_targets(cfg);
@@ -894,5 +896,22 @@ mod quiet_tests {
     fn essentials() {
         assert!(PeekKind::LowBattery(5).essential());
         assert!(!PeekKind::Water.essential());
+    }
+}
+
+#[cfg(test)]
+mod collapse_tests {
+    use super::*;
+
+    #[test]
+    fn an_old_auto_collapse_does_not_close_the_next_open() {
+        let cfg = AppConfig::default();
+        let mut sm = NotchStateMachine::new(&cfg);
+        sm.expand(ExpandedTab::Today, &cfg);
+        sm.arm_auto_collapse(std::time::Duration::ZERO);
+        sm.collapse(&cfg);
+        sm.expand(ExpandedTab::Today, &cfg);
+        sm.tick(&cfg);
+        assert_eq!(sm.state, NotchState::Expanded);
     }
 }

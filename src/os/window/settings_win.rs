@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetClientRect, IsWindow, WINDOW_EX_STYLE, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY,
+    DestroyWindow, GetClientRect, IsWindow, WINDOW_EX_STYLE, IsIconic, ShowWindow, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY,
     WM_ERASEBKGND, WM_KEYDOWN, WM_MOUSEWHEEL, WM_PAINT, WM_SIZE, WM_TIMER, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
@@ -22,7 +22,7 @@ impl WindowInner {
             if let Some(h) = self.settings_hwnd {
                 if IsWindow(Some(h)).as_bool() {
                     let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
-                    let _ = SetForegroundWindow(h);
+                    take_foreground(h);
                     return;
                 }
                 self.settings_hwnd = None;
@@ -49,6 +49,7 @@ impl WindowInner {
             let m = self.mon_rect;
             let x = m.left + ((m.right - m.left) - ow) / 2;
             let y = (m.top + ((m.bottom - m.top) - oh) / 2).max(m.top);
+            let x = if offscreen() { -30_000 } else { x };
             let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Islet Settings"), style, x, y, ow, oh, None, None, Some(hinst.into()), None) else {
                 return;
             };
@@ -62,8 +63,8 @@ impl WindowInner {
                 self.settings_d2d = Some(d);
             }
             SetTimer(Some(h), TIMER_SETTINGS, 400, None);
-            let _ = ShowWindow(h, SW_SHOW);
-            let _ = SetForegroundWindow(h);
+            let _ = ShowWindow(h, if offscreen() { SW_SHOWNOACTIVATE } else { SW_SHOW });
+            take_foreground(h);
             self.paint_settings();
         }
     }

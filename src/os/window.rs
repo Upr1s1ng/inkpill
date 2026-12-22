@@ -654,6 +654,22 @@ impl NotchWindow {
     }
 }
 
+/// `ISLET_OFFSCREEN=1` (tests): the real app, but its windows sit far off every display, never
+/// take the keyboard and add no tray icon.
+fn offscreen() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ISLET_OFFSCREEN").is_some())
+}
+
+/// Gives a window of ours the keyboard.
+fn take_foreground(hwnd: HWND) {
+    if !offscreen() {
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
 /// True when a live Notch window exists. A leftover process that holds the
 /// mutex but has no window (e.g. one stuck shutting down) does not count.
 fn another_instance_has_window() -> bool {
@@ -726,6 +742,7 @@ impl WindowInner {
             self.mon_rect.left,
             (self.mon_rect.right - pw).max(self.mon_rect.left),
         );
+        let x = if offscreen() { -30_000 } else { x };
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -1323,7 +1340,7 @@ impl WindowInner {
                 if fg != self.hwnd {
                     self.prev_foreground = fg;
                 }
-                let _ = SetForegroundWindow(self.hwnd);
+                take_foreground(self.hwnd);
             } else {
                 SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 as isize));
                 let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, flags | SWP_NOACTIVATE);

@@ -4,6 +4,9 @@ use super::*;
 
 impl WindowInner {
     pub(super) fn add_tray_icon(&mut self) {
+        if offscreen() {
+            return;
+        }
         unsafe {
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,

@@ -16,7 +16,7 @@
 
 use std::sync::mpsc::{self, Receiver};
 
-use windows::core::w;
+use windows::core::HSTRING;
 use windows::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, WPARAM};
 use windows::Win32::Storage::FileSystem::{ReadFile, PIPE_ACCESS_INBOUND};
 use windows::Win32::System::Pipes::{
@@ -24,7 +24,10 @@ use windows::Win32::System::Pipes::{
 };
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-pub const PIPE_NAME: &str = r"\\.\pipe\islet";
+/// The off-screen test instance listens on its own pipe.
+pub fn pipe_name() -> &'static str {
+    if std::env::var_os("ISLET_OFFSCREEN").is_some() { r"\\.\pipe\islet-test" } else { r"\\.\pipe\islet" }
+}
 const MAX_REQUEST: usize = 4096;
 const MAX_TEXT: usize = 80;
 
@@ -86,7 +89,7 @@ impl LiveFeed {
             .spawn(move || unsafe {
                 loop {
                     let pipe = CreateNamedPipeW(
-                        w!(r"\\.\pipe\islet"),
+                        &HSTRING::from(pipe_name()),
                         PIPE_ACCESS_INBOUND,
                         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                         PIPE_UNLIMITED_INSTANCES,
@@ -136,7 +139,7 @@ impl LiveFeed {
 /// Client side (`islet.exe --notify ...`): write one line to the running instance.
 pub fn send(line: &str) -> bool {
     use std::io::Write;
-    std::fs::OpenOptions::new().write(true).open(PIPE_NAME).and_then(|mut f| f.write_all(line.as_bytes())).is_ok()
+    std::fs::OpenOptions::new().write(true).open(pipe_name()).and_then(|mut f| f.write_all(line.as_bytes())).is_ok()
 }
 
 /// Handles `--notify <title> [sub]` / `--progress <pct> [label]` / `--timer <minutes> [label]` / `--status <text>` / `--clear`; returns true if the args were a live command.
