@@ -8,7 +8,7 @@
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange)
 ![AI assisted](https://img.shields.io/badge/made%20with-AI%20assistance-8a5cf6)
 
-A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of your screen: now playing with live karaoke lyrics, volume and brightness HUDs, timers, tasks, water reminders, a file shelf, a command bar and more. Written in **pure Rust** with Direct2D and DirectWrite. No Electron, no WebView, no background polling while idle, roughly **16 MB of RAM**.
+A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of your screen: now playing with live karaoke lyrics, volume and brightness HUDs, timers, tasks, water reminders, a file shelf, a command bar and more. Written in **pure Rust** with Direct2D and DirectWrite. No Electron, no WebView, about 70 MB of memory in use.
 
 ![Islet home tab](docs/screenshots/home.png)
 
@@ -39,7 +39,10 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 - **Your own lyrics**: drop an `Artist - Title.lrc` file into `%LOCALAPPDATA%\Islet\lyrics` and it overrides every online source for that song.
 - **Live lyrics** are fetched from [lrclib](https://lrclib.net) with fallbacks (fuzzy matching, then NetEase Music) and cached locally. Lyrics are opt-in (button on the Music tab) and the choice is remembered. A karaoke edge lights each word as it's sung.
 - **Peeks and HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, audio device switched, finished downloads (with *Open*), copied screenshots (with *Save*), USB / Bluetooth / Wi-Fi / VPN changes, water and task reminders.
-- **Tabs:** Home (search, now playing, week strip, gauges, quick launch), Music, Tasks (natural times like `Gym 7pm`), Focus (Pomodoro, timer, stopwatch with laps), Water, Shelf & Clipboard (drag files in and out), Controls, Settings.
+- **Notifications (opt-in):** Windows notifications on the island, with *Open* and per-app mute.
+- **Live activities:** call timer for meeting apps, browser downloads, and progress sent by your own scripts. Alerts queue up; swipe up or right-click to dismiss.
+- **Keyboard and Narrator:** Tab, arrows, Enter and Esc work in the open island and in Settings; Narrator reads alerts.
+- **Tabs:** Home (weather and system cards, in the order you pick; search, now playing, week strip, gauges, quick launch), Music, Tasks (natural times like `Gym 7pm`), Focus (Pomodoro, timer, stopwatch with laps), Water, Shelf & Clipboard (drag files in and out), Controls, Settings.
 - **Gaming-safe:** hides over fullscreen apps, never steals focus, clicks outside the island pass through. Optional exclusion from screen capture (OBS, Zoom, Teams).
 
 <details>
@@ -59,6 +62,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 | `win chrome` | window switcher: Enter brings the matching window to the front |
 | `next` / `agenda`, `join` | next event from `%LOCALAPPDATA%\Islet\calendar.ics` (or a path in `calendar_path.txt`); `join` opens its Teams/Zoom/Meet link; a peek appears 5 min before |
 | `weather colombo` | current weather for the city you type (Open-Meteo; only the city name is sent) |
+| `set accent #ff8800`, `set city colombo` | custom accent colour, city for the Home weather card (`set city off` removes it) |
 | `open notepad`, `open github.com` | launches a pinned app, alias, site or path |
 | `? anything` | forces a web search |
 
@@ -238,7 +242,7 @@ Islet has no telemetry and no account. It makes these requests, only when the fe
 | Lyrics | `lrclib.net`, `music.163.com` | track title, artist, album, duration |
 | Update check | `api.github.com`, `github.com` | nothing but the request itself (latest release of this repo) |
 | Currency conversion | `api.frankfurter.dev` | the currency codes you typed |
-| Weather (`weather <city>`) | `open-meteo.com` | the city you typed |
+| Weather (`weather <city>`, or the Home weather card once you set a city) | `open-meteo.com` | the city you typed |
 | Discord control | `discord.com` (token exchange), local pipe | your own app's client id/secret |
 | Spotify volume | `accounts.spotify.com`, `api.spotify.com` | your own app's client id, PKCE tokens |
 
@@ -271,6 +275,8 @@ While Islet runs, other programs can show a peek on the island:
 ```powershell
 islet.exe --notify "Build finished" "all tests green"
 islet.exe --progress 40 "Exporting video"
+islet.exe --status "Building"
+islet.exe --clear
 islet.exe --timer 5 "Tea"
 ```
 
