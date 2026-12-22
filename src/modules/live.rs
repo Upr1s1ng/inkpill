@@ -4,6 +4,7 @@
 //! ```text
 //! notify <title>|<subtitle>
 //! progress <0-100> <label>
+//! timer <minutes> <label>
 //! ```
 //!
 //! `islet.exe --notify "Build done" "all green"` and `islet.exe --progress 40 "Export"` write
@@ -27,6 +28,7 @@ const MAX_TEXT: usize = 80;
 pub enum LiveMsg {
     Notify { title: String, sub: String },
     Progress { pct: u8, label: String },
+    Timer { secs: u64, label: String },
 }
 
 fn clean(s: &str) -> String {
@@ -48,6 +50,13 @@ pub fn parse_line(line: &str) -> Option<LiveMsg> {
             let (n, label) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
             let pct: f64 = n.trim_end_matches('%').parse().ok()?;
             pct.is_finite().then(|| LiveMsg::Progress { pct: pct.clamp(0.0, 100.0).round() as u8, label: clean(label) })
+        }
+        "timer" => {
+            let rest = rest.trim_start();
+            let (n, label) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            let mins: f64 = n.parse().ok()?;
+            // Up to a day, in minutes ("0.5" = 30 s).
+            (mins > 0.0 && mins <= 1440.0).then(|| LiveMsg::Timer { secs: (mins * 60.0).round().max(1.0) as u64, label: clean(label) })
         }
         _ => None,
     }
@@ -119,11 +128,12 @@ pub fn send(line: &str) -> bool {
     std::fs::OpenOptions::new().write(true).open(PIPE_NAME).and_then(|mut f| f.write_all(line.as_bytes())).is_ok()
 }
 
-/// Handles `--notify <title> [sub]` / `--progress <pct> [label]`; returns true if the args were a live command.
+/// Handles `--notify <title> [sub]` / `--progress <pct> [label]` / `--timer <minutes> [label]`; returns true if the args were a live command.
 pub fn run_cli(args: &[String]) -> Option<bool> {
     let line = match args.get(1).map(String::as_str)? {
         "--notify" => format!("notify {}|{}", args.get(2)?, args.get(3).map(String::as_str).unwrap_or("")),
         "--progress" => format!("progress {} {}", args.get(2)?, args.get(3).map(String::as_str).unwrap_or("")),
+        "--timer" => format!("timer {} {}", args.get(2)?, args.get(3).map(String::as_str).unwrap_or("")),
         _ => return None,
     };
     Some(send(&line))
@@ -147,6 +157,15 @@ mod tests {
         assert_eq!(parse_line("progress -5 x"), Some(LiveMsg::Progress { pct: 0, label: "x".into() }));
         assert_eq!(parse_line("progress abc"), None);
         assert_eq!(parse_line("progress NaN"), None);
+    }
+
+    #[test]
+    fn timer_parses_minutes() {
+        assert_eq!(parse_line("timer 5 Tea"), Some(LiveMsg::Timer { secs: 300, label: "Tea".into() }));
+        assert_eq!(parse_line("timer 0.5"), Some(LiveMsg::Timer { secs: 30, label: "".into() }));
+        for bad in ["timer 0", "timer -3", "timer 99999", "timer NaN", "timer x"] {
+            assert_eq!(parse_line(bad), None, "{bad}");
+        }
     }
 
     #[test]

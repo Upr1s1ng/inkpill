@@ -132,6 +132,8 @@ pub struct AppConfig {
     pub home_discord: bool,
     /// Small mic / headset badge beside the island while muted or deafened in a call.
     pub mute_indicator: bool,
+    /// Fade and let clicks through when something clickable lies under the island.
+    pub step_aside: bool,
     /// Voice-call speakers beside the island: 0 off, 1 only while talking, 2 everyone (ring on speakers).
     pub speaker_mode: u8,
     /// Most avatars shown at once (1..=6); more people collapse into a "+N" chip.
@@ -200,6 +202,7 @@ impl Default for AppConfig {
             key_alerts: true,
             home_discord: false,
             mute_indicator: true,
+            step_aside: true,
             speaker_mode: 1,
             speaker_max: 3,
             auto_update: true,
@@ -375,6 +378,9 @@ impl AppConfig {
         if let Some(b) = map.get("mute_indicator").and_then(JsonVal::as_bool) {
             cfg.mute_indicator = b;
         }
+        if let Some(b) = map.get("step_aside").and_then(JsonVal::as_bool) {
+            cfg.step_aside = b;
+        }
         if let Some(b) = map.get("home_discord").and_then(JsonVal::as_bool) {
             cfg.home_discord = b;
         }
@@ -511,6 +517,7 @@ impl AppConfig {
         map.insert("device_alerts".into(), JsonVal::Bool(self.device_alerts));
         map.insert("home_discord".into(), JsonVal::Bool(self.home_discord));
         map.insert("mute_indicator".into(), JsonVal::Bool(self.mute_indicator));
+        map.insert("step_aside".into(), JsonVal::Bool(self.step_aside));
         map.insert("speaker_mode".into(), JsonVal::Num(self.speaker_mode as f64));
         map.insert("speaker_max".into(), JsonVal::Num(self.speaker_max as f64));
         map.insert("auto_update".into(), JsonVal::Bool(self.auto_update));

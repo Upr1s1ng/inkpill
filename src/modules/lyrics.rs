@@ -33,6 +33,25 @@ pub struct LyricsResult {
     pub error: String,
 }
 
+/// Enhanced LRC marks every word ("<00:12.10>Hello <00:12.60>there"): drop the marks.
+fn strip_word_stamps(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('<') {
+        let (head, tail) = rest.split_at(i);
+        out.push_str(head);
+        match tail[1..].split_once('>') {
+            Some((ts, after)) if !ts.is_empty() && ts.chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.') => rest = after,
+            _ => {
+                out.push('<');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
     let mut out = Vec::new();
     // Standard `[offset:+250]` tag (ms): positive = lyrics appear sooner.
@@ -56,7 +75,7 @@ pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
             }
             rest = after;
         }
-        let text = rest.trim();
+        let text = &strip_word_stamps(rest);
         for t in stamps {
             // Empty text is kept: it marks an instrumental gap.
             let shown = if crate::modules::romanize::enabled() { crate::modules::romanize::romanize(text) } else { text.to_string() };
@@ -688,6 +707,12 @@ mod tests {
         }
         let n = netease("k", "Blinding Lights", "The Weeknd", 200.0);
         println!("netease: {:?}", n.map(|(_, l)| l.synced.len()));
+    }
+
+    #[test]
+    fn word_stamps_are_dropped() {
+        let l = parse_lrc("[00:12.00]<00:12.00>Hello <00:12.60> there <3");
+        assert_eq!(l[0].text, "Hello there <3");
     }
 
     #[test]

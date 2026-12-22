@@ -1,7 +1,13 @@
 use std::cell::RefCell;
 
 use windows::core::Interface;
-use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Media::Audio::Endpoints::{
+    IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
+};
+use windows::Win32::Media::Audio::AUDIO_VOLUME_NOTIFICATION_DATA;
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows_core::implement;
 use windows::Win32::Media::Audio::{
     eConsole, eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2,
     IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
@@ -10,6 +16,20 @@ use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, C
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+
+/// Tells the window that the master volume or mute changed. Windows calls this on its own
+/// thread, so it only posts a message.
+#[implement(IAudioEndpointVolumeCallback)]
+struct VolumeEvents {
+    hwnd: HWND,
+    msg: u32,
+}
+
+impl IAudioEndpointVolumeCallback_Impl for VolumeEvents_Impl {
+    fn OnNotify(&self, _data: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
+        unsafe { PostMessageW(Some(self.hwnd), self.msg, WPARAM(0), LPARAM(0)) }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AppAudioSession {
@@ -21,12 +41,12 @@ pub struct AppAudioSession {
 
 /// Core Audio access for the default render device.
 ///
-/// The endpoint interface is cached so the UI can poll the master volume
-/// cheaply (that poll drives the instant volume HUD); `refresh_device` swaps
-/// it when the default output device changes.
+/// The endpoint interface is cached and reports volume changes through `VolumeEvents`;
+/// `refresh_device` swaps it when the default output device changes.
 pub struct AudioController {
     enumerator: Option<IMMDeviceEnumerator>,
     endpoint: RefCell<Option<IAudioEndpointVolume>>,
+    events: IAudioEndpointVolumeCallback,
     device_id: RefCell<String>,
     /// Per-app volume interfaces from the last `list_app_sessions`, so dragging
     /// an app slider doesn't re-enumerate every session on each mouse move.
@@ -36,12 +56,13 @@ pub struct AudioController {
 }
 
 impl AudioController {
-    pub fn new() -> Self {
+    pub fn new(hwnd: HWND, msg: u32) -> Self {
         let enumerator =
             unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER).ok() };
         let me = Self {
             enumerator,
             endpoint: RefCell::new(None),
+            events: VolumeEvents { hwnd, msg }.into(),
             device_id: RefCell::new(String::new()),
             session_cache: RefCell::new(Vec::new()),
             source_cache: RefCell::new(None),
@@ -73,7 +94,13 @@ impl AudioController {
             if id != *self.device_id.borrow() || self.endpoint.borrow().is_none() {
                 let had_device = !self.device_id.borrow().is_empty();
                 let changed = had_device && id != *self.device_id.borrow();
-                *self.endpoint.borrow_mut() = dev.Activate(CLSCTX_ALL, None).ok();
+                let ep: Option<IAudioEndpointVolume> = dev.Activate(CLSCTX_ALL, None).ok();
+                if let Some(ep) = &ep {
+                    let _ = ep.RegisterControlChangeNotify(&self.events);
+                }
+                if let Some(old) = std::mem::replace(&mut *self.endpoint.borrow_mut(), ep) {
+                    let _ = old.UnregisterControlChangeNotify(&self.events);
+                }
                 *self.device_id.borrow_mut() = id;
                 if changed {
                     return Some(device_name(&dev).unwrap_or_else(|| "Audio output".into()));

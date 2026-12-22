@@ -5,9 +5,14 @@ use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
 
+#[path = "gpu.rs"]
+mod gpu;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SysStats {
     pub cpu: f32,
+    /// Busiest GPU engine (what Task Manager shows).
+    pub gpu: f32,
     pub ram: f32,
     /// Used fraction of the system drive (0 when unknown).
     pub disk: f32,
@@ -26,6 +31,7 @@ pub struct StatsSampler {
     net_prev: Option<(u64, u64, std::time::Instant)>,
     proc_prev: std::collections::HashMap<u32, u64>,
     proc_t: Option<std::time::Instant>,
+    gpu: gpu::GpuSampler,
     /// Busiest process since the last sample: (exe name, CPU fraction of the whole machine).
     pub top: Option<(String, f32)>,
     /// Last 60 (cpu, ram) samples for the sparkline.
@@ -99,6 +105,7 @@ impl StatsSampler {
             }
             self.prev = Some(now);
         }
+        self.last.gpu = self.gpu.poll();
         let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
         if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() {
             self.last.ram = m.dwMemoryLoad as f32 / 100.0;

@@ -27,6 +27,16 @@ jobs:
           Write-Host "islet.exe: $size bytes"
           if ($size -gt 3MB) { throw "islet.exe is over the 3 MB budget" }
 
+  arm64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - name: Type-check for Windows on ARM
+        run: cargo check --target aarch64-pc-windows-msvc
+
   audit:
     runs-on: ubuntu-latest
     continue-on-error: true

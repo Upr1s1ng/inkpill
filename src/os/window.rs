@@ -6,14 +6,14 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
-    CreateBitmap, CreateDIBSection, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
+    CombineRgn, CreateBitmap, CreateDIBSection, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint,
     ScreenToClient, SetWindowRgn, ValidateRect, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    DIB_RGB_COLORS, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
 };
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::DataExchange::{
@@ -45,7 +45,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetMessageW, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, LWA_ALPHA,
     SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     TrackPopupMenu, TranslateMessage, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GWL_STYLE, HICON,
     HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, ICONINFO, IDC_ARROW, IDC_HAND, MA_ACTIVATE,
@@ -57,7 +57,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
     WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NULL, WM_PAINT,
     WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetQueueStatus, IsWindow, QS_INPUT, WM_CAPTURECHANGED,
@@ -65,7 +65,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, NotchStyle};
 use crate::modules::audio::{looks_like_headphones, AppAudioSession, AudioController};
 use crate::modules::brightness::{BrightnessState, BrightnessWorker};
 use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
@@ -108,6 +108,11 @@ const TIMER_AMBIENT_ID: usize = 4;
 const TIMER_REPLAY_ID: usize = 5;
 /// Re-reads the clipboard image when the copying app still held the clipboard open.
 const TIMER_CLIP_RETRY_ID: usize = 6;
+/// Runs only while the island has stepped aside for the window beneath it.
+const TIMER_ASIDE_ID: usize = 7;
+/// One-shot: the pointer has rested on an icon long enough to show its name.
+const TIMER_TIP_ID: usize = 8;
+const TIP_DELAY_MS: u32 = 450;
 static MISSED_MEDIA: AtomicBool = AtomicBool::new(false);
 static MISSED_DOWNLOADS: AtomicBool = AtomicBool::new(false);
 static MISSED_DEVICES: AtomicBool = AtomicBool::new(false);
@@ -173,6 +178,8 @@ const WM_DEVICES_UPDATE: u32 = WM_APP + 9;
 const WM_RATES_READY: u32 = WM_APP + 10;
 const WM_UPDATE_STATE: u32 = WM_APP + 11;
 const WM_LIVE_UPDATE: u32 = WM_APP + 12;
+/// Master volume or mute changed (Core Audio callback).
+const WM_VOLUME: u32 = WM_APP + 13;
 static MISSED_LIVE: AtomicBool = AtomicBool::new(false);
 const WM_DEVICECHANGE: u32 = 0x0219;
 
@@ -206,6 +213,9 @@ struct WindowInner {
     mon_rect: RECT,
     canvas_px: (i32, i32),
     last_region: (i32, i32, i32, i32),
+    /// Left / right edge of the region below the flared ears.
+    last_body: (i32, i32),
+    aside: step_aside::Aside,
     last_badge: bool,
     /// Avatar slots drawn right of the island (widens the window region).
     last_slots: usize,
@@ -339,6 +349,7 @@ enum GlideKind {
 }
 
 mod settings_win;
+mod step_aside;
 
 pub struct NotchWindow;
 
@@ -347,7 +358,9 @@ impl NotchWindow {
         // Single instance: a second launch just exits.
         let _mutex =
             unsafe { CreateMutexW(None, true, w!("Local\\Notch.DynamicIsland.SingleInstance"))? };
-        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS && another_instance_has_window() {
+        let second = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        // ISLET_MULTI=1 lets a development build run beside the installed one.
+        if second && std::env::var_os("ISLET_MULTI").is_none() && another_instance_has_window() {
             return Ok(());
         }
         unsafe {
@@ -383,7 +396,7 @@ impl NotchWindow {
 
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                 class_name,
                 w!("Islet"),
                 WS_POPUP,
@@ -406,6 +419,8 @@ impl NotchWindow {
                 cyBottomHeight: -1,
             };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+            // Layered so the island can fade and turn click-through (see `step_aside`).
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             if cfg.exclude_from_capture {
                 let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             }
@@ -436,7 +451,7 @@ impl NotchWindow {
             )
         };
 
-        let audio = AudioController::new();
+        let audio = AudioController::new(hwnd, WM_VOLUME);
         let (master_vol, master_muted) = audio.get_master_volume();
         let discord = DiscordController::new(&cfg);
         discord.start();
@@ -459,6 +474,8 @@ impl NotchWindow {
             mon_rect: RECT::default(),
             canvas_px: (1, 1),
             last_region: (0, 0, 0, 0),
+            last_body: (0, 0),
+            aside: Default::default(),
             last_badge: false,
             last_slots: 0,
             visible: false,
@@ -711,7 +728,9 @@ impl WindowInner {
                     && self.sm.active_tab == ExpandedTab::Tasks
                     && self.task_pop_state().is_some())
                 || match self.sm.state {
-                    NotchState::Collapsed => playing && !counting,
+                    NotchState::Collapsed => {
+                        playing && !counting && self.cfg.style != NotchStyle::Minimal
+                    }
                     NotchState::Peek => self
                         .sm
                         .peek
@@ -809,6 +828,17 @@ impl WindowInner {
     }
 
     fn update_live_width(&mut self) {
+        // The minimal bar shows no text, so nothing may widen it: the lyric glide used to write
+        // straight to the width and stretch the bar along with every line.
+        if self.cfg.style == NotchStyle::Minimal {
+            self.ticker_idx = self.lyric_key();
+            self.glide = None;
+            self.sm.width_glide = false;
+            let cfg = self.cfg.clone();
+            self.sm.set_live_width(None, &cfg);
+            self.sm.set_live_tall(false, &cfg);
+            return;
+        }
         let old_idx = self.ticker_idx;
         let mut tall = false;
         let w = if live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running {
@@ -946,34 +976,50 @@ impl WindowInner {
         let s = self.scale();
         let w = self.sm.width.value.max(self.sm.width.target);
         let h = self.sm.height.value.max(self.sm.height.target);
-        let ear = 12.0;
+        // The minimal bar draws neither badge nor avatars: don't reserve (click-blocking) room.
+        let minimal =
+            self.cfg.style == NotchStyle::Minimal && self.sm.state == NotchState::Collapsed;
+        let ear = if minimal { 6.0 } else { 12.0 };
         // Room for the mute / deafen badge on the left.
+        let badge = badge && !minimal;
+        let slots = if minimal { 0 } else { self.last_slots };
         let left_ear = if badge { 44.0 } else { ear };
-        let x0 = (((cw - w) * 0.5 - left_ear) * s).floor() as i32;
+        let px_l = |v: f32| (v * s).floor() as i32;
+        let px_r = |v: f32| (v * s).ceil() as i32;
+        let (left, right) = ((cw - w) * 0.5, (cw + w) * 0.5);
         // Room for the speaker avatars on the right.
-        let right_ear = if self.last_slots > 0 {
-            ear + 6.0 + self.last_slots as f32 * crate::ui::shell::SPEAKER_SLOT
+        let right_ear = if slots > 0 {
+            ear + 6.0 + slots as f32 * crate::ui::shell::SPEAKER_SLOT
         } else {
             ear
         };
-        let x1 = (((cw + w) * 0.5 + right_ear) * s).ceil() as i32;
-        let y1 = ((self.sm.top_offset.value + h + 2.0) * s).ceil() as i32;
         let mut r = (
-            x0.max(0),
+            px_l(left - left_ear).max(0),
             0,
-            x1.min(self.canvas_px.0),
-            y1.min(self.canvas_px.1),
+            px_r(right + right_ear).min(self.canvas_px.0),
+            px_r(self.sm.top_offset.value + h + 2.0).min(self.canvas_px.1),
+        );
+        // At rest the flared ears only exist in the top few pixels; below them the region hugs
+        // the body so clicks beside the island reach whatever is there.
+        let mut body = (
+            if badge { r.0 } else { px_l(left - 1.0).max(0) },
+            if slots > 0 { r.2 } else { px_r(right + 1.0).min(self.canvas_px.0) },
         );
         // While springs run, only ever grow the region: resizing it every frame makes
         // the window flicker. It snaps to the exact size once everything settles.
         if self.anim_active && self.last_region != (0, 0, 0, 0) {
             let l = self.last_region;
             r = (r.0.min(l.0), 0, r.2.max(l.2), r.3.max(l.3));
+            body = (r.0, r.2);
         }
-        if r != self.last_region {
+        if r != self.last_region || body != self.last_body {
             self.last_region = r;
+            self.last_body = body;
             unsafe {
-                let rgn = CreateRectRgn(r.0, r.1, r.2, r.3);
+                let rgn = CreateRectRgn(body.0, r.1, body.1, r.3);
+                let ears = CreateRectRgn(r.0, r.1, r.2, px_r(16.0).min(r.3));
+                CombineRgn(Some(rgn), Some(rgn), Some(ears), RGN_OR);
+                let _ = DeleteObject(HGDIOBJ(ears.0));
                 let _ = SetWindowRgn(self.hwnd, Some(rgn), false);
             }
         }
@@ -2209,6 +2255,10 @@ impl WindowInner {
                 self.cfg.open_click = !self.cfg.open_click;
                 self.cfg.save();
             }
+            UiAction::ToggleStepAside => {
+                self.cfg.step_aside = !self.cfg.step_aside;
+                self.cfg.save();
+            }
             UiAction::ToggleFastAnimation => {
                 self.cfg.fast_animation = !self.cfg.fast_animation;
                 self.cfg.save();
@@ -2411,6 +2461,7 @@ impl WindowInner {
             self.stats.sample();
             self.paint();
         }
+        self.poll_volume();
         let cfg = self.cfg.clone();
         self.check_fullscreen();
         if self.slow_ticks.is_multiple_of(5) {
@@ -2559,8 +2610,9 @@ impl WindowInner {
         }
     }
 
-    fn on_fast_timer(&mut self) {
-        // Runs every 100 ms: avoid cloning the config unless a peek is shown.
+    /// Reads the master volume and shows the HUD when it moved. Event driven (`WM_VOLUME`); the
+    /// 1 s timer calls it too in case an event was lost.
+    fn poll_volume(&mut self) {
         let (v, m) = self.audio.get_master_volume();
         let changed = (v - self.master_vol).abs() > 0.004 || m != self.master_muted;
         if changed {
@@ -2575,6 +2627,15 @@ impl WindowInner {
                     .show_peek(PeekKind::Volume { level: v, muted: m }, "Volume", "", &cfg);
             }
         }
+        if changed {
+            self.tick();
+            if self.visible {
+                self.paint();
+            }
+        }
+    }
+
+    fn on_fast_timer(&mut self) {
         // Keep the Music tab's app-volume slider in step with Spotify's own volume.
         let mut src_changed = false;
         if self.sm.state == NotchState::Expanded
@@ -2613,7 +2674,7 @@ impl WindowInner {
             self.sm
                 .show_peek(PeekKind::CapsLock(on), "Caps Lock", "", &cfg);
         }
-        if changed || caps.is_some() || src_changed {
+        if caps.is_some() || src_changed {
             self.tick();
             if self.visible {
                 self.paint();
@@ -2633,6 +2694,12 @@ impl WindowInner {
             match m {
                 LiveMsg::Notify { title, sub } => {
                     self.sm.show_peek(PeekKind::Notice, title, sub, &cfg)
+                }
+                LiveMsg::Timer { secs, label } => {
+                    self.quick
+                        .start_quick(secs, if label.is_empty() { "Timer" } else { &label });
+                    self.focus_mode = FocusMode::Timer;
+                    self.update_live_width();
                 }
                 LiveMsg::Progress { pct, label } => {
                     let sub = if label.is_empty() {
@@ -3164,6 +3231,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
     match msg {
         WM_ANIM_TICK => {
+            w.aside_pump();
             if wparam.0 == 1 {
                 w.paint();
             } else if wparam.0 == 3 {
@@ -3208,6 +3276,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             w.tick();
             w.paint();
+            LRESULT(0)
+        }
+        WM_VOLUME => {
+            w.poll_volume();
             LRESULT(0)
         }
         WM_DOWNLOAD_DONE => {
@@ -3296,11 +3368,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let _ = TrackMouseEvent(&mut tme);
                 w.tracking_mouse = true;
             }
+            if w.step_aside_if_covering() {
+                return LRESULT(0);
+            }
             let (px, py) = w.mouse_dip(lparam);
             let (cw, _) = w.canvas_dip();
             w.sm.update_cursor_look(px, cw * 0.5);
             let prev = w.hits.mouse;
             w.hits.mouse = Some((px, py));
+            if w.sm.state == NotchState::Expanded && prev != w.hits.mouse {
+                w.hits.tip_on = false;
+                SetTimer(Some(hwnd), TIMER_TIP_ID, TIP_DELAY_MS, None);
+            }
             // Dwell, not drive-by: only a resting pointer opens the island.
             if let Some((ox, oy)) = prev {
                 if (px - ox).abs() + (py - oy).abs() > 5.0 {
@@ -3353,6 +3432,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_MOUSELEAVE => {
             w.tracking_mouse = false;
+            if w.aside.hold {
+                // A leave queued while click-through; `aside_tick` watches the pointer instead.
+                return LRESULT(0);
+            }
             if w.drag.is_none() {
                 w.sm.look_x = 0.0;
                 w.hits.mouse = None;
@@ -3604,6 +3687,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 {
                     w.frame_pending = false;
                     w.tick();
+                }
+                TIMER_ASIDE_ID => w.aside_tick(),
+                TIMER_TIP_ID => {
+                    let _ = KillTimer(Some(hwnd), TIMER_TIP_ID);
+                    if w.sm.state == NotchState::Expanded && w.hits.mouse.is_some() {
+                        w.hits.tip_on = true;
+                        w.paint();
+                    }
                 }
                 TIMER_SLOW_ID => w.on_slow_timer(),
                 TIMER_FAST_ID => w.on_fast_timer(),

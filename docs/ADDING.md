@@ -9,12 +9,12 @@
 
 ## A tab
 1. Add the variant to `ExpandedTab` (`src/state.rs`) and to `ExpandedTab::ALL` (the hidden-tab bit is the index in `ALL`, so append, never insert).
-2. Give it a height in `expanded_height_for` and a draw function in `shell.rs`, dispatched from the expanded-content `match`.
+2. Give it a height in `expanded_height_for` and a draw function in its own file under `src/ui/shell/`, dispatched from the expanded-content `match`.
 3. Click targets go through `UiHitMap`; use `push_priority` for small controls drawn over bigger click areas.
 4. Add snapshot cases `tab_<name>`.
 
 ## A module
-Modules live in `src/modules/`. Keep them free of window state: expose pure functions (tested) plus, if needed, a worker thread that posts a message to the window. Add a config field in `src/config.rs` (field, default, load, save, `summary`) and a Settings row in the matching page of `src/ui/shell.rs`.
+Modules live in `src/modules/`. Keep them free of window state: expose pure functions (tested) plus, if needed, a worker thread that posts a message to the window. Add a config field in `src/config.rs` (field, default, load, save, `summary`) and a Settings row in the matching page of `src/ui/shell/settings.rs`.
 
 ## Checklist
 `cargo test`, `cargo clippy`, snapshot looked at, version bumped in `Cargo.toml`, `app.manifest`, `msix/AppxManifest.xml`.

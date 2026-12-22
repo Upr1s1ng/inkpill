@@ -205,13 +205,17 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             scroll: 0,
             scroll2: 0,
             drag_active: name.contains("drag"),
-            sys: crate::modules::sysstats::SysStats { cpu: 0.27, ram: 0.58, disk: 0.64, net_down: 2_400_000.0, net_up: 180_000.0 },
+            sys: crate::modules::sysstats::SysStats { cpu: 0.27, gpu: 0.41, ram: 0.58, disk: 0.64, net_down: 2_400_000.0, net_up: 180_000.0 },
             sys_hist: &sys_hist,
             top_proc: Some(("chrome.exe".to_string(), 0.12)),
             task_pop: None,
             sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },
         };
         let mut hits = UiHitMap::default();
+        if name.ends_with("_tip") {
+            hits.mouse = Some((cw * 0.5 + 226.0, 27.0));
+            hits.tip_on = true;
+        }
         d2d.begin_draw();
         // Wallpaper-ish backdrop so translucency and edges are visible.
         let bands = 24;
@@ -295,7 +299,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_usb_out", PeekKind::Usb(false), "USB device removed", "USB GAMING MOUSE"),
         ("peek_bt_in", PeekKind::Bluetooth(true), "Bluetooth connected", "WH-1000XM5"),
         ("peek_bt_out", PeekKind::Bluetooth(false), "Bluetooth disconnected", "WH-1000XM5"),
-        ("peek_wifi_up", PeekKind::Network { kind: NetKind::Wifi, up: true }, "Wi-Fi connected", "SLT-Fiber-9FC4_plus"),
+        ("peek_wifi_up", PeekKind::Network { kind: NetKind::Wifi, up: true }, "Wi-Fi connected", "Home Wi-Fi"),
         ("peek_wired_up", PeekKind::Network { kind: NetKind::Wired, up: true }, "Ethernet connected", "Network"),
         ("peek_vpn_up", PeekKind::Network { kind: NetKind::Vpn, up: true }, "VPN connected", "Work VPN"),
         ("peek_vpn_down", PeekKind::Network { kind: NetKind::Vpn, up: false }, "VPN disconnected", "Work VPN"),
@@ -344,6 +348,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, false, false);
         sm.expand(ExpandedTab::Media, &cfg);
         settle(&mut sm);
+        render("tab_music_tip", &sm, &cfg, &media, &stopped, false);
         render("tab_music_nolyrics", &sm, &cfg, &media, &stopped, false);
         render("tab_music_swap", &sm, &cfg, &media, &stopped, false);
         let mut sm2 = NotchStateMachine::new(&cfg);

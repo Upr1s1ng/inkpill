@@ -201,6 +201,8 @@ Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widge
 | Action | Trigger |
 | --- | --- |
 | Expand / collapse | Hover the island (or click if *Open on hover* is off), `Ctrl+Alt+N` |
+| Click a tab or button under the island | Just click it: the island fades and lets the click through |
+| Use the island while it covers something | Hold `Ctrl`, or rest the pointer against the top edge of the screen |
 | Hide / show | `Ctrl+Alt+D` |
 | Web search / command bar | `Ctrl+Alt+Space` |
 | Previous / next tab | `Ctrl+Alt+Left` / `Ctrl+Alt+Right` (opens the island if closed) |
@@ -269,6 +271,7 @@ While Islet runs, other programs can show a peek on the island:
 ```powershell
 islet.exe --notify "Build finished" "all tests green"
 islet.exe --progress 40 "Exporting video"
+islet.exe --timer 5 "Tea"
 ```
 
 These write one line to the local pipe `\\.\pipe\islet` (current user only, no remote clients), so any tool can do the same: `notify <title>|<subtitle>` or `progress <0-100> <label>`.

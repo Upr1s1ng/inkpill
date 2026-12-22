@@ -4,9 +4,9 @@ Pure Rust on the `windows` crate: Direct2D/DirectWrite drawing, Win32 window, no
 
 | Area | Files | Role |
 | :-- | :-- | :-- |
-| Entry | `src/main.rs` | panic hook, CLI (`--snapshot`, `--notify`, `--progress`), message loop |
+| Entry | `src/main.rs` | panic hook, CLI (`--snapshot`, `--notify`, `--progress`, `--timer`), message loop |
 | Window | `src/os/window.rs`, `src/os/window/settings_win.rs` | layered non-activating topmost window, wndproc, timers, worker-message handling; standalone Settings window |
-| Rendering | `src/os/d2d.rs`, `src/ui/shell.rs`, `src/ui/icons.rs`, `src/ui/theme.rs` | Direct2D wrapper, all UI drawing as pure functions of `ShellData` that also fill a `UiHitMap` |
+| Rendering | `src/os/d2d.rs`, `src/ui/shell.rs` (island, peeks, panel frame), `src/ui/shell/*.rs` (one file per tab plus the Settings window), `src/ui/icons.rs`, `src/ui/theme.rs` | Direct2D wrapper, all UI drawing as pure functions of `ShellData` that also fill a `UiHitMap` |
 | State | `src/state.rs` | `NotchState` machine (Hidden/Collapsed/Peek/Expanded), `SpringValue` physics, `PeekKind`, `show_peek` |
 | Config | `src/config.rs`, `src/json_mini.rs` | tiny JSON reader/writer, `%LOCALAPPDATA%\Islet\config.json` |
 | Modules | `src/modules/*` | one file per feature: media (SMTC), lyrics, Spotify/Discord, audio, brightness, downloads, devices, privacy, live (named pipe), sysstats, … |
