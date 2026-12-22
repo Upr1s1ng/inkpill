@@ -1,0 +1,690 @@
+//! What every click, setting and command-bar result does.
+
+use super::*;
+
+impl WindowInner {
+    /// Enter on a command-bar result. Shows its confirmation as a peek once the island collapses.
+    pub(super) fn run_command(&mut self, cmd: Command) {
+        let (kind, title, subtitle): (PeekKind, &str, String) = match cmd.kind {
+            CmdKind::Calc | CmdKind::Convert => {
+                // No copy text means the exchange rates are still loading: keep the box as it is.
+                let Some(text) = cmd.copy.clone() else {
+                    return;
+                };
+                self.clipboard.copy_to_clipboard(self.hwnd, &text);
+                (PeekKind::Copied, "Copied", text)
+            }
+            CmdKind::Timer { secs, ref label } => {
+                self.quick.start_quick(secs, label);
+                self.focus_mode = FocusMode::Timer;
+                let words = command::fmt_words(secs);
+                let sub = if label.is_empty() {
+                    words
+                } else {
+                    format!("{words} · {label}")
+                };
+                (PeekKind::Timer, "Timer started", sub)
+            }
+            CmdKind::Stopwatch => {
+                self.stopwatch.start();
+                self.focus_mode = FocusMode::Stopwatch;
+                (
+                    PeekKind::Timer,
+                    "Stopwatch running",
+                    "Open the Focus tab to lap".to_string(),
+                )
+            }
+            CmdKind::Power(a) => {
+                if a.run() {
+                    (PeekKind::Notice, a.label(), String::new())
+                } else {
+                    (PeekKind::Notice, "Couldn't run", a.label().to_string())
+                }
+            }
+            CmdKind::SpotifySearch { ref query, queue } => {
+                if queue {
+                    self.spotify.search_queue(query);
+                } else {
+                    self.spotify.search_play(query);
+                }
+                (PeekKind::Copied, "", String::new())
+            }
+            CmdKind::SpotifyDevice { ref name } => {
+                self.spotify.transfer_to(name);
+                (PeekKind::Copied, "", String::new())
+            }
+            CmdKind::PlayPlaylist { ref id } => {
+                self.spotify.play_playlist(id);
+                (PeekKind::Copied, "", String::new())
+            }
+            CmdKind::Focus { hwnd } => {
+                if crate::modules::winlist::focus(hwnd) {
+                    (PeekKind::Copied, "", String::new())
+                } else {
+                    (
+                        PeekKind::Notice,
+                        "Couldn't switch",
+                        "Window is not available".to_string(),
+                    )
+                }
+            }
+            CmdKind::Open { ref target } => {
+                if command::launch(target) {
+                    (PeekKind::Copied, "", String::new())
+                } else {
+                    (PeekKind::Notice, "Couldn't open", target.clone())
+                }
+            }
+        };
+        let cfg = self.cfg.clone();
+        self.search_text.clear();
+        self.set_smart_focus(None);
+        self.sm.collapse(&cfg);
+        // A launched app is its own confirmation.
+        if !title.is_empty() {
+            self.sm.show_peek(kind, title, subtitle, &cfg);
+        }
+    }
+
+    pub(super) fn handle_action(&mut self, act: UiAction) {
+        let cfg = self.cfg.clone();
+        match act {
+            UiAction::ToggleExpand => {
+                self.sm.toggle_expand(&cfg);
+                if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD {
+                    self.app_sessions = self.audio.list_app_sessions();
+                }
+            }
+            UiAction::Collapse => {
+                self.set_smart_focus(None);
+                self.sm.pinned_open = false;
+                self.sm.collapse(&cfg);
+            }
+            UiAction::TogglePin => self.sm.pinned_open = !self.sm.pinned_open,
+            UiAction::SelectTab(ExpandedTab::Settings) => self.open_settings_window(),
+            UiAction::SelectTab(tab) => {
+                self.set_smart_focus(None);
+                self.select_tab(tab);
+            }
+            UiAction::SetStyle(s) => {
+                self.cfg.style = s;
+                self.cfg.save();
+                let cfg = self.cfg.clone();
+                self.sm.apply_targets(&cfg);
+            }
+            UiAction::ToggleMascot => {
+                self.cfg.mascot_enabled = !self.cfg.mascot_enabled;
+                self.cfg.save();
+            }
+            UiAction::TogglePrivacy => self.toggle_privacy(),
+            UiAction::ToggleHideFullscreen => {
+                self.cfg.hide_in_fullscreen = !self.cfg.hide_in_fullscreen;
+                self.cfg.save();
+            }
+            UiAction::ToggleAutostart => {
+                toggle_autostart();
+                self.autostart = is_autostart_enabled();
+            }
+            UiAction::ToggleHud => {
+                self.cfg.hud_enabled = !self.cfg.hud_enabled;
+                self.cfg.save();
+            }
+            UiAction::SaveClipImage => self.save_clipboard_image(),
+            UiAction::SnoozeTask => {
+                self.tasks.snooze_last(10);
+                self.sm.peek = None;
+            }
+            UiAction::ToggleDownloadAlerts => {
+                self.cfg.download_alerts = !self.cfg.download_alerts;
+                self.cfg.save();
+            }
+            UiAction::OpenDownload | UiAction::RevealDownload => {
+                if let Some(path) = self.last_download.clone() {
+                    if act == UiAction::OpenDownload {
+                        self.shelf.open_item(&path);
+                    } else {
+                        self.shelf.reveal_item(&path);
+                    }
+                }
+                self.sm.collapse(&cfg);
+            }
+            UiAction::FocusInput(id) => self.set_smart_focus(Some(id)),
+            UiAction::SubmitSearch => {
+                let q = self.search_text.trim().to_string();
+                if !q.is_empty() {
+                    match command::parse(&q, &self.shortcuts.items) {
+                        Some(cmd) => self.run_command(cmd),
+                        None => {
+                            open_google_search(command::search_query(&q));
+                            self.search_text.clear();
+                            self.set_smart_focus(None);
+                            self.sm.collapse(&cfg);
+                        }
+                    }
+                }
+            }
+            UiAction::ReportProblem => {
+                // Opens a pre-filled GitHub issue in the browser; nothing is sent until the user submits it.
+                let monitors = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS,
+                    )
+                };
+                let crash =
+                    std::fs::read_to_string(crate::config::app_data_dir().join("crash.log"))
+                        .unwrap_or_default();
+                let body = crate::util::debug_report(
+                    env!("CARGO_PKG_VERSION"),
+                    monitors,
+                    self.dpi / 96.0,
+                    &self.cfg.summary(),
+                    &crash,
+                );
+                let url = format!(
+                    "https://github.com/Upr1s1ng/islet/issues/new?title={}&body={}",
+                    crate::modules::lyrics::url_encode("Bug: "),
+                    crate::modules::lyrics::url_encode(&format!(
+                        "**What happened?**\n\n\n---\n{body}"
+                    ))
+                );
+                crate::modules::command::launch(&url);
+            }
+            UiAction::ResetSettings => {
+                self.cfg = AppConfig::default();
+                self.cfg.apply_globals();
+                self.cfg.save();
+                let cfg = self.cfg.clone();
+                self.sm.apply_targets(&cfg);
+                let t = self.last_media_accent;
+                self.sync_accent(t);
+            }
+            UiAction::ExportSettings => {
+                self.cfg.save();
+                let from = crate::config::app_data_dir().join("config.json");
+                let ok =
+                    Self::settings_share_path().is_some_and(|to| std::fs::copy(from, to).is_ok());
+                let (t, s) = if ok {
+                    ("Settings exported", "islet-settings.json on your Desktop")
+                } else {
+                    ("Export failed", "Couldn't write to the Desktop")
+                };
+                self.sm.show_peek(PeekKind::Notice, t, s.to_string(), &cfg);
+            }
+            UiAction::ImportSettings => match Self::settings_share_path().filter(|p| p.exists()) {
+                Some(p) => {
+                    self.cfg = AppConfig::load_from(&p);
+                    self.cfg.apply_globals();
+                    self.cfg.save();
+                    let cfg = self.cfg.clone();
+                    self.sm.apply_targets(&cfg);
+                    let t = self.last_media_accent;
+                    self.sync_accent(t);
+                    self.sm.show_peek(
+                        PeekKind::Notice,
+                        "Settings imported",
+                        "from islet-settings.json".to_string(),
+                        &cfg,
+                    );
+                }
+                None => self.sm.show_peek(
+                    PeekKind::Notice,
+                    "Nothing to import",
+                    "Put islet-settings.json on your Desktop".to_string(),
+                    &cfg,
+                ),
+            },
+            UiAction::OpenLogs => {
+                let dir = crate::config::app_data_dir().join("logs");
+                let _ = std::fs::create_dir_all(&dir);
+                crate::modules::command::launch(&dir.to_string_lossy());
+            }
+            UiAction::OpenDataFolder => {
+                crate::modules::command::launch(&crate::config::app_data_dir().to_string_lossy());
+            }
+            UiAction::CopyDebugInfo => {
+                let monitors = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                        windows::Win32::UI::WindowsAndMessaging::SM_CMONITORS,
+                    )
+                };
+                let crash =
+                    std::fs::read_to_string(crate::config::app_data_dir().join("crash.log"))
+                        .unwrap_or_default();
+                let text = crate::util::debug_report(
+                    env!("CARGO_PKG_VERSION"),
+                    monitors,
+                    self.dpi / 96.0,
+                    &self.cfg.summary(),
+                    &crash,
+                );
+                self.clipboard.copy_to_clipboard(self.hwnd, &text);
+                let cfg = self.cfg.clone();
+                self.sm.show_peek(
+                    PeekKind::Copied,
+                    "Debug info copied",
+                    "Paste it into a GitHub issue",
+                    &cfg,
+                );
+            }
+            UiAction::TogglePowerAlerts => {
+                self.cfg.power_alerts = !self.cfg.power_alerts;
+                self.cfg.save();
+            }
+            UiAction::ToggleReminderAlerts => {
+                self.cfg.reminder_alerts = !self.cfg.reminder_alerts;
+                self.cfg.save();
+            }
+            UiAction::ToggleKeyAlerts => {
+                self.cfg.key_alerts = !self.cfg.key_alerts;
+                self.cfg.save();
+            }
+            UiAction::ToggleQuietHours => {
+                self.cfg.quiet_hours = !self.cfg.quiet_hours;
+                self.cfg.save();
+            }
+            UiAction::ToggleDeviceAlerts => {
+                self.cfg.device_alerts = !self.cfg.device_alerts;
+                self.cfg.save();
+            }
+            UiAction::SetFocusMode(m) => self.focus_mode = m,
+            UiAction::QuickTimer(secs) => {
+                self.quick.start_quick(secs, "Timer");
+                self.focus_mode = FocusMode::Timer;
+            }
+            UiAction::StopwatchToggle => self.stopwatch.toggle(),
+            UiAction::StopwatchLap => self.stopwatch.lap(),
+            UiAction::StopwatchReset => self.stopwatch.reset(),
+            UiAction::SettingsPage(i) => {
+                self.settings_page = i;
+                self.settings_scroll = 0;
+            }
+            UiAction::DiscordSetup => self.discord.open_setup(),
+            UiAction::ToggleAutoUpdate => {
+                self.cfg.auto_update = !self.cfg.auto_update;
+                self.updater.set_auto(self.cfg.auto_update);
+                self.cfg.save();
+            }
+            UiAction::UpdateCheck => self.updater.check(),
+            UiAction::UpdateInstall => self.updater.install(),
+            UiAction::SetSpeakerMode(i) => {
+                self.cfg.speaker_mode = i.min(2);
+                self.cfg.save();
+            }
+            UiAction::SetSpeakerMax(i) => {
+                self.cfg.speaker_max = i.clamp(1, 6);
+                self.cfg.save();
+            }
+            UiAction::ToggleMuteIndicator => {
+                self.cfg.mute_indicator = !self.cfg.mute_indicator;
+                self.cfg.save();
+            }
+            UiAction::ToggleHomeDiscord => {
+                self.cfg.home_discord = !self.cfg.home_discord;
+                self.cfg.save();
+            }
+            UiAction::SpShuffle => {
+                let on = !self.spotify.snapshot().shuffle;
+                self.spotify.set_shuffle(on);
+            }
+            UiAction::SpRepeat => self.spotify.cycle_repeat(),
+            UiAction::SpLike => self.spotify.toggle_like(),
+            UiAction::SpLists => {
+                self.show_lists = !self.show_lists;
+                if self.show_lists {
+                    self.scroll = 0;
+                    self.spotify.refresh_playlists();
+                }
+                let tab = self.sm.active_tab;
+                self.sm.expanded_h = expanded_height_for(
+                    &self.cfg,
+                    tab,
+                    self.media_snap.has_session,
+                    self.drawer_open(),
+                    self.lists_open(),
+                );
+            }
+            UiAction::SpPlay(i) => {
+                let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());
+                if let Some((p, _)) = rows.get(i) {
+                    self.spotify.play_playlist(&p.id);
+                }
+            }
+            UiAction::SpPin(i) => {
+                let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());
+                if let Some((p, _)) = rows.get(i) {
+                    self.spotify.toggle_pin(p);
+                }
+            }
+            UiAction::SpView(q) => self.spotify.set_view_queue(q),
+            UiAction::SpAdd(i) => {
+                let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());
+                if let Some((p, _)) = rows.get(i) {
+                    if self.spotify.add_current_to(&p.id) {
+                        let cfg = self.cfg.clone();
+                        self.sm.show_peek(PeekKind::Notice, "Added to playlist", p.name.clone(), &cfg);
+                    }
+                }
+            }
+            UiAction::SpotifyDisconnect => {
+                self.spotify.disconnect();
+                self.src_vol = None;
+                self.spotify_synced = false;
+            }
+            UiAction::SpotifyConnect => {
+                let clip = read_clipboard_text(self.hwnd).unwrap_or_default();
+                if !self.spotify.connect(&clip) {
+                    // First time: the dashboard opened; hand over the redirect URI to paste there.
+                    self.clipboard
+                        .copy_to_clipboard(self.hwnd, crate::modules::spotify::REDIRECT_URI);
+                }
+            }
+            UiAction::DiscordMute => self.discord.toggle_mute(),
+            UiAction::DiscordDeafen => self.discord.toggle_deafen(),
+            UiAction::DiscordLeave => self.discord.leave_call(),
+            UiAction::LyricSync(d) => {
+                let ms = (crate::modules::lyrics::lyric_lead() * 1000.0).round() as i32 + d;
+                crate::modules::lyrics::set_lyric_lead_ms(ms);
+                let key = self.last_track_key.clone();
+                crate::modules::lyrics::save_song_offset(&key);
+                self.update_live_width();
+            }
+            UiAction::LyricNext => {
+                let s = &self.media_snap;
+                self.lyrics_res = LyricsResult {
+                    track_key: self.last_track_key.clone(),
+                    loading: true,
+                    ..Default::default()
+                };
+                crate::modules::lyrics::next_version(
+                    s.title.clone(),
+                    s.artist.clone(),
+                    s.album.clone(),
+                    s.duration_secs,
+                    self.lyrics_tx.clone(),
+                );
+            }
+            UiAction::DiscordUnlink => self.discord.unlink(),
+            UiAction::DiscordMuteUser(i) => {
+                if let Some(u) = self.discord.snapshot().users.get(i as usize) {
+                    self.discord.set_user_muted(&u.id, !u.muted);
+                }
+            }
+            UiAction::MediaTogglePlay => {
+                self.media.send(MediaCmd::TogglePlay);
+                // Optimistic UI; the worker confirms shortly after.
+                self.media_snap.position_secs = self.media_snap.live_position_secs();
+                self.media_snap.captured_at = Instant::now();
+                self.media_snap.is_playing = !self.media_snap.is_playing;
+            }
+            UiAction::MediaNext => self.media.send(MediaCmd::Next),
+            UiAction::MediaPrev => self.media.send(MediaCmd::Prev),
+            UiAction::MediaCycleSource => self.media.send(MediaCmd::CycleSource),
+            UiAction::ToggleSourceMute => {
+                let app = self.media_snap.source_app_id.clone();
+                if let Some(m) = self.audio.toggle_source_mute(&app) {
+                    self.src_vol = self.src_vol.map(|(v, _)| (v, m));
+                }
+            }
+            UiAction::SetPeekStay(ms) => {
+                self.cfg.peek_duration_ms = ms;
+                self.cfg.save();
+            }
+            UiAction::ToggleHomeItem(i) => {
+                if i < crate::config::HOME_ITEMS.len() {
+                    self.cfg.home_hidden ^= 1 << i;
+                    self.cfg.save();
+                }
+            }
+            UiAction::ToggleTabVisible(i) => {
+                if i > 0 && i < ExpandedTab::ALL.len() {
+                    self.cfg.hidden_tabs ^= 1 << i;
+                    self.cfg.save();
+                }
+            }
+            UiAction::MediaToggleLyrics => {
+                // With the playlist drawer open this button switches to lyrics instead of hiding them.
+                self.show_lyrics = if self.show_lists {
+                    true
+                } else {
+                    !self.show_lyrics
+                };
+                self.show_lists = false;
+                self.cfg.show_lyrics = self.show_lyrics;
+                self.cfg.save();
+                self.update_live_width();
+                self.update_ambient();
+            }
+            UiAction::SeekLyric(ms) => {
+                let secs = ms as f64 / 1000.0;
+                self.media.send(MediaCmd::Seek(secs));
+                self.media_snap.position_secs = secs;
+                self.media_snap.captured_at = Instant::now();
+            }
+            UiAction::ToggleMasterMute => {
+                self.master_muted = self.audio.toggle_master_mute();
+                self.vol_suppress_until = Instant::now() + Duration::from_millis(600);
+            }
+            UiAction::ToggleAppMute(pid) => {
+                if let Some(m) = self.audio.toggle_app_mute(pid) {
+                    if let Some(s) = self.app_sessions.iter_mut().find(|s| s.pid == pid) {
+                        s.muted = m;
+                    }
+                }
+            }
+            UiAction::SetTaskFilter(f) => {
+                self.task_filter = f;
+                self.scroll = 0;
+            }
+            UiAction::AddTask => {
+                let raw = std::mem::take(&mut self.task_input);
+                self.tasks.add_quick(&raw);
+            }
+            UiAction::ToggleTask(id) => {
+                let was_done = self.tasks.items.iter().find(|t| t.id == id).map(|t| t.done);
+                let due_before = self
+                    .tasks
+                    .items
+                    .iter()
+                    .find(|t| t.id == id)
+                    .and_then(|t| t.due_ts);
+                self.tasks.toggle_done(id);
+                let now = self.tasks.items.iter().find(|t| t.id == id);
+                // A completion (done now, or a repeating task rolled forward) plays the pop.
+                if was_done == Some(false)
+                    && now
+                        .map(|t| t.done || t.due_ts != due_before)
+                        .unwrap_or(false)
+                {
+                    self.task_pop = Some((id, Instant::now()));
+                }
+            }
+            UiAction::DeleteTask(id) => self.tasks.delete(id),
+            UiAction::ClearCompletedTasks => self.tasks.clear_completed(),
+            UiAction::TimerToggle => self.countdown_mut().toggle(),
+            UiAction::TimerReset => self.countdown_mut().reset(),
+            UiAction::TimerPreset(secs, brk) => self
+                .timer
+                .set_preset(secs, if brk { "Break" } else { "Focus" }),
+            UiAction::TimerAdjust(m) => self.countdown_mut().adjust_minutes(m as i64),
+            UiAction::LaunchShortcut(idx) => {
+                if let Some(sc) = self.shortcuts.items.get(idx) {
+                    self.shortcuts.launch(&sc.target);
+                    self.sm.collapse(&cfg);
+                }
+            }
+            UiAction::RemoveShortcut(id) => self.shortcuts.remove(id),
+            UiAction::AddShortcut => {
+                let raw = std::mem::take(&mut self.app_input);
+                self.shortcuts.pin(&raw, None);
+                self.set_smart_focus(None);
+            }
+            UiAction::OpenShelfItem(idx) => {
+                if let Some(it) = self.shelf.items.get(idx) {
+                    self.shelf.open_item(&it.path);
+                }
+            }
+            UiAction::RevealShelfItem(idx) => {
+                if let Some(it) = self.shelf.items.get(idx) {
+                    self.shelf.reveal_item(&it.path);
+                }
+            }
+            UiAction::RemoveShelfItem(idx) => {
+                if let Some(it) = self.shelf.items.get(idx).cloned() {
+                    self.shelf.remove_path(&it.path);
+                }
+            }
+            UiAction::ClearShelf => self.shelf.clear(),
+            UiAction::CopyClip(idx) => {
+                if let Some(c) = self.clipboard.entries.get(idx).cloned() {
+                    self.clipboard.copy_to_clipboard(self.hwnd, &c.text);
+                }
+            }
+            UiAction::RemoveClip(idx) => self.clipboard.remove(idx),
+            UiAction::ClearClips => self.clipboard.clear(),
+            UiAction::WaterAdd(ml) => self.water.add_drink(ml),
+            UiAction::WaterUndo => self.water.remove_drink(250),
+            UiAction::WaterResetDay => self.water.reset_day(),
+            UiAction::WaterSnooze(mins) => self.water.snooze(mins),
+            UiAction::ToggleOpenClick => {
+                self.cfg.open_click = !self.cfg.open_click;
+                self.cfg.save();
+            }
+            UiAction::ToggleStepAside => {
+                self.cfg.step_aside = !self.cfg.step_aside;
+                self.cfg.save();
+            }
+            UiAction::ToggleFastAnimation => {
+                self.cfg.fast_animation = !self.cfg.fast_animation;
+                self.cfg.save();
+            }
+            UiAction::SetHotkeyMods(i) => {
+                self.cfg.hotkey_mods = i.min(2);
+                self.cfg.save();
+                register_hotkeys(self.hwnd, self.cfg.hotkey_mods);
+            }
+            UiAction::SetQuietWindow(i) => {
+                self.cfg.quiet_window = i.min(2);
+                self.cfg.save();
+            }
+            UiAction::SetUiSize(i) => {
+                self.cfg.ui_size = i.min(2);
+                self.cfg.save();
+                self.relayout();
+            }
+            UiAction::SetLyricSize(i) => {
+                self.cfg.lyric_size = i.min(2);
+                crate::state::LYRIC_SIZE
+                    .store(self.cfg.lyric_size, std::sync::atomic::Ordering::Relaxed);
+                self.cfg.save();
+                self.relayout();
+            }
+            UiAction::SetTheme(i) => {
+                self.cfg.theme = i.min(2);
+                self.cfg.apply_globals();
+                self.cfg.save();
+            }
+            UiAction::SetRomanize(i) => {
+                self.cfg.romanize_lyrics = i == 1;
+                self.cfg.apply_globals();
+                self.cfg.save();
+            }
+            UiAction::SetLanguage(i) => {
+                self.cfg.language = i.min(7);
+                self.cfg.apply_globals();
+                self.cfg.save();
+                self.relayout();
+            }
+            UiAction::SetHPosition(i) => {
+                self.cfg.h_position = i.min(2);
+                self.cfg.save();
+                self.relayout();
+            }
+            UiAction::SetRoundness(i) => {
+                self.cfg.roundness = i.min(2);
+                crate::state::ROUNDNESS
+                    .store(self.cfg.roundness, std::sync::atomic::Ordering::Relaxed);
+                self.cfg.save();
+            }
+            UiAction::SetAccentTheme(i) => {
+                self.cfg.accent_theme = i.min(5);
+                self.cfg.save();
+                let t = self.last_media_accent;
+                self.sync_accent(t);
+            }
+            UiAction::SetStatusRing(i) => {
+                self.cfg.status_ring = i.min(2);
+                self.cfg.save();
+            }
+            UiAction::ToggleChimes => {
+                self.cfg.chimes_enabled = !self.cfg.chimes_enabled;
+                self.cfg.save();
+            }
+            UiAction::Adjust(knob, dir) => {
+                use crate::ui::shell::Knob;
+                let d = dir.signum() as i64;
+                let step = |v: i64, s: i64, lo: i64, hi: i64| (v + d * s).clamp(lo, hi);
+                match knob {
+                    Knob::HoverOpenDelay => {
+                        self.cfg.hover_expand_delay_ms =
+                            step(self.cfg.hover_expand_delay_ms as i64, 50, 0, 1500) as u64
+                    }
+                    Knob::HoverCloseDelay => {
+                        self.cfg.hover_collapse_delay_ms =
+                            step(self.cfg.hover_collapse_delay_ms as i64, 100, 0, 3000) as u64
+                    }
+                    Knob::TopMargin => {
+                        self.cfg.top_margin_px =
+                            step(self.cfg.top_margin_px as i64, 2, 0, 40) as f32;
+                        self.relayout();
+                    }
+                    Knob::MascotIdle => {
+                        self.cfg.mascot_idle_secs =
+                            step(self.cfg.mascot_idle_secs as i64, 10, 10, 600) as u64
+                    }
+                    Knob::WaterGoal => {
+                        let g = step(self.cfg.daily_goal_ml as i64, 250, 500, 6000) as u32;
+                        self.cfg.daily_goal_ml = g;
+                        self.water.state.goal_ml = g;
+                        self.water.save();
+                    }
+                    Knob::BottleSize => {
+                        self.cfg.bottle_size_ml =
+                            step(self.cfg.bottle_size_ml as i64, 50, 100, 2000) as u32
+                    }
+                    Knob::FocusMins => {
+                        self.cfg.pomodoro_focus_mins =
+                            step(self.cfg.pomodoro_focus_mins as i64, 5, 5, 180) as u32;
+                        self.timer.configure(
+                            self.cfg.pomodoro_focus_mins,
+                            self.cfg.pomodoro_short_break_mins,
+                        );
+                    }
+                    Knob::BreakMins => {
+                        self.cfg.pomodoro_short_break_mins =
+                            step(self.cfg.pomodoro_short_break_mins as i64, 1, 1, 60) as u32;
+                        self.timer.configure(
+                            self.cfg.pomodoro_focus_mins,
+                            self.cfg.pomodoro_short_break_mins,
+                        );
+                    }
+                    Knob::LyricOffset => {
+                        self.cfg.lyric_offset_ms =
+                            step(self.cfg.lyric_offset_ms as i64, 100, -5000, 5000) as i32;
+                        crate::modules::lyrics::set_lyric_lead_ms(self.cfg.lyric_offset_ms);
+                    }
+                }
+                self.cfg.save();
+            }
+            UiAction::SetWaterGoal(g) => {
+                self.water.state.goal_ml = g;
+                self.water.save();
+                self.cfg.daily_goal_ml = g;
+                self.cfg.save();
+            }
+        }
+        self.update_live_width();
+        self.tick();
+        self.paint();
+        self.paint_settings();
+    }
+}
