@@ -106,6 +106,20 @@ pub fn parse_dib(b: &[u8]) -> Option<ClipImage> {
     Some(ClipImage { w: w as u32, h: h as u32, bgra })
 }
 
+/// Packed 32 bpp DIB (what `CF_DIB` holds) from top-down BGRA pixels.
+pub fn to_dib(w: u32, h: u32, bgra: &[u8]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(40 + bgra.len());
+    b.extend_from_slice(&40u32.to_le_bytes());
+    b.extend_from_slice(&w.to_le_bytes());
+    b.extend_from_slice(&h.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&32u16.to_le_bytes());
+    b.extend_from_slice(&[0u8; 24]);
+    // Rows go bottom-up: some programs cannot read the other order.
+    bgra.chunks_exact((w * 4) as usize).rev().for_each(|row| b.extend_from_slice(row));
+    b
+}
+
 impl ClipImage {
     /// Box-filtered thumbnail no larger than `max` on either side.
     pub fn thumbnail(&self, max: u32) -> ClipImage {
@@ -200,7 +214,14 @@ pub fn screenshots_dir() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_dib;
+    use super::{parse_dib, to_dib};
+
+    #[test]
+    fn dib_round_trip() {
+        let px: Vec<u8> = (0..24).map(|i| if i % 4 == 3 { 255 } else { i }).collect();
+        let img = parse_dib(&to_dib(2, 3, &px)).unwrap();
+        assert_eq!((img.w, img.h, &img.bgra), (2, 3, &px));
+    }
 
     fn dib(w: i32, h: i32, bpp: u16, pixels: &[u8]) -> Vec<u8> {
         let mut b = Vec::new();

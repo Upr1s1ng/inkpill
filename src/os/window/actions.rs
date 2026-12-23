@@ -71,6 +71,18 @@ impl WindowInner {
                 self.spotify.transfer_to(name);
                 (PeekKind::Copied, "", String::new())
             }
+            CmdKind::PickColor => {
+                crate::os::pick_color::start();
+                (PeekKind::Copied, "", String::new())
+            }
+            CmdKind::Translate { ref text, to } => {
+                let text = text.clone();
+                std::thread::spawn(move || {
+                    let t = crate::modules::translate::translate(&text, to);
+                    crate::modules::jobs::finish(crate::modules::jobs::JobDone::Translated(t));
+                });
+                (PeekKind::Copied, "", String::new())
+            }
             CmdKind::PlayPlaylist { ref id } => {
                 self.spotify.play_playlist(id);
                 (PeekKind::Copied, "", String::new())
@@ -195,7 +207,7 @@ impl WindowInner {
                     env!("CARGO_PKG_VERSION"),
                     monitors,
                     self.dpi / 96.0,
-                    &self.cfg.summary(),
+                    &format!("{}\nNetwork: {}", self.cfg.summary(), crate::modules::net::summary().join("; ")),
                     &crash,
                 );
                 let url = format!(
@@ -237,12 +249,15 @@ impl WindowInner {
             UiAction::ToggleFlag(f) => {
                 let on = !self.cfg.on(f);
                 self.cfg.set_flag(f, on);
+                self.cfg.apply_globals();
                 self.cfg.save();
                 match f {
                     Flag::MirrorToasts => self.toasts.set_enabled(on),
                     Flag::BetaUpdates => self.updater.set_beta(on),
                     Flag::MediaKeys => register_hotkeys(self.hwnd, &self.cfg),
                     Flag::UiSounds if on => crate::os::sounds::peek(),
+                    // Fetch this song's lyrics again, now with (or without) a translation.
+                    Flag::TranslateLyrics => self.last_track_key.clear(),
                     _ => {}
                 }
             }
@@ -253,6 +268,7 @@ impl WindowInner {
                 match p {
                     Pick::Font => self.reload_fonts(),
                     Pick::Monitor => self.relayout(),
+                    Pick::Renderer => self.reload_renderer(),
                     Pick::Opacity => {}
                 }
             }
@@ -321,7 +337,7 @@ impl WindowInner {
                     env!("CARGO_PKG_VERSION"),
                     monitors,
                     self.dpi / 96.0,
-                    &self.cfg.summary(),
+                    &format!("{}\nNetwork: {}", self.cfg.summary(), crate::modules::net::summary().join("; ")),
                     &crash,
                 );
                 self.clipboard.copy_to_clipboard(self.hwnd, &text);
@@ -365,6 +381,7 @@ impl WindowInner {
                 self.live_info.find.clear();
                 if i == 6 {
                     self.live_info.log_tail = crate::log::tail(8);
+                    self.live_info.net = crate::modules::net::summary();
                 }
                 self.settings_page = i;
                 self.settings_scroll = 0;
@@ -426,7 +443,32 @@ impl WindowInner {
                     self.spotify.toggle_pin(p);
                 }
             }
-            UiAction::SpView(q) => self.spotify.set_view_queue(q),
+            UiAction::SpView(v) => {
+                self.scroll = 0;
+                self.spotify.set_view(v);
+            }
+            UiAction::SpTrack(i) => {
+                if let Some(t) = self.spotify.snapshot().recent.get(i) {
+                    self.spotify.play_track(&t.uri);
+                }
+            }
+            UiAction::SpDevice(i) => {
+                if let Some(d) = self.spotify.snapshot().devices.get(i) {
+                    self.spotify.use_device(&d.id);
+                }
+            }
+            UiAction::LyricsBig => {
+                self.sm.collapse(&cfg);
+                self.open_big_lyrics();
+            }
+            UiAction::MediaSkip(secs) => {
+                let to = self.media_snap.live_position_secs() + secs as f64;
+                let to = to.clamp(0.0, (self.media_snap.duration_secs - 1.0).max(0.0));
+                self.media.send(MediaCmd::Seek(to));
+                self.media_snap.position_secs = to;
+                self.media_snap.captured_at = Instant::now();
+            }
+            UiAction::PinClip(i) => self.clipboard.toggle_pin(i),
             UiAction::SpAdd(i) => {
                 let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());
                 if let Some((p, _)) = rows.get(i) {
@@ -607,7 +649,7 @@ impl WindowInner {
             UiAction::ClearShelf => self.shelf.clear(),
             UiAction::CopyClip(idx) => {
                 if let Some(c) = self.clipboard.entries.get(idx).cloned() {
-                    self.clipboard.copy_to_clipboard(self.hwnd, &c.text);
+                    self.clipboard.copy_entry(self.hwnd, &c);
                 }
             }
             UiAction::RemoveClip(idx) => self.clipboard.remove(idx),

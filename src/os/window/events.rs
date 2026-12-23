@@ -102,6 +102,7 @@ impl WindowInner {
         }
         if self.slow_ticks == 1 {
             crate::modules::weather::set_notify(self.hwnd.0 as isize, WM_RATES_READY);
+            crate::modules::jobs::set_notify(self.hwnd.0 as isize, WM_JOB);
         }
         if self.slow_ticks.is_multiple_of(10) {
             if let Some((t, sub)) = crate::modules::agenda::due_soon(&mut self.agenda_announced) {
@@ -406,6 +407,7 @@ impl WindowInner {
         }
         if self.settings_hwnd.is_some() && self.settings_page == 6 {
             self.live_info.log_tail = crate::log::tail(8);
+            self.live_info.net = crate::modules::net::summary();
         }
     }
 
@@ -425,6 +427,28 @@ impl WindowInner {
     }
 
     /// Exchange rates or weather arrived.
+    /// Finished background jobs, or new shelf previews to show.
+    pub(super) fn on_jobs(&mut self) {
+        use crate::modules::jobs::{self, JobDone};
+        let cfg = self.cfg.clone();
+        for job in jobs::drain() {
+            let (title, text) = match job {
+                JobDone::Translated(Some(t)) => ("Translation copied", t),
+                JobDone::Translated(None) => {
+                    self.sm.show_peek(PeekKind::Notice, "Couldn't translate", "The service didn't answer", &cfg);
+                    continue;
+                }
+                JobDone::Color(c) => ("Colour copied", format!("#{c:06X}")),
+            };
+            self.clipboard.copy_to_clipboard(self.hwnd, &text);
+            self.sm.show_peek(PeekKind::Copied, title, text, &cfg);
+        }
+        self.tick();
+        if self.visible {
+            self.paint();
+        }
+    }
+
     pub(super) fn on_fetched(&mut self) {
         if !self.cfg.weather_city.is_empty() {
             self.live_info.weather = crate::modules::weather::current(&self.cfg.weather_city).0;

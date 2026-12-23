@@ -47,6 +47,8 @@ pub struct LiveInfo {
     pub find: String,
     /// Last lines of the log (About page).
     pub log_tail: Vec<String>,
+    /// Data sent and received so far, per host (About page).
+    pub net: Vec<String>,
 }
 
 impl LiveInfo {

@@ -7,7 +7,7 @@ use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
+    WinHttpSetOption, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_DECOMPRESSION_FLAG_GZIP, WINHTTP_OPTION_DECOMPRESSION, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
     WINHTTP_QUERY_STATUS_CODE,
 };
 
@@ -17,10 +17,12 @@ use crate::json_mini::{self, JsonVal};
 /// Hard cap on any HTTP response body we buffer (a hostile or broken server can't balloon memory).
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct LrcLine {
     pub time_secs: f64,
     pub text: String,
+    /// (time, byte offset in `text`) of every word, when the source has word timing.
+    pub words: Vec<(f64, usize)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -28,28 +30,54 @@ pub struct LyricsResult {
     pub track_key: String,
     pub synced: Vec<LrcLine>,
     pub plain: Vec<String>,
+    /// One per synced line ("" = none), empty until a translation arrives.
+    pub translated: Vec<String>,
     pub loading: bool,
     #[allow(dead_code)] // kept for diagnostics
     pub error: String,
 }
 
-/// Enhanced LRC marks every word ("<00:12.10>Hello <00:12.60>there"): drop the marks.
-fn strip_word_stamps(s: &str) -> String {
+fn parse_stamp(ts: &str) -> Option<f64> {
+    let (m, s) = ts.split_once(':')?;
+    Some(m.trim().parse::<f64>().ok()? * 60.0 + s.trim().parse::<f64>().ok()?).filter(|t| t.is_finite())
+}
+
+/// Enhanced LRC marks every word ("<00:12.10>Hello <00:12.60>there"): takes the marks out and
+/// returns where and when each word starts.
+fn split_word_stamps(s: &str) -> (String, Vec<(f64, usize)>) {
     let mut out = String::with_capacity(s.len());
+    let mut words = Vec::new();
+    let push = |out: &mut String, part: &str| {
+        for w in part.split_inclusive(char::is_whitespace) {
+            let word = w.trim();
+            if !word.is_empty() {
+                out.push_str(word);
+            }
+            if word.len() < w.len() && !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+        }
+    };
     let mut rest = s;
     while let Some(i) = rest.find('<') {
         let (head, tail) = rest.split_at(i);
-        out.push_str(head);
-        match tail[1..].split_once('>') {
-            Some((ts, after)) if !ts.is_empty() && ts.chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.') => rest = after,
-            _ => {
+        push(&mut out, head);
+        match tail[1..].split_once('>').and_then(|(ts, after)| Some((parse_stamp(ts)?, after))) {
+            Some((t, after)) => {
+                words.push((t, out.len()));
+                rest = after;
+            }
+            None => {
                 out.push('<');
                 rest = &tail[1..];
             }
         }
     }
-    out.push_str(rest);
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    push(&mut out, rest);
+    out.truncate(out.trim_end().len());
+    // A mark behind the last word only says when it ends.
+    words.retain(|w| w.1 < out.len());
+    (out, words)
 }
 
 pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
@@ -66,20 +94,23 @@ pub fn parse_lrc(raw: &str) -> Vec<LrcLine> {
         let mut stamps = Vec::new();
         while let Some(r) = rest.strip_prefix('[') {
             let Some((ts, after)) = r.split_once(']') else { break };
-            let parsed = ts.split_once(':').and_then(|(m, s)| {
-                Some(m.trim().parse::<f64>().ok()? * 60.0 + s.trim().parse::<f64>().ok()?)
-            });
-            match parsed {
+            match parse_stamp(ts) {
                 Some(t) if t >= 0.0 => stamps.push(t),
                 _ => break, // metadata tag like [ar:Artist]
             }
             rest = after;
         }
-        let text = &strip_word_stamps(rest);
+        let (text, mut words) = split_word_stamps(rest);
+        words.iter_mut().for_each(|w| w.0 -= tag_offset);
+        // Word times belong to one place in the song, and to the original spelling.
+        let romanize = crate::modules::romanize::enabled();
+        if stamps.len() > 1 || romanize {
+            words.clear();
+        }
         for t in stamps {
             // Empty text is kept: it marks an instrumental gap.
-            let shown = if crate::modules::romanize::enabled() { crate::modules::romanize::romanize(text) } else { text.to_string() };
-            out.push(LrcLine { time_secs: (t - tag_offset).max(0.0), text: shown });
+            let shown = if romanize { crate::modules::romanize::romanize(&text) } else { text.clone() };
+            out.push(LrcLine { time_secs: (t - tag_offset).max(0.0), text: shown, words: words.clone() });
         }
     }
     out.sort_by(|a, b| a.time_secs.partial_cmp(&b.time_secs).unwrap_or(std::cmp::Ordering::Equal));
@@ -209,7 +240,7 @@ fn override_lyrics(key: &str, title: &str, artist: &str) -> Option<LyricsResult>
     if synced.is_empty() && plain.is_empty() {
         return None;
     }
-    Some(LyricsResult { track_key: key.to_string(), synced, plain, loading: false, error: String::new() })
+    Some(LyricsResult { track_key: key.to_string(), synced, plain, ..Default::default() })
 }
 
 fn cache_path(track_key: &str) -> PathBuf {
@@ -283,6 +314,21 @@ pub(crate) fn winhttp_bytes(host: &str, path_and_query: &str) -> Option<Vec<u8>>
     }
 }
 
+/// One session for the whole run, so connections are reused instead of opened for every request.
+fn session() -> Option<*mut core::ffi::c_void> {
+    static SESSION: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let h = *SESSION.get_or_init(|| unsafe {
+        let agent = HSTRING::from("IsletWindows/0.1");
+        let h = WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+        if !h.is_null() {
+            // Ask for compressed answers; a server that has none sends plain text.
+            let _ = WinHttpSetOption(Some(h), WINHTTP_OPTION_DECOMPRESSION, Some(&WINHTTP_DECOMPRESSION_FLAG_GZIP.to_ne_bytes()));
+        }
+        h as usize
+    });
+    (h != 0).then_some(h as *mut _)
+}
+
 fn winhttp_raw(
     host: &str,
     path_and_query: &str,
@@ -291,21 +337,10 @@ fn winhttp_raw(
     bearer: Option<&str>,
 ) -> Result<(u32, Vec<u8>), String> {
     unsafe {
-        let agent = HSTRING::from("IsletWindows/0.1");
-        let h_session = WinHttpOpen(
-            &agent,
-            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if h_session.is_null() {
-            return Err("WinHttpOpen failed".into());
-        }
+        let h_session = session().ok_or("WinHttpOpen failed")?;
         let h_host = HSTRING::from(host);
         let h_conn = WinHttpConnect(h_session, &h_host, 443, 0);
         if h_conn.is_null() {
-            let _ = WinHttpCloseHandle(h_session);
             return Err("WinHttpConnect failed".into());
         }
         let h_verb = HSTRING::from(verb);
@@ -321,7 +356,6 @@ fn winhttp_raw(
         );
         if h_req.is_null() {
             let _ = WinHttpCloseHandle(h_conn);
-            let _ = WinHttpCloseHandle(h_session);
             return Err("WinHttpOpenRequest failed".into());
         }
         let mut hdr_text = String::new();
@@ -378,7 +412,7 @@ fn winhttp_raw(
         }
         let _ = WinHttpCloseHandle(h_req);
         let _ = WinHttpCloseHandle(h_conn);
-        let _ = WinHttpCloseHandle(h_session);
+        crate::modules::net::record(host, path_and_query.len() + hdr_text.len() + body_out.map_or(0, str::len), body.len());
         if !ok {
             return Err("request failed".into());
         }
@@ -409,6 +443,36 @@ pub fn is_ad(title: &str, artist: &str) -> bool {
     t == "advertisement" || t == "spotify" || (a == "spotify" && (t.is_empty() || t.contains("ad")))
 }
 
+/// Podcasts, mixes and films have no lyrics to look up; they get skip buttons instead.
+pub fn is_long_form(duration_secs: f64) -> bool {
+    duration_secs >= 20.0 * 60.0
+}
+
+/// Sends the lyrics, and once more with a translation when that is switched on.
+fn deliver(res: LyricsResult, tx: &Sender<LyricsResult>) {
+    let _ = tx.send(res.clone());
+    let Some(to) = crate::modules::translate::lyrics_target() else { return };
+    if res.synced.is_empty() {
+        return;
+    }
+    let path = cache_path(&format!("{}|tr|{to}", res.track_key));
+    let cached: Option<Vec<String>> = fs::read_to_string(&path).ok().and_then(|s| match json_mini::parse(&s) {
+        Ok(JsonVal::Arr(a)) => Some(a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect()),
+        _ => None,
+    });
+    // Another version of the lyrics has other lines.
+    let known = cached.filter(|c| c.len() == res.synced.len());
+    let lines = known.or_else(|| {
+        let t = crate::modules::translate::translate_lines(&res.synced, to)?;
+        let json = JsonVal::Arr(t.iter().cloned().map(JsonVal::Str).collect());
+        let _ = crate::util::write_atomic(&path, json_mini::to_string_pretty(&json));
+        Some(t)
+    });
+    if let Some(translated) = lines {
+        let _ = tx.send(LyricsResult { translated, ..res });
+    }
+}
+
 pub fn fetch_lyrics_async(
     title: String,
     artist: String,
@@ -417,19 +481,20 @@ pub fn fetch_lyrics_async(
     tx: Sender<LyricsResult>,
 ) {
     let key = format!("{title}|{artist}|{album}");
-    if title.is_empty() || is_ad(&title, &artist) {
+    if title.is_empty() || is_ad(&title, &artist) || is_long_form(duration_secs) {
+        let _ = tx.send(LyricsResult { track_key: key, ..Default::default() });
         return;
     }
     std::thread::spawn(move || {
         // A hand-made `Artist - Title.lrc` in %LOCALAPPDATA%\Islet\lyrics wins over every online source.
         if let Some(res) = override_lyrics(&key, &title, &artist) {
-            let _ = tx.send(res);
+            deliver(res, &tx);
             return;
         }
         let cpath = cache_path(&key);
         if let Ok(cached) = fs::read_to_string(&cpath) {
             if let Some(res) = decode_lrclib_json(&key, &cached) {
-                let _ = tx.send(res);
+                deliver(res, &tx);
                 return;
             }
         }
@@ -438,7 +503,7 @@ pub fn fetch_lyrics_async(
                 // Only real lyrics are cached, never 404 / error bodies.
                 let _ = crate::util::write_atomic(&cpath, &raw);
                 evict_cache(cpath.parent(), 600);
-                let _ = tx.send(res);
+                deliver(res, &tx);
             }
             Ok(None) => {
                 let _ = tx.send(LyricsResult {
@@ -683,13 +748,11 @@ fn decode_lrclib_json(track_key: &str, raw: &str) -> Option<LyricsResult> {
     if synced.is_empty() && plain.is_empty() {
         return None;
     }
-    let _ = BTreeMap::<String, JsonVal>::new();
     Some(LyricsResult {
         track_key: track_key.to_string(),
         synced,
         plain,
-        loading: false,
-        error: String::new(),
+        ..Default::default()
     })
 }
 
@@ -713,6 +776,8 @@ mod tests {
     fn word_stamps_are_dropped() {
         let l = parse_lrc("[00:12.00]<00:12.00>Hello <00:12.60> there <3");
         assert_eq!(l[0].text, "Hello there <3");
+        assert_eq!(l[0].words, vec![(12.0, 0), (12.6, 6)]);
+        assert!(parse_lrc("[00:01.00][00:09.00]<00:01.00>la")[1].words.is_empty());
     }
 
     #[test]

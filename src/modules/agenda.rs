@@ -47,7 +47,7 @@ fn parse_dt(value: &str, offset: i64) -> Option<i64> {
     let utc = v.ends_with('Z');
     let v = v.trim_end_matches('Z');
     let (date, time) = v.split_once('T').unwrap_or((v, "000000"));
-    if date.len() != 8 || time.len() < 4 || !date.bytes().all(|b| b.is_ascii_digit()) {
+    if date.len() != 8 || time.len() < 4 || !date.bytes().chain(time.bytes()).all(|b| b.is_ascii_digit()) {
         return None;
     }
     let n = |s: &str| s.parse::<i64>().ok();

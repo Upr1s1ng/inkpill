@@ -2,6 +2,20 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.80
+
+- Uses about 100 MB less memory (Appearance > Drawing switches back to the graphics card)
+- Full-screen lyrics, optional translation under each line, word timing when the lyrics have it
+- The music bars can follow the real sound (Music & Focus)
+- Spotify drawer: recently played songs, and a device picker
+- Podcasts and long mixes get -15 / +30 second buttons; browser titles lose "(Official Video)"
+- The player you pick is remembered
+- Clipboard: pin entries, and copied pictures are kept too
+- Shelf: picture previews, and missing files are marked
+- Command bar: `snip`, `pick` (colour from the screen) and `tr good night to german`
+- About shows how much network data Islet has used
+- Fixed: a damaged calendar file could close Islet
+
 ## 0.1.79
 
 - Windows notifications can appear on the island, with Open and per-app mute (off by default)

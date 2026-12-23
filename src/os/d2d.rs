@@ -107,6 +107,18 @@ pub struct D2dRenderer {
     pub font_mono: IDWriteTextFormat,
     /// Widths by (format, text): layout is the costliest call of a frame without gradients.
     widths: RefCell<HashMap<(usize, String), f32>>,
+    force_gpu: bool,
+}
+
+/// Draw with the graphics card. Its driver alone costs about 100 MB of memory in the process.
+pub static USE_GPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The setting, unless `ISLET_RENDER=gpu|cpu` overrides it (measurements).
+fn on_gpu() -> bool {
+    static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    FORCED
+        .get_or_init(|| std::env::var("ISLET_RENDER").ok().map(|v| v == "gpu"))
+        .unwrap_or_else(|| USE_GPU.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 impl D2dRenderer {
@@ -133,6 +145,7 @@ impl D2dRenderer {
         w: u32,
         h: u32,
         dpi: f32,
+        force_gpu: bool,
     ) -> windows::core::Result<ID2D1HwndRenderTarget> {
         let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
             hwnd,
@@ -142,17 +155,29 @@ impl D2dRenderer {
             },
             presentOptions: D2D1_PRESENT_OPTIONS_NONE,
         };
-        unsafe { factory.CreateHwndRenderTarget(&Self::rt_props(dpi, false), &hwnd_props) }
+        let gpu = force_gpu || on_gpu();
+        unsafe { factory.CreateHwndRenderTarget(&Self::rt_props(dpi, !gpu), &hwnd_props) }
     }
 
     /// Creates a renderer bound to a window. `dpi` is the window DPI (96 = 100%);
     /// all drawing coordinates are then in DIPs.
     pub fn new(hwnd: HWND, width_px: u32, height_px: u32, dpi: f32) -> windows::core::Result<Self> {
+        Self::for_window(hwnd, width_px, height_px, dpi, false)
+    }
+
+    /// Like `new`, but always on the graphics card.
+    pub fn new_gpu(hwnd: HWND, width_px: u32, height_px: u32, dpi: f32) -> windows::core::Result<Self> {
+        Self::for_window(hwnd, width_px, height_px, dpi, true)
+    }
+
+    fn for_window(hwnd: HWND, width_px: u32, height_px: u32, dpi: f32, gpu: bool) -> windows::core::Result<Self> {
         let factory: ID2D1Factory =
             unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
-        let hwt = Self::create_hwnd_target(&factory, hwnd, width_px, height_px, dpi)?;
+        let hwt = Self::create_hwnd_target(&factory, hwnd, width_px, height_px, dpi, gpu)?;
         let target: ID2D1RenderTarget = hwt.cast()?;
-        Self::finish(factory, target, Some(hwt), hwnd, (width_px, height_px), dpi)
+        let mut me = Self::finish(factory, target, Some(hwt), hwnd, (width_px, height_px), dpi)?;
+        me.force_gpu = gpu;
+        Ok(me)
     }
 
     /// Creates an offscreen renderer drawing into a WIC bitmap (used by `--snapshot`).
@@ -248,6 +273,7 @@ impl D2dRenderer {
             font_hero,
             font_mono,
             widths: RefCell::new(HashMap::new()),
+            force_gpu: false,
         })
     }
 
@@ -356,7 +382,7 @@ impl D2dRenderer {
             return false;
         }
         let (w, h) = self.px_size.get();
-        match Self::create_hwnd_target(&self.factory, self.hwnd, w, h, self.dpi.get()) {
+        match Self::create_hwnd_target(&self.factory, self.hwnd, w, h, self.dpi.get(), self.force_gpu) {
             Ok(hwt) => {
                 let Ok(rt) = hwt.cast::<ID2D1RenderTarget>() else {
                     return false;
@@ -383,6 +409,16 @@ impl D2dRenderer {
                 b: 0.0,
                 a: 0.0,
             }));
+        }
+    }
+
+    /// Waits for the screen's next refresh. The graphics card does that inside `end_draw`; the
+    /// processor does not, and chained frames would run as fast as they can.
+    pub fn pace(&self) {
+        if !self.force_gpu && !on_gpu() {
+            unsafe {
+                let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+            }
         }
     }
 

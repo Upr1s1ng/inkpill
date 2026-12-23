@@ -957,7 +957,7 @@ pub(super) fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: 
         CmdKind::Timer { .. } => SKY,
         CmdKind::Stopwatch => AMBER,
         CmdKind::Accent(rgb) => rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 1.0),
-        CmdKind::City(_) | CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } => VIOLET,
+        CmdKind::City(_) | CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } | CmdKind::PickColor | CmdKind::Translate { .. } => VIOLET,
         CmdKind::Power(_) => ROSE,
     };
     let hov = ready && hits.hovered(r);
@@ -1001,7 +1001,7 @@ pub(super) fn draw_command_row(d2d: &D2dRenderer, cmd: &Command, r: Rect, hits: 
         CmdKind::Timer { .. } => draw_icon_timer_dial(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Stopwatch => draw_icon_stopwatch(d2d, badge.cx(), badge.cy(), 7.5, col),
         CmdKind::Accent(_) => d2d.fill_circle(badge.cx(), badge.cy(), 8.0, col),
-        CmdKind::City(_) | CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } => {
+        CmdKind::City(_) | CmdKind::Open { .. } | CmdKind::Focus { .. } | CmdKind::PlayPlaylist { .. } | CmdKind::SpotifySearch { .. } | CmdKind::SpotifyDevice { .. } | CmdKind::PickColor | CmdKind::Translate { .. } => {
             draw_icon_widgets(d2d, badge.cx(), badge.cy(), 7.5, col)
         }
         CmdKind::Power(_) => {

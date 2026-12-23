@@ -91,7 +91,9 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                 .filter(|e| e.len() <= 4 && *e != it.name)
                 .unwrap_or("")
                 .to_ascii_uppercase();
-            let badge_col = name_color(&ext);
+            let info = crate::modules::thumbs::info(&it.path);
+            let badge_col = if info.missing { TEXT_MUTED } else { name_color(&ext) };
+            let thumb = info.thumb.as_ref().and_then(|t| small_picture(d2d, &it.path, || Some(t.clone())));
             d2d.fill_round_rect(
                 r.x + 6.0,
                 r.y + 4.0,
@@ -100,7 +102,9 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                 6.0,
                 with_alpha(badge_col, 0.2),
             );
-            if ext.is_empty() {
+            if let Some(b) = &thumb {
+                d2d.draw_bitmap_rounded(b, r.x + 6.0, r.y + 4.0, 30.0, r.h - 8.0, 6.0, 1.0);
+            } else if ext.is_empty() {
                 draw_icon_shelf_folder(d2d, r.x + 21.0, r.cy(), 5.5, badge_col);
             } else {
                 d2d.draw_text(
@@ -120,7 +124,7 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                 r.y,
                 r.w - 44.0 - 60.0,
                 r.h,
-                TEXT_PRIMARY,
+                if info.missing { TEXT_MUTED } else { TEXT_PRIMARY },
                 &d2d.font_small,
                 0,
             );
@@ -150,7 +154,7 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                 hits.push(rm, UiAction::RemoveShelfItem(i));
             } else {
                 d2d.draw_text(
-                    &it.size_label,
+                    if info.missing { "Missing" } else { &it.size_label },
                     r.x + r.w - 64.0,
                     r.y,
                     56.0,
@@ -206,7 +210,7 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
     );
     if data.clips.is_empty() {
         d2d.draw_text(
-            "Copied text appears here",
+            "Copied text and pictures appear here",
             cr.x,
             cr.y + 30.0,
             cr.w,
@@ -247,11 +251,16 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                 rgba(255, 255, 255, 0.03)
             },
         );
+        let mut tx = r.x + 10.0;
+        if let Some(b) = c.image.as_ref().and_then(|p| small_picture(d2d, &p.path, || Some(p.thumb.clone()))) {
+            d2d.draw_bitmap_rounded(&b, r.x + 6.0, r.y + 4.0, 30.0, r.h - 8.0, 6.0, 1.0);
+            tx = r.x + 44.0;
+        }
         d2d.draw_text(
             &c.preview,
-            r.x + 10.0,
+            tx,
             r.y,
-            r.w - 40.0,
+            r.x + r.w - 52.0 - tx,
             r.h,
             TEXT_PRIMARY,
             &d2d.font_small,
@@ -268,6 +277,12 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                 if hits.hovered(rm) { ROSE } else { TEXT_MUTED },
             );
             hits.push(rm, UiAction::RemoveClip(i));
+        }
+        if hov || c.pinned {
+            let pin = Rect::new(r.x + r.w - 50.0, r.y + 2.0, 24.0, r.h - 4.0);
+            let col = if c.pinned { SKY } else if hits.hovered(pin) { TEXT_PRIMARY } else { TEXT_MUTED };
+            draw_icon_pin(d2d, pin.cx(), pin.cy(), 4.5, col, c.pinned);
+            hits.push(pin, UiAction::PinClip(i));
         }
     }
 }

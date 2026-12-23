@@ -42,6 +42,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             WM_UPDATE_STATE => Some(&MISSED_UPDATE),
             WM_LIVE_UPDATE => Some(&MISSED_LIVE),
             WM_TOASTS => Some(&MISSED_TOASTS),
+            WM_JOB => Some(&MISSED_JOB),
             WM_DISPLAYCHANGE | WM_DPICHANGED => Some(&MISSED_LAYOUT),
             WM_HOTKEY => {
                 MISSED_HOTKEY.store(wparam.0 as u32, Ordering::Relaxed);
@@ -139,6 +140,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_TOASTS => {
             w.on_toasts();
+            LRESULT(0)
+        }
+        WM_JOB => {
+            w.on_jobs();
             LRESULT(0)
         }
         WM_UPDATE_STATE => {
@@ -515,6 +520,9 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     }
                     if MISSED_TOASTS.swap(false, Ordering::Relaxed) {
                         w.on_toasts();
+                    }
+                    if MISSED_JOB.swap(false, Ordering::Relaxed) {
+                        w.on_jobs();
                     }
                     if MISSED_TASKBAR.swap(false, Ordering::Relaxed) {
                         w.add_tray_icon();

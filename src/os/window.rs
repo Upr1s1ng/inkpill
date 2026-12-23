@@ -195,6 +195,9 @@ const WM_VOLUME: u32 = WM_APP + 13;
 /// New Windows notifications to mirror.
 const WM_TOASTS: u32 = WM_APP + 14;
 static MISSED_TOASTS: AtomicBool = AtomicBool::new(false);
+/// A background job finished (see `jobs`); wparam 1 = only a repaint is needed.
+const WM_JOB: u32 = WM_APP + 15;
+static MISSED_JOB: AtomicBool = AtomicBool::new(false);
 /// The display layout changed while the window state was borrowed.
 static MISSED_LAYOUT: AtomicBool = AtomicBool::new(false);
 static MISSED_TASKBAR: AtomicBool = AtomicBool::new(false);
@@ -288,6 +291,12 @@ struct WindowInner {
     settings_hwnd: Option<HWND>,
     settings_d2d: Option<D2dRenderer>,
     settings_hits: UiHitMap,
+    /// Full-screen lyrics (see `lyrics_win`).
+    big_hwnd: Option<HWND>,
+    big_d2d: Option<D2dRenderer>,
+    big_hits: UiHitMap,
+    /// `--perf`: frames, their total and longest time, and when counting began.
+    perf: Option<(u32, Duration, Duration, Instant)>,
     seek_preview: Option<f32>,
     pending_surrogate: Option<u16>,
     scroll: usize,
@@ -380,6 +389,7 @@ enum GlideKind {
 mod actions;
 mod events;
 mod input;
+mod lyrics_win;
 mod proc;
 mod settings_win;
 mod step_aside;
@@ -555,6 +565,10 @@ impl NotchWindow {
             settings_hwnd: None,
             settings_d2d: None,
             settings_hits: UiHitMap::default(),
+            big_hwnd: None,
+            big_d2d: None,
+            big_hits: UiHitMap::default(),
+            perf: std::env::args().any(|a| a == "--perf").then_some((0, Duration::ZERO, Duration::ZERO, now)),
             seek_preview: None,
             pending_surrogate: None,
             scroll: 0,
@@ -593,7 +607,7 @@ impl NotchWindow {
             accent_t0: now,
             shortcuts: ShortcutManager::load(),
             shelf: FileShelf::load(),
-            clipboard: ClipboardHistory::default(),
+            clipboard: ClipboardHistory::load(),
             water: WaterTracker::load(),
             media_snap: MediaSnapshot::default(),
             art_cache: None,
@@ -833,6 +847,11 @@ impl WindowInner {
                     )))
         {
             16
+        } else if self.sm.state == NotchState::Collapsed
+            && !lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
+        {
+            // Only the little bars or a ring move.
+            50
         } else {
             33
         };
@@ -1064,6 +1083,11 @@ impl WindowInner {
         }
         let subtitle = format!("{} × {} · Save to keep it on the shelf", img.w, img.h);
         self.shot_thumb = Some((fp, img.thumbnail(96)));
+        // Copied from the clipboard list: no news.
+        if self.clipboard.has_image(fp) {
+            return;
+        }
+        self.clipboard.add_image(self.hwnd, img);
         let cfg = self.cfg.clone();
         self.sm
             .show_peek(PeekKind::Image, "Image copied", subtitle, &cfg);
@@ -1123,6 +1147,7 @@ impl WindowInner {
             self.set_visible(false);
             return;
         }
+        let began = Instant::now();
         self.apply_glide();
         // One snapshot for both the clip region and the draw, so the badge is never clipped.
         let dc_state = self.discord.snapshot();
@@ -1237,6 +1262,26 @@ impl WindowInner {
             }
         }
         self.set_visible(true);
+        self.count_frame(began);
+    }
+
+    fn count_frame(&mut self, began: Instant) {
+        let Some((n, total, worst, since)) = &mut self.perf else { return };
+        let t = began.elapsed();
+        *n += 1;
+        *total += t;
+        *worst = t.max(*worst);
+        if since.elapsed() >= Duration::from_secs(5) {
+            let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+            crate::log::warn(&format!(
+                "perf: {:?} {:.1} fps, frame {:.2} ms average, {:.2} ms longest",
+                self.sm.state,
+                *n as f64 / since.elapsed().as_secs_f64(),
+                ms(*total) / *n as f64,
+                ms(*worst)
+            ));
+            self.perf = Some((0, Duration::ZERO, Duration::ZERO, Instant::now()));
+        }
     }
 
     /// One non-spring animation frame (lyric slides, track swaps, spectrum). At 60 fps the
@@ -1254,6 +1299,7 @@ impl WindowInner {
         let input_waiting = unsafe { (GetQueueStatus(QS_INPUT) >> 16) != 0 };
         if self.ambient_active && self.ambient_ms <= 16 && !input_waiting {
             self.ambient_chain = true;
+            self.d2d.pace();
             self.ambient_posted = Instant::now();
             unsafe {
                 let _ = PostMessageW(Some(self.hwnd), WM_ANIM_TICK, WPARAM(3), LPARAM(0));
@@ -1306,6 +1352,7 @@ impl WindowInner {
             {
                 // EndDraw blocks on vsync, so chaining frames keeps a steady cadence
                 // (WM_TIMER is low priority and jitters, which showed as stutter).
+                self.d2d.pace();
                 self.frame_pending = true;
                 self.frame_posted_at = Instant::now();
                 unsafe {
@@ -1489,12 +1536,23 @@ impl WindowInner {
         self.water.save();
         self.show_lyrics = self.cfg.show_lyrics;
         self.reload_fonts();
+        self.reload_renderer();
         let cfg = self.cfg.clone();
         self.sm.set_tab_order(&cfg.tab_order);
         self.sm.apply_targets(&cfg);
         self.relayout();
         let t = self.last_media_accent;
         self.sync_accent(t);
+    }
+
+    /// Switches between processor and graphics card (`Pick::Renderer`).
+    fn reload_renderer(&mut self) {
+        self.art_cache = None;
+        self.prev_art = None;
+        self.d2d.recreate();
+        if let Some(d) = &mut self.settings_d2d {
+            d.recreate();
+        }
     }
 
     fn reload_fonts(&mut self) {
@@ -1618,6 +1676,12 @@ impl WindowInner {
         }
     }
 
+    /// Looks up which shelf files still exist, and their previews.
+    fn check_shelf(&self) {
+        let paths = self.shelf.items.iter().map(|i| i.path.clone()).collect();
+        crate::modules::thumbs::refresh(paths, self.hwnd.0 as isize, WM_JOB);
+    }
+
     fn select_tab(&mut self, tab: ExpandedTab) {
         // Tabs switched off in Settings stay unreachable (Home rings, reminders, wheel).
         if let Some(i) = ExpandedTab::ALL.iter().position(|t| *t == tab) {
@@ -1642,6 +1706,9 @@ impl WindowInner {
         }
         self.hits.nav = None;
         self.sm.expand(tab, &cfg);
+        if tab == ExpandedTab::Shelf {
+            self.check_shelf();
+        }
         if tab == ExpandedTab::HUD {
             self.app_sessions = self.audio.list_app_sessions();
         }

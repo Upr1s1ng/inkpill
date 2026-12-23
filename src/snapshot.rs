@@ -55,7 +55,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         cfg.theme = 1;
         cfg.apply_globals();
     }
-    let dpi = 144.0f32;
+    // ISLET_SNAP_DPI=96|120|192... renders the same states at another display scale.
+    let dpi = std::env::var("ISLET_SNAP_DPI").ok().and_then(|v| v.parse().ok()).filter(|d| (96.0..=288.0).contains(d)).unwrap_or(144.0f32);
     let scale = dpi / 96.0;
     let cw = (cfg.expanded_width + 48.0).max(crate::ui::shell::SETTINGS_W);
     let ch = (cfg.expanded_height + 172.0 + cfg.top_margin_px + 24.0).max(crate::ui::shell::SETTINGS_H);
@@ -80,7 +81,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         track_key: media.track_key(),
         synced: [(10.0, "Driving through the city at night"), (16.0, "All the windows glowing gold"), (21.0, "Every light's a story waiting"), (27.0, "Every street a road we've known"), (33.0, ""), (38.0, "Hold on, hold on"), (44.0, "Das Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto Auto")]
             .iter()
-            .map(|(t, s)| LrcLine { time_secs: *t, text: s.to_string() })
+            .map(|(t, s)| LrcLine { time_secs: *t, text: s.to_string(), ..Default::default() })
             .collect(),
         ..Default::default()
     };
@@ -99,7 +100,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         AppAudioSession { pid: 2, name: "Discord".into(), volume: 0.55, muted: false },
         AppAudioSession { pid: 3, name: "Chrome".into(), volume: 0.3, muted: true },
     ];
-    let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into(), shuffle: true, repeat: 1, track_id: "x".into(), context_playlist: "Late Night Drive".into(), liked: Some(true), playlists: ["Road Trip", "Focus Flow", "Late Night Drive", "Gym"].iter().map(|n| crate::modules::spotify::Playlist { id: n.to_string(), name: n.to_string(), image: String::new() }).collect(), pins: vec![crate::modules::spotify::Playlist { id: "Focus Flow".into(), name: "Focus Flow".into(), image: String::new() }], playlists_loaded: true, queue: ["Midnight City","Time to Pretend","Kids","Electric Feel"].iter().map(|n| crate::modules::spotify::QueueItem { title: n.to_string(), artist: "MGMT".into() }).collect(), queue_loaded: true, ..Default::default() };
+    let spotify = crate::modules::spotify::SpotifyState { status: crate::modules::spotify::SpStatus::Connected, volume: Some(0.72), device: "This PC".into(), shuffle: true, repeat: 1, track_id: "x".into(), context_playlist: "Late Night Drive".into(), liked: Some(true), playlists: ["Road Trip", "Focus Flow", "Late Night Drive", "Gym"].iter().map(|n| crate::modules::spotify::Playlist { id: n.to_string(), name: n.to_string(), image: String::new() }).collect(), pins: vec![crate::modules::spotify::Playlist { id: "Focus Flow".into(), name: "Focus Flow".into(), image: String::new() }], playlists_loaded: true, queue: ["Midnight City","Time to Pretend","Kids","Electric Feel"].iter().map(|n| crate::modules::spotify::QueueItem { title: n.to_string(), artist: "MGMT".into(), ..Default::default() }).collect(), queue_loaded: true, recent: ["Little Dark Age", "Me and Michael", "Congratulations"].iter().map(|n| crate::modules::spotify::QueueItem { title: n.to_string(), artist: "MGMT".into(), ..Default::default() }).collect(), recent_loaded: true, devices: [("This PC", "Computer", true), ("Living room", "Speaker", false), ("Phone", "Smartphone", false)].iter().map(|(n, k, a)| crate::modules::spotify::Device { id: n.to_string(), name: n.to_string(), kind: k.to_string(), active: *a }).collect(), devices_loaded: true, ..Default::default() };
     let update = crate::modules::updater::UpdateState { status: crate::modules::updater::UpStatus::Available("0.1.5".into()) };
     let vu = |id: &str, name: &str, volume: f32, me: bool, sm: bool| crate::modules::discord::VoiceUser { id: id.into(), name: name.into(), volume, muted: false, self_mute: sm, self_deaf: false, is_me: me, speaking: id == "2", avatar: String::new() };
     let discord = DiscordVoiceState {
@@ -115,7 +116,10 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     };
     let shortcuts = vec![AppShortcut { id: 1, name: "Terminal".into(), target: "wt.exe".into() }, AppShortcut { id: 2, name: "Notepad".into(), target: "notepad.exe".into() }];
     let shelf = vec![ShelfItem { path: "C:\\a.pdf".into(), name: "Quarterly report.pdf".into(), size_label: "2.4 MB".into() }, ShelfItem { path: "C:\\b.png".into(), name: "screenshot-2026-12-16.png".into(), size_label: "812 KB".into() }];
-    let clips = vec![ClipEntry { text: "https://github.com/Upr1s1ng/islet".into(), preview: "https://github.com/Upr1s1ng/islet".into() }, ClipEntry { text: "cargo build --release".into(), preview: "cargo build --release".into() }];
+    let mut clips = vec![ClipEntry::text("https://github.com/Upr1s1ng/islet"), ClipEntry::text("cargo build --release")];
+    clips[0].pinned = true;
+    let pic = crate::modules::spotify::CoverImg { w: art.w, h: art.h, bgra: art.bgra.clone() };
+    clips.push(ClipEntry { text: String::new(), preview: "Image · 1920 × 1080".into(), pinned: false, image: Some(crate::modules::clipboard::ClipPic { path: "sample.png".into(), fp: 1, thumb: Arc::new(pic) }) });
 
     // One-shot timer and stopwatch states, picked by snapshot name below.
     let quick_idle = TimerState::new_quick();
@@ -145,7 +149,10 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         let command = cmd_text.and_then(|t| command::parse(t, &shortcuts));
         let sys_hist: std::collections::VecDeque<(f32, f32)> = (0..60).map(|i| (0.2 + 0.15 * ((i as f32) * 0.4).sin().abs(), 0.55 + 0.02 * (i as f32 / 10.0))).collect();
         let mut spotify = spotify.clone();
-        spotify.view_queue = name.contains("queue");
+        spotify.view = {
+            use crate::modules::spotify::SpView::*;
+            if name.contains("queue") { Queue } else if name.contains("recent") { Recent } else if name.contains("devices") { Devices } else { Playlists }
+        };
         let mut live = LiveInfo {
             toast_app: "Messages".into(),
             monitors: 2,
@@ -188,7 +195,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             shot: if name.contains("image") { art_bmp.as_ref() } else { None },
             lyrics: &lyrics,
             show_lyrics,
-            show_lists: name.contains("lists") || name.contains("queue"),
+            show_lists: ["lists", "queue", "recent", "devices"].iter().any(|n| name.contains(n)),
             sp_ctl: name.starts_with("tab_music") || name.contains("home"),
             src_vol: Some((0.72, false)),
             settings_page: name.strip_prefix("settings_window_p").and_then(|p| p[..1].parse().ok()).unwrap_or(0),
@@ -267,7 +274,11 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             let c = rgba((58.0 + 92.0 * t) as u8, (74.0 + 46.0 * t) as u8, (110.0 + 40.0 * t) as u8, 1.0);
             d2d.fill_rect(0.0, ch * t, cw, ch / bands as f32 + 1.0, c);
         }
-        if name.starts_with("settings_window") {
+        if name == "big_lyrics" {
+            let mut l = lyrics.clone();
+            l.translated = l.synced.iter().map(|_| "Una línea traducida".to_string()).collect();
+            crate::ui::shell::draw_big_lyrics(&d2d, media, &l, data.accent, (cw, ch), &mut hits);
+        } else if name.starts_with("settings_window") {
             crate::ui::shell::draw_settings_window(&d2d, cfg, &data, crate::ui::shell::SETTINGS_W, crate::ui::shell::SETTINGS_H, &mut hits);
         } else {
             draw_shell(&d2d, sm, cfg, &data, cw, &mut hits);
@@ -394,7 +405,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
 
     // Expanded tabs
-    for tab in ExpandedTab::ALL.iter().copied().chain([ExpandedTab::Settings]) {
+    for tab in ExpandedTab::ALL.iter().copied() {
         let mut sm = NotchStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, tab, true, true, false);
         sm.expand(tab, &cfg);
@@ -414,7 +425,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
 
     // Pill style expanded: glow must stay inside the rounded corners.
-    for tab in [ExpandedTab::Settings, ExpandedTab::Media] {
+    for tab in [ExpandedTab::Today, ExpandedTab::Media] {
         cfg.style = NotchStyle::FloatingPill;
         let mut sm = NotchStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, tab, true, true, false);
@@ -437,7 +448,12 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm2.expand(ExpandedTab::Media, &cfg);
         settle(&mut sm2);
         render("tab_music_lists", &sm2, &cfg, &media, &stopped, false);
-        render("tab_music_queue", &sm2, &cfg, &media, &stopped, false);
+        for n in ["tab_music_queue", "tab_music_recent", "tab_music_devices"] {
+            render(n, &sm2, &cfg, &media, &stopped, false);
+        }
+        let podcast = MediaSnapshot { title: "Episode 12: Small Windows".into(), artist: "The Desktop Show".into(), duration_secs: 3300.0, ..media.clone() };
+        render("tab_music_podcast", &sm, &cfg, &podcast, &stopped, false);
+        render("big_lyrics", &sm, &cfg, &media, &stopped, true);
         let mut sm = NotchStateMachine::new(&cfg);
         sm.set_live_width(Some(300.0), &cfg);
         settle(&mut sm);
@@ -530,5 +546,6 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             render(&format!("anim_collapse_{i:02}"), &sm, &cfg, &none, &stopped, true);
         }
     }
+    crate::ui::shell::drop_pictures();
     Ok(())
 }

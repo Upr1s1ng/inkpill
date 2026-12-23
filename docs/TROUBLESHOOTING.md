@@ -10,6 +10,12 @@
 
 **Lyrics are out of sync.** Use the Sync -/+ buttons in the lyrics drawer (saved per song), or *Other version*. You can also drop your own file at `%LOCALAPPDATA%\Islet\lyrics\Artist - Title.lrc`.
 
+**The open island feels slow, or uses too much processor time.** Settings > Appearance > Drawing > *Graphics card*. It needs about 100 MB more memory. `islet.exe --perf` writes the frame rate and frame times to the log every five seconds.
+
+**Spotify's Recent list asks for a permission.** Links made before 0.1.80 lack it: press *Reconnect* once.
+
+**A song shows no translation.** The free service has a daily limit per connection. Translations are saved with the lyrics, so a song is only sent once.
+
 **Something crashed.** Settings > About > *Logs* opens the log folder; `crash.log` is written on a panic. *Copy debug info* and *Report a problem* give a ready-to-paste report with no secrets.
 
 **Reset everything.** Settings > About > *Reset settings* (tasks, shelf and links are kept), or delete `%LOCALAPPDATA%\Islet\config.json`.

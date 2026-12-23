@@ -189,11 +189,67 @@ pub fn friendly_source(aumid: &str) -> String {
     }
 }
 
+/// Players that report a web page's title instead of clean song details.
+fn is_browser(source: &str) -> bool {
+    matches!(source, "Edge" | "Chrome" | "Firefox" | "Vivaldi" | "Brave" | "Opera")
+}
+
+/// "Artist - Song (Official Video)" by "ArtistVEVO" -> ("Song", "Artist").
+fn clean_web_title(title: &str, artist: &str) -> (String, String) {
+    const NOISE: [&str; 9] = ["official", "lyric", "music video", "audio", "visualizer", "visualiser", "remastered", " hd", "4k"];
+    let noisy = |s: &str| {
+        let l = format!(" {}", s.to_ascii_lowercase());
+        NOISE.iter().any(|n| l.contains(n))
+    };
+    let mut t = title.trim().to_string();
+    let mut was_song = false;
+    // Drop "(...)" and "[...]" groups that only describe the upload.
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        let mut from = 0;
+        while let Some(a) = t[from..].find(open).map(|i| i + from) {
+            let Some(b) = t[a..].find(close).map(|i| i + a) else { break };
+            if noisy(&t[a + 1..b]) {
+                t.replace_range(a..b + 1, "");
+                was_song = true;
+            } else {
+                from = b + 1;
+            }
+        }
+    }
+    if let Some((head, tail)) = t.clone().split_once(" | ") {
+        if noisy(tail) {
+            t = head.to_string();
+            was_song = true;
+        }
+    }
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut who = artist.trim().trim_end_matches(" - Topic").to_string();
+    if let Some(a) = who.strip_suffix("VEVO") {
+        who = a.trim().to_string();
+    }
+    let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    if let Some((left, right)) = t.split_once(" - ").or_else(|| t.split_once(" – ")) {
+        let (l, w) = (key(left), key(&who));
+        let same = !w.is_empty() && !l.is_empty() && (l.contains(&w) || w.contains(&l));
+        // Uploaded by someone else, but clearly a music video: trust the title over the channel.
+        if (same || was_song) && !right.trim().is_empty() && !left.trim().is_empty() {
+            return (right.trim().to_string(), left.trim().to_string());
+        }
+    }
+    if t.is_empty() { (title.trim().to_string(), who) } else { (t, who) }
+}
+
+fn preferred_path() -> std::path::PathBuf {
+    crate::config::app_data_dir().join("preferred_player.txt")
+}
+
 struct WorkerState {
     mgr: Option<GlobalSystemMediaTransportControlsSessionManager>,
     mgr_retry_at: Instant,
     /// AUMID chosen via "cycle source"; `None` follows the system's current session.
     pinned_source: Option<String>,
+    /// The player last chosen that way, remembered between runs: it wins whenever it is playing.
+    preferred: Option<String>,
     wic: Option<IWICImagingFactory>,
     art_key: String,
     art: Option<Arc<ArtImage>>,
@@ -209,6 +265,7 @@ fn worker_main(cmd_rx: Receiver<MediaCmd>, snap_tx: Sender<MediaSnapshot>, hwnd_
         mgr: None,
         mgr_retry_at: Instant::now(),
         pinned_source: None,
+        preferred: std::fs::read_to_string(preferred_path()).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         wic: unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok() },
         art_key: String::new(),
         art: None,
@@ -328,6 +385,12 @@ impl WorkerState {
                 .map(|p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
                 .unwrap_or(false)
         };
+        let preferred = self.preferred.as_ref().and_then(|p| {
+            sessions.iter().find(|s| s.SourceAppUserModelId().map(|h| h == *p).unwrap_or(false)).cloned()
+        });
+        if preferred.as_ref().is_some_and(is_playing) {
+            return (preferred, count);
+        }
         if let Some(cur) = &current {
             if is_playing(cur) {
                 return (current, count);
@@ -336,7 +399,7 @@ impl WorkerState {
         if let Some(p) = sessions.iter().find(|s| is_playing(s)) {
             return (Some(p.clone()), count);
         }
-        (current.or_else(|| sessions.first().cloned()), count)
+        (preferred.or(current).or_else(|| sessions.first().cloned()), count)
     }
 
     fn run_cmd(&mut self, cmd: MediaCmd) {
@@ -358,6 +421,8 @@ impl WorkerState {
                     .unwrap_or_default();
                 let idx = ids.iter().position(|i| *i == cur_id).unwrap_or(0);
                 self.pinned_source = Some(ids[(idx + 1) % ids.len()].clone());
+                self.preferred = self.pinned_source.clone();
+                let _ = std::fs::write(preferred_path(), self.preferred.as_deref().unwrap_or(""));
             }
             return;
         }
@@ -408,6 +473,9 @@ impl WorkerState {
             snap.album = p.AlbumTitle().map(|h| h.to_string()).unwrap_or_default();
             if snap.artist.is_empty() {
                 snap.artist = p.AlbumArtist().map(|h| h.to_string()).unwrap_or_default();
+            }
+            if is_browser(&snap.source_name) {
+                (snap.title, snap.artist) = clean_web_title(&snap.title, &snap.artist);
             }
         }
         if let Ok(info) = session.GetPlaybackInfo() {
@@ -556,4 +624,28 @@ pub fn accent_color(bgra: &[u8]) -> (u8, u8, u8) {
         g.clamp(0.0, 255.0) as u8,
         b.clamp(0.0, 255.0) as u8,
     )
+}
+
+#[cfg(test)]
+mod web_title_tests {
+    use super::clean_web_title;
+
+    #[test]
+    fn songs_lose_the_upload_noise() {
+        let c = |t: &str, a: &str| clean_web_title(t, a);
+        let ok = |t: &str, a: &str| (t.to_string(), a.to_string());
+        assert_eq!(c("Eminem - Mockingbird [Official Music Video]", "EminemVEVO"), ok("Mockingbird", "Eminem"));
+        assert_eq!(c("Kids (Lyrics)", "MGMT - Topic"), ok("Kids", "MGMT"));
+        assert_eq!(c("Daft Punk - One More Time (Official Audio)", "SomeFan42"), ok("One More Time", "Daft Punk"));
+        assert_eq!(c("Song (feat. Someone)", "Band"), ok("Song (feat. Someone)", "Band"));
+    }
+
+    #[test]
+    fn other_videos_stay_as_they_are() {
+        let (t, a) = clean_web_title("Rust in 100 Seconds - a tour", "Fireship");
+        assert_eq!((t.as_str(), a.as_str()), ("Rust in 100 Seconds - a tour", "Fireship"));
+        for t in ["", "(official", "()[]", "[официальный] – ", "日本語 - (4K)"] {
+            let _ = clean_web_title(t, "x");
+        }
+    }
 }

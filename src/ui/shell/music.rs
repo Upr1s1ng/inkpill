@@ -1,25 +1,98 @@
 //! Music tab: player, lyrics drawer and Spotify playlists.
 
 use super::*;
+use crate::modules::spotify::SpView;
 
 thread_local! {
     static COVER_BMPS: std::cell::RefCell<std::collections::HashMap<String, (u32, ID2D1Bitmap)>> = Default::default();
 }
 
-pub(super) fn playlist_cover(d2d: &D2dRenderer, p: &crate::modules::spotify::Playlist) -> Option<ID2D1Bitmap> {
+/// Lets go of the cached pictures while Direct2D is still loaded (a thread-local outlives it).
+pub fn drop_pictures() {
+    COVER_BMPS.with(|m| m.borrow_mut().clear());
+    AVATAR_BMPS.with(|m| m.borrow_mut().clear());
+}
+
+/// Drawable copy of a small picture, kept until the renderer changes.
+pub(super) fn small_picture(
+    d2d: &D2dRenderer,
+    key: &str,
+    load: impl FnOnce() -> Option<std::sync::Arc<crate::modules::spotify::CoverImg>>,
+) -> Option<ID2D1Bitmap> {
     let gen = d2d.generation.get();
     if let Some(b) = COVER_BMPS.with(|m| {
         m.borrow()
-            .get(&p.image)
+            .get(key)
             .filter(|(g, _)| *g == gen)
             .map(|(_, b)| b.clone())
     }) {
         return Some(b);
     }
-    let img = crate::modules::spotify::cover_for(p)?;
+    let img = load()?;
     let bmp = d2d.create_bitmap(img.w, img.h, &img.bgra)?;
-    COVER_BMPS.with(|m| m.borrow_mut().insert(p.image.clone(), (gen, bmp.clone())));
+    COVER_BMPS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 96 {
+            m.clear();
+        }
+        m.insert(key.to_string(), (gen, bmp.clone()));
+    });
     Some(bmp)
+}
+
+fn reconnect_button(d2d: &D2dRenderer, lr: Rect, accent: D2D1_COLOR_F, hits: &mut UiHitMap) {
+    let r = Rect::new(lr.cx() - 50.0, lr.y + 56.0, 100.0, 26.0);
+    d2d.fill_round_rect(r.x, r.y, r.w, r.h, 13.0, with_alpha(accent, if hits.hovered(r) { 0.34 } else { 0.2 }));
+    d2d.draw_text("Reconnect", r.x, r.y, r.w, r.h, accent, &d2d.font_bold, 1);
+    hits.push(r, UiAction::SpotifyConnect);
+}
+
+/// Up next, recently played (click to play) and devices (click to play there).
+fn draw_spotify_rows(d2d: &D2dRenderer, data: &ShellData<'_>, lr: Rect, accent: D2D1_COLOR_F, hits: &mut UiHitMap) {
+    let sp = data.spotify;
+    // (left text, right text, highlighted, click)
+    type Row = (String, String, bool, Option<UiAction>);
+    let tracks = |v: &[crate::modules::spotify::QueueItem], act: Option<fn(usize) -> UiAction>| -> Vec<Row> {
+        v.iter().enumerate().map(|(i, q)| (q.title.clone(), q.artist.clone(), false, act.filter(|_| !q.uri.is_empty()).map(|a| a(i)))).collect()
+    };
+    let (rows, loaded, empty) = match sp.view {
+        SpView::Queue => (tracks(&sp.queue, None), sp.queue_loaded, "Nothing queued"),
+        SpView::Recent => (tracks(&sp.recent, Some(UiAction::SpTrack)), sp.recent_loaded, "Nothing played recently"),
+        _ => {
+            let v = sp.devices.iter().enumerate().map(|(i, d)| (d.name.clone(), if d.active { "Playing here".into() } else { d.kind.clone() }, d.active, Some(UiAction::SpDevice(i))));
+            (v.collect(), sp.devices_loaded, "Open Spotify on a device to see it here")
+        }
+    };
+    if sp.view == SpView::Recent && sp.recent_denied {
+        d2d.draw_text("Spotify needs one more permission for this list", lr.x, lr.y + 22.0, lr.w, 24.0, TEXT_MUTED, &d2d.font_small, 1);
+        reconnect_button(d2d, lr, accent, hits);
+        return;
+    }
+    if rows.is_empty() {
+        d2d.draw_text(if loaded { empty } else { "Loading…" }, lr.x, lr.y, lr.w, lr.h, TEXT_MUTED, &d2d.font_small, 1);
+        return;
+    }
+    let rh = 26.0;
+    let vis = ((lr.h - 6.0) / rh).floor().max(1.0) as usize;
+    hits.scroll_area = Some(lr);
+    hits.scroll_max = rows.len().saturating_sub(vis);
+    let first = data.scroll.min(hits.scroll_max);
+    for (n, (left, right, on, act)) in rows.iter().enumerate().skip(first).take(vis) {
+        let r = Rect::new(lr.x + 6.0, lr.y + 3.0 + (n - first) as f32 * rh, lr.w - 12.0, rh);
+        if act.is_some() && hits.hovered(r) {
+            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 9.0, rgba(255, 255, 255, 0.08));
+        }
+        d2d.draw_text(&format!("{}", n + 1), r.x + 2.0, r.y, 18.0, rh, TEXT_MUTED, &d2d.font_small, 1);
+        let tw = (lr.w - 40.0) * 0.6;
+        let t = fit_text(d2d, left, &d2d.font_small, tw);
+        d2d.draw_text(&t, r.x + 24.0, r.y, tw, rh, if *on { accent } else { TEXT_PRIMARY }, &d2d.font_small, 0);
+        let aw = lr.w - 40.0 - tw - 8.0;
+        let a = fit_text(d2d, right, &d2d.font_small, aw);
+        d2d.draw_text(&a, r.x + 24.0 + tw + 8.0, r.y, aw, rh, TEXT_MUTED, &d2d.font_small, 0);
+        if let Some(a) = act {
+            hits.push(r, *a);
+        }
+    }
 }
 
 /// Spotify playlists: pinned ones first; click a row to play it, the pin keeps it on top.
@@ -32,37 +105,24 @@ pub(super) fn draw_playlist_drawer(
 ) {
     card(d2d, lr);
     let sp = data.spotify;
-    // View switch: Playlists | Up next.
-    for (k, label) in ["Playlists", "Up next"].iter().enumerate() {
+    for (k, (label, view)) in
+        [("Playlists", SpView::Playlists), ("Up next", SpView::Queue), ("Recent", SpView::Recent), ("Devices", SpView::Devices)]
+            .into_iter()
+            .enumerate()
+    {
         let r = Rect::new(lr.x + 10.0 + k as f32 * 86.0, lr.y + 6.0, 80.0, 20.0);
-        let on = sp.view_queue == (k == 1);
+        let on = sp.view == view;
         if on {
             d2d.fill_round_rect(r.x, r.y, r.w, r.h, 10.0, with_alpha(accent, 0.22));
         } else if hits.hovered(r) {
             d2d.fill_round_rect(r.x, r.y, r.w, r.h, 10.0, rgba(255, 255, 255, 0.08));
         }
         d2d.draw_text(label, r.x, r.y, r.w, r.h, if on { accent } else { TEXT_SECONDARY }, &d2d.font_small, 1);
-        hits.push(r, UiAction::SpView(k == 1));
+        hits.push(r, UiAction::SpView(view));
     }
     let lr = Rect::new(lr.x, lr.y + 30.0, lr.w, lr.h - 30.0);
-    if sp.view_queue {
-        if sp.queue.is_empty() {
-            let msg = if sp.queue_loaded { "Nothing queued" } else { "Loading queue…" };
-            d2d.draw_text(msg, lr.x, lr.y, lr.w, lr.h, TEXT_MUTED, &d2d.font_small, 1);
-            return;
-        }
-        let rh = 26.0;
-        let vis = ((lr.h - 6.0) / rh).floor().max(1.0) as usize;
-        for (i, q) in sp.queue.iter().take(vis).enumerate() {
-            let y = lr.y + 3.0 + i as f32 * rh;
-            d2d.draw_text(&format!("{}", i + 1), lr.x + 8.0, y, 18.0, rh, TEXT_MUTED, &d2d.font_small, 1);
-            let tw = (lr.w - 40.0) * 0.6;
-            let t = fit_text(d2d, &q.title, &d2d.font_small, tw);
-            d2d.draw_text(&t, lr.x + 30.0, y, tw, rh, TEXT_PRIMARY, &d2d.font_small, 0);
-            let aw = lr.w - 40.0 - tw - 8.0;
-            let a = fit_text(d2d, &q.artist, &d2d.font_small, aw);
-            d2d.draw_text(&a, lr.x + 30.0 + tw + 8.0, y, aw, rh, TEXT_MUTED, &d2d.font_small, 0);
-        }
+    if sp.view != SpView::Playlists {
+        draw_spotify_rows(d2d, data, lr, accent, hits);
         return;
     }
     let rows = crate::modules::spotify::playlist_rows(sp);
@@ -85,17 +145,7 @@ pub(super) fn draw_playlist_drawer(
             1,
         );
         if reconnect {
-            let r = Rect::new(lr.cx() - 50.0, lr.y + 56.0, 100.0, 26.0);
-            d2d.fill_round_rect(
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                13.0,
-                with_alpha(accent, if hits.hovered(r) { 0.34 } else { 0.2 }),
-            );
-            d2d.draw_text("Reconnect", r.x, r.y, r.w, r.h, accent, &d2d.font_bold, 1);
-            hits.push(r, UiAction::SpotifyConnect);
+            reconnect_button(d2d, lr, accent, hits);
         }
         return;
     }
@@ -134,7 +184,7 @@ pub(super) fn draw_playlist_drawer(
             9.0,
             with_alpha(if *pinned { accent } else { TEXT_MUTED }, 0.22),
         );
-        match playlist_cover(d2d, p) {
+        match small_picture(d2d, &p.image, || crate::modules::spotify::cover_for(p)) {
             Some(b) => d2d.draw_bitmap_rounded(&b, cov.x, cov.y, cov.w, cov.h, 9.0, 1.0),
             None => draw_icon_music(
                 d2d,
@@ -248,11 +298,12 @@ pub(super) fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
     let accent = data.accent();
     // Cover + transport block: a fixed 136 DIP tall row; the lyrics drawer hangs below it.
     let art = Rect::new(b.x, b.y, 136.0, 136.0);
+    // Fades out before the panel's rounded corner, which does not clip it.
     d2d.fill_glow(
         art.cx(),
         art.cy() + 10.0,
-        150.0,
-        120.0,
+        118.0,
+        98.0,
         with_alpha(accent, 0.38),
     );
     draw_art(d2d, data, art, 22.0);
@@ -447,6 +498,11 @@ pub(super) fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
     // Transport
     let cy = b.y + 118.0;
     let mid = rx + rw * 0.5;
+    // Podcasts and long mixes: jump within the episode instead of leaving it.
+    let long = crate::modules::lyrics::is_long_form(m.duration_secs);
+    let skip = |d: &D2dRenderer, t: &str, x: f32, y: f32, c: D2D1_COLOR_F| {
+        d.draw_text(t, x - 15.0, y - 9.0, 30.0, 18.0, c, &d.font_tiny, 1);
+    };
     icon_button(
         d2d,
         hits,
@@ -454,8 +510,8 @@ pub(super) fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
         cy,
         15.0,
         false,
-        UiAction::MediaPrev,
-        |d, x, y, c| draw_icon_prev(d, x, y, 6.0, c),
+        if long { UiAction::MediaSkip(-15) } else { UiAction::MediaPrev },
+        |d, x, y, c| if long { skip(d, "−15", x, y, c) } else { draw_icon_prev(d, x, y, 6.0, c) },
     );
     let play = Rect::new(mid - 18.0, cy - 18.0, 36.0, 36.0);
     d2d.fill_circle(
@@ -481,8 +537,8 @@ pub(super) fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
         cy,
         15.0,
         false,
-        UiAction::MediaNext,
-        |d, x, y, c| draw_icon_next(d, x, y, 6.0, c),
+        if long { UiAction::MediaSkip(30) } else { UiAction::MediaNext },
+        |d, x, y, c| if long { skip(d, "+30", x, y, c) } else { draw_icon_next(d, x, y, 6.0, c) },
     );
     // The playing app's own volume (Spotify's slider), separate from the PC volume.
     match data.src_vol {
@@ -605,26 +661,12 @@ pub(super) fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
             &d2d.font_tiny,
             1,
         );
-        let nx = Rect::new(lr.x + 8.0, y, 74.0, 16.0);
-        d2d.fill_round_rect(
-            nx.x,
-            nx.y,
-            nx.w,
-            nx.h,
-            8.0,
-            rgba(255, 255, 255, if hits.hovered(nx) { 0.16 } else { 0.07 }),
-        );
-        d2d.draw_text(
-            "Other version",
-            nx.x,
-            nx.y,
-            nx.w,
-            nx.h,
-            TEXT_SECONDARY,
-            &d2d.font_tiny,
-            1,
-        );
-        hits.push_priority(nx, UiAction::LyricNext);
+        for (dx, w, label, act) in [(8.0, 74.0, "Other version", UiAction::LyricNext), (86.0, 62.0, "Full screen", UiAction::LyricsBig)] {
+            let r = Rect::new(lr.x + dx, y, w, 16.0);
+            d2d.fill_round_rect(r.x, r.y, r.w, r.h, 8.0, rgba(255, 255, 255, if hits.hovered(r) { 0.16 } else { 0.07 }));
+            d2d.draw_text(label, r.x, r.y, r.w, r.h, TEXT_SECONDARY, &d2d.font_tiny, 1);
+            hits.push_priority(r, act);
+        }
     }
     if !data.lyrics.synced.is_empty() {
         let lines = &data.lyrics.synced;
@@ -656,9 +698,15 @@ pub(super) fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                 continue;
             }
             let ry = lr.y + (lr.h - ROW) * 0.5 + (i as f32 - centre) * ROW;
-            let rr = Rect::new(lr.x + 16.0, ry, lr.w - 32.0, ROW);
+            let mut rr = Rect::new(lr.x + 16.0, ry, lr.w - 32.0, ROW);
             let focus = (1.0 - dist).clamp(0.0, 1.0);
             let fade = (1.6 - dist).clamp(0.0, 1.0).min(1.0);
+            // The translation shares the sung line's row, underneath it.
+            if let Some(t) = data.lyrics.translated.get(i).filter(|t| !t.is_empty() && focus > 0.0) {
+                rr.y -= 6.0 * focus;
+                let t = fit_text(d2d, t, &d2d.font_tiny, rr.w - 4.0);
+                d2d.draw_text(&t, rr.x, ry + 17.0, rr.w, 14.0, with_alpha(TEXT_SECONDARY, focus), &d2d.font_tiny, 1);
+            }
             let hov = hits.hovered(rr) && dist > 0.5;
             let lit_col = data.accent_text(0.55);
             let raw = if lines[i].text.is_empty() {
@@ -681,8 +729,9 @@ pub(super) fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                     .get(i + 1)
                     .map(|l| l.time_secs - lines[i].time_secs)
                     .unwrap_or(5.0);
-                let px = karaoke_px(
+                let px = sung_px(
                     d2d,
+                    &lines[i],
                     text,
                     d2d.lyric_font(),
                     pos + crate::modules::lyrics::lyric_lead() - lines[i].time_secs,

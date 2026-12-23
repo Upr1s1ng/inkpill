@@ -30,3 +30,8 @@ pub mod timer;
 pub mod water;
 pub mod weather;
 pub mod winlist;
+pub mod jobs;
+pub mod net;
+pub mod spectrum;
+pub mod thumbs;
+pub mod translate;

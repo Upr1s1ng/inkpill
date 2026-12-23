@@ -54,6 +54,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     log::init(args.iter().any(|a| a == "--verbose"));
     log::info("starting");
+    modules::net::start();
     if let Some(ok) = modules::live::run_cli(&args) {
         std::process::exit(if ok { 0 } else { 1 });
     }

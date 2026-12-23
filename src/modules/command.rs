@@ -34,6 +34,10 @@ pub enum CmdKind {
     /// Spotify: search and play / queue the top match, or move playback to a device.
     SpotifySearch { query: String, queue: bool },
     SpotifyDevice { name: String },
+    /// Take a colour from the screen.
+    PickColor,
+    /// Translate `text` to language code `to`.
+    Translate { text: String, to: &'static str },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -755,6 +759,17 @@ fn parse_tool(s: &str) -> Option<Command> {
     let (w, rest) = split_word(s);
     let rest = rest.trim();
     match w.to_ascii_lowercase().as_str() {
+        "snip" | "screenshot" if rest.is_empty() => {
+            Some(Command::new(CmdKind::Open { target: "ms-screenclip:".into() }, "Take a screenshot".into(), "Enter to snip"))
+        }
+        "pick" | "picker" | "eyedropper" if rest.is_empty() => {
+            Some(Command::new(CmdKind::PickColor, "Pick a colour from the screen".into(), "Enter, then click"))
+        }
+        "tr" | "translate" if !rest.is_empty() => {
+            let (text, to, name) = crate::modules::translate::parse_request(rest)?;
+            let shown: String = text.chars().take(36).collect();
+            Some(Command::new(CmdKind::Translate { text, to }, format!("Translate \"{shown}\" to {}{}", name[..1].to_uppercase(), &name[1..]), "Enter to translate"))
+        }
         "win" | "window" | "switch" if !rest.is_empty() => {
             let (h, t) = crate::modules::winlist::filter(&crate::modules::winlist::list(), rest)?;
             Some(Command::new(CmdKind::Focus { hwnd: h }, format!("Switch to {}", t.chars().take(44).collect::<String>()), "Enter to switch"))
@@ -1247,6 +1262,16 @@ mod tests {
 
     fn sc(name: &str, target: &str) -> AppShortcut {
         AppShortcut { id: 1, name: name.into(), target: target.into() }
+    }
+
+    #[test]
+    fn screen_and_translate_tools() {
+        assert_eq!(parse("pick", &[]).unwrap().kind, CmdKind::PickColor);
+        assert!(matches!(parse("snip", &[]).unwrap().kind, CmdKind::Open { .. }));
+        let c = parse("tr good night to german", &[]).unwrap();
+        assert_eq!(c.kind, CmdKind::Translate { text: "good night".into(), to: "de" });
+        assert_eq!(c.title, "Translate \"good night\" to German");
+        assert!(!matches!(parse("tr", &[]).map(|c| c.kind), Some(CmdKind::Translate { .. })));
     }
 
     #[test]

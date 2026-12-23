@@ -23,7 +23,7 @@ use crate::modules::lyrics::{url_encode, winhttp_api, winhttp_api_body, winhttp_
 /// Must be registered verbatim in the Spotify developer app (loopback HTTP is allowed there).
 pub const REDIRECT_URI: &str = "http://127.0.0.1:43821/callback";
 pub const DASHBOARD_URL: &str = "https://developer.spotify.com/dashboard/create";
-const SCOPES: &str = "user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read user-library-modify playlist-modify-private playlist-modify-public";
+const SCOPES: &str = "user-read-playback-state user-modify-playback-state playlist-read-private playlist-read-collaborative user-library-read user-library-modify playlist-modify-private playlist-modify-public user-read-recently-played";
 const POLL_EVERY: Duration = Duration::from_millis(1800);
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -58,16 +58,42 @@ pub struct SpotifyState {
     pub playlists_loaded: bool,
     /// The saved link predates the playlist/library permissions: Connect again to grant them.
     pub scope_missing: bool,
-    /// Up-next list (fetched while the drawer shows it) and whether that view is open.
+    /// What the drawer shows; its lists are fetched while they are open.
+    pub view: SpView,
     pub queue: Vec<QueueItem>,
     pub queue_loaded: bool,
-    pub view_queue: bool,
+    pub recent: Vec<QueueItem>,
+    pub recent_loaded: bool,
+    /// The saved link predates the "recently played" permission.
+    pub recent_denied: bool,
+    pub devices: Vec<Device>,
+    pub devices_loaded: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SpView {
+    #[default]
+    Playlists,
+    Queue,
+    Recent,
+    Devices,
+}
+
+/// Something Spotify can play on.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    /// "Computer", "Smartphone", "Speaker"...
+    pub kind: String,
+    pub active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct QueueItem {
     pub title: String,
     pub artist: String,
+    pub uri: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -150,6 +176,11 @@ enum Cmd {
     Play(String),
     Playlists,
     Queue,
+    Recent,
+    Devices,
+    /// Play one track (uri) / move playback to a device (id).
+    PlayTrack(String),
+    UseDevice(String),
     /// Add a track id to a playlist id.
     AddTo(String, String),
     /// Search and play the best match / add it to the queue / move playback to a device.
@@ -503,20 +534,52 @@ fn parse_playlists(body: &str) -> Vec<Playlist> {
         .collect()
 }
 
+fn parse_track(it: &JsonVal) -> Option<QueueItem> {
+    let title = jget(it, "name")?.as_str()?.to_string();
+    let artist = match jget(it, "artists") {
+        Some(JsonVal::Arr(a)) => a.first().and_then(|x| jget(x, "name")).and_then(JsonVal::as_str).unwrap_or("").to_string(),
+        _ => String::new(),
+    };
+    // It goes into a JSON body later: only take what looks like a Spotify uri.
+    let uri = jget(it, "uri").and_then(JsonVal::as_str).unwrap_or("");
+    let uri = if uri.bytes().all(|b| b.is_ascii_alphanumeric() || b == b':') { uri } else { "" };
+    Some(QueueItem { title, artist, uri: uri.to_string() })
+}
+
 /// Up-next tracks from a `/v1/me/player/queue` body.
 fn parse_queue(body: &str) -> Vec<QueueItem> {
     let Ok(v) = json_mini::parse(body) else { return Vec::new() };
     let Some(JsonVal::Arr(items)) = jget(&v, "queue") else { return Vec::new() };
+    items.iter().filter_map(parse_track).collect()
+}
+
+/// Tracks from `/v1/me/player/recently-played`, newest first, each once.
+fn parse_recent(body: &str) -> Vec<QueueItem> {
+    let Ok(v) = json_mini::parse(body) else { return Vec::new() };
+    let Some(JsonVal::Arr(items)) = jget(&v, "items") else { return Vec::new() };
+    let mut out: Vec<QueueItem> = Vec::new();
+    for t in items.iter().filter_map(|i| parse_track(jget(i, "track")?)) {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Devices from `/v1/me/player/devices` that accept commands.
+fn parse_devices(body: &str) -> Vec<Device> {
+    let Ok(v) = json_mini::parse(body) else { return Vec::new() };
+    let Some(JsonVal::Arr(items)) = jget(&v, "devices") else { return Vec::new() };
+    let text = |d: &JsonVal, k: &str| jget(d, k).and_then(JsonVal::as_str).unwrap_or("").to_string();
     items
         .iter()
-        .filter_map(|it| {
-            let title = jget(it, "name")?.as_str()?.to_string();
-            let artist = match jget(it, "artists") {
-                Some(JsonVal::Arr(a)) => a.first().and_then(|x| jget(x, "name")).and_then(JsonVal::as_str).unwrap_or("").to_string(),
-                _ => String::new(),
-            };
-            Some(QueueItem { title, artist })
+        .map(|d| Device {
+            id: text(d, "id"),
+            name: text(d, "name"),
+            kind: text(d, "type"),
+            active: jget(d, "is_active").and_then(JsonVal::as_bool).unwrap_or(false),
         })
+        .filter(|d| !d.id.is_empty() && d.id.bytes().all(|b| b.is_ascii_alphanumeric()))
         .collect()
 }
 
@@ -624,14 +687,29 @@ impl SpotifyController {
         let _ = self.tx.send(Cmd::Like(id, to));
     }
 
-    /// Switches the drawer between playlists and the up-next list.
-    pub fn set_view_queue(&self, on: bool) {
+    /// Switches what the drawer lists.
+    pub fn set_view(&self, view: SpView) {
         if let Ok(mut g) = self.state.lock() {
-            g.view_queue = on;
+            g.view = view;
         }
-        if on {
-            let _ = self.tx.send(Cmd::Queue);
+        let _ = self.tx.send(match view {
+            SpView::Playlists => return,
+            SpView::Queue => Cmd::Queue,
+            SpView::Recent => Cmd::Recent,
+            SpView::Devices => Cmd::Devices,
+        });
+    }
+
+    pub fn play_track(&self, uri: &str) {
+        let _ = self.tx.send(Cmd::PlayTrack(uri.to_string()));
+    }
+
+    /// Moves playback to device `id`; the list shows it as active straight away.
+    pub fn use_device(&self, id: &str) {
+        if let Ok(mut g) = self.state.lock() {
+            g.devices.iter_mut().for_each(|d| d.active = d.id == id);
         }
+        let _ = self.tx.send(Cmd::UseDevice(id.to_string()));
     }
 
     /// Adds the playing track to playlist `id`. Returns false when nothing is playing.
@@ -730,6 +808,14 @@ fn set_status(st: &Mutex<SpotifyState>, s: SpStatus) {
 
 /// One-off player commands. A 401 expires the token so the loop refreshes it; 403 on the
 /// playlist/library calls means the saved link lacks those permissions.
+fn put_json(access: &str, path: &str, body: &str) -> Api {
+    match winhttp_api_body("api.spotify.com", path, "PUT", access, body) {
+        Ok((401, _)) => Api::Unauthorized,
+        Ok((s, b)) => Api::Ok(s, b),
+        Err(e) => Api::Failed(e),
+    }
+}
+
 fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option<Token>) {
     let c_kind = u8::from(matches!(c, Cmd::SearchQueue(_)));
     let r = match c {
@@ -756,12 +842,7 @@ fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option
             }
         }
         Cmd::Play(id) => {
-            let body = format!("{{\"context_uri\":\"spotify:playlist:{id}\"}}");
-            match winhttp_api_body("api.spotify.com", "/v1/me/player/play", "PUT", access, &body) {
-                Ok((401, _)) => Api::Unauthorized,
-                Ok((s, b)) => Api::Ok(s, b),
-                Err(e) => Api::Failed(e),
-            }
+            put_json(access, "/v1/me/player/play", &format!("{{\"context_uri\":\"spotify:playlist:{id}\"}}"))
         }
         Cmd::SearchPlay(q) | Cmd::SearchQueue(q) => {
             let queue = matches!(c_kind, 1);
@@ -769,14 +850,7 @@ fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option
             match &r {
                 Api::Ok(200, b) => match parse_search_uri(b) {
                     Some(uri) if queue => call(access, "POST", &format!("/v1/me/player/queue?uri={}", url_encode(&uri))),
-                    Some(uri) => {
-                        let body = format!("{{\"uris\":[\"{uri}\"]}}");
-                        match winhttp_api_body("api.spotify.com", "/v1/me/player/play", "PUT", access, &body) {
-                            Ok((401, _)) => Api::Unauthorized,
-                            Ok((s, b)) => Api::Ok(s, b),
-                            Err(e) => Api::Failed(e),
-                        }
-                    }
+                    Some(uri) => put_json(access, "/v1/me/player/play", &format!("{{\"uris\":[\"{uri}\"]}}")),
                     None => r,
                 },
                 _ => r,
@@ -786,18 +860,36 @@ fn run_action(access: &str, c: Cmd, st: &Mutex<SpotifyState>, token: &mut Option
             let r = call(access, "GET", "/v1/me/player/devices");
             match &r {
                 Api::Ok(200, b) => match find_device(b, &name) {
-                    Some(id) => {
-                        let body = format!("{{\"device_ids\":[\"{id}\"],\"play\":true}}");
-                        match winhttp_api_body("api.spotify.com", "/v1/me/player", "PUT", access, &body) {
-                            Ok((401, _)) => Api::Unauthorized,
-                            Ok((s, b)) => Api::Ok(s, b),
-                            Err(e) => Api::Failed(e),
-                        }
-                    }
+                    Some(id) => put_json(access, "/v1/me/player", &format!("{{\"device_ids\":[\"{id}\"],\"play\":true}}")),
                     None => r,
                 },
                 _ => r,
             }
+        }
+        Cmd::PlayTrack(uri) => put_json(access, "/v1/me/player/play", &format!("{{\"uris\":[\"{uri}\"]}}")),
+        Cmd::UseDevice(id) => put_json(access, "/v1/me/player", &format!("{{\"device_ids\":[\"{id}\"],\"play\":true}}")),
+        Cmd::Devices => {
+            let r = call(access, "GET", "/v1/me/player/devices");
+            if let (Api::Ok(200, b), Ok(mut g)) = (&r, st.lock()) {
+                g.devices = parse_devices(b);
+                g.devices_loaded = true;
+            }
+            r
+        }
+        Cmd::Recent => {
+            let r = call(access, "GET", "/v1/me/player/recently-played?limit=30");
+            if let (Api::Ok(s, b), Ok(mut g)) = (&r, st.lock()) {
+                g.recent_denied = *s == 403;
+                g.recent_loaded = true;
+                if *s == 200 {
+                    g.recent = parse_recent(b);
+                }
+            }
+            // An older link only lacks this one permission; the playlists still work.
+            if matches!(r, Api::Ok(403, _)) {
+                return;
+            }
+            r
         }
         Cmd::Queue => {
             let r = call(access, "GET", "/v1/me/player/queue");
@@ -862,7 +954,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
     while !stop.load(Ordering::Relaxed) {
         match rx.recv_timeout(Duration::from_millis(120)) {
             Ok(Cmd::Volume(v)) => pending = Some(v),
-            Ok(c @ (Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::Queue | Cmd::AddTo(..) | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_))) => actions.push(c),
+            Ok(c @ (Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::Queue | Cmd::Recent | Cmd::Devices | Cmd::PlayTrack(_) | Cmd::UseDevice(_) | Cmd::AddTo(..) | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_))) => actions.push(c),
             Ok(Cmd::Disconnect) => {
                 let _ = fs::remove_file(token_path());
                 let _ = fs::remove_file(id_path());
@@ -887,7 +979,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
         while let Ok(c) = rx.try_recv() {
             match c {
                 Cmd::Volume(v) => pending = Some(v),
-                Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::Queue | Cmd::AddTo(..) | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_) => actions.push(c),
+                Cmd::Shuffle(_) | Cmd::Repeat(_) | Cmd::Like(..) | Cmd::Play(_) | Cmd::Playlists | Cmd::Queue | Cmd::Recent | Cmd::Devices | Cmd::PlayTrack(_) | Cmd::UseDevice(_) | Cmd::AddTo(..) | Cmd::SearchPlay(_) | Cmd::SearchQueue(_) | Cmd::Transfer(_) => actions.push(c),
                 _ => {}
             }
         }
@@ -969,8 +1061,10 @@ fn worker(rx: std::sync::mpsc::Receiver<Cmd>, st: Arc<Mutex<SpotifyState>>, stop
                         if id != g.track_id {
                             g.track_id = id;
                             g.liked = None;
-                            if g.view_queue {
-                                actions.push(Cmd::Queue);
+                            match g.view {
+                                SpView::Queue => actions.push(Cmd::Queue),
+                                SpView::Recent => actions.push(Cmd::Recent),
+                                _ => {}
                             }
                         }
                     }
@@ -1028,6 +1122,16 @@ mod tests {
         assert_eq!((q[0].title.as_str(), q[0].artist.as_str()), ("A", "Z"));
         assert_eq!(q[1].artist, "");
         assert!(parse_queue("nope").is_empty());
+    }
+
+    #[test]
+    fn recent_and_devices_parse() {
+        let t = |n: &str, u: &str| format!(r#"{{"track":{{"name":"{n}","uri":"{u}","artists":[{{"name":"Z"}}]}}}}"#);
+        let b = format!(r#"{{"items":[{},{},{}]}}"#, t("A", "spotify:track:1"), t("B", "x\\\"y"), t("A", "spotify:track:1"));
+        let r = parse_recent(&b);
+        assert_eq!(r.iter().map(|q| (q.title.as_str(), q.uri.as_str())).collect::<Vec<_>>(), [("A", "spotify:track:1"), ("B", "")]);
+        let d = parse_devices(r#"{"devices":[{"id":"ab1","name":"TV","type":"TV","is_active":true},{"id":null,"name":"x"}]}"#);
+        assert_eq!(d, [Device { id: "ab1".into(), name: "TV".into(), kind: "TV".into(), active: true }]);
     }
 
     #[test]

@@ -465,7 +465,28 @@ pub(super) fn settings_music_focus(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, 
         b.w,
         &[("Default lyric sync", "Shift for songs without their own offset", Knob::LyricOffset)],
     );
-    let y = b.y + 22.0 + h + 20.0;
+    let h1 = toggle_card(
+        d2d,
+        hits,
+        b.x,
+        b.y + 22.0 + h + 10.0,
+        b.w,
+        &[
+            (
+                "Translate lyrics",
+                "In your interface language, under each line. Sends the lyrics to mymemory.translated.net",
+                cfg.on(Flag::TranslateLyrics),
+                UiAction::ToggleFlag(Flag::TranslateLyrics),
+            ),
+            (
+                "Bars follow the sound",
+                "The music bars move with what the PC is playing. Nothing is recorded",
+                cfg.on(Flag::LiveSpectrum),
+                UiAction::ToggleFlag(Flag::LiveSpectrum),
+            ),
+        ],
+    );
+    let y = b.y + 22.0 + h + 10.0 + h1 + 20.0;
     section_label(d2d, b.x, y, b.w, "WATER");
     let h2 = stepper_card(
         d2d,
@@ -996,6 +1017,14 @@ pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, data: &She
             cfg.pick(Pick::Opacity) as usize,
             &|i| UiAction::SetPick(Pick::Opacity, i as u8),
         ),
+        (
+            "Drawing",
+            "The graphics card costs ~100 MB of memory",
+            230.0,
+            &["Low memory", "Graphics card"],
+            cfg.pick(Pick::Renderer) as usize,
+            &|i| UiAction::SetPick(Pick::Renderer, i as u8),
+        ),
         ("Island size", "Scales the whole island", 230.0, &["Compact", "Regular", "Large"], cfg.ui_size.min(2) as usize, &|i| UiAction::SetUiSize(i as u8)),
         ("Corner roundness", "How rounded the island's corners are", 230.0, &["Sharp", "Default", "Round"], cfg.roundness.min(2) as usize, &|i| UiAction::SetRoundness(i as u8)),
         ("Position", "Where the island sits along the top edge", 230.0, &["Centre", "Left", "Right"], cfg.h_position.min(2) as usize, &|i| UiAction::SetHPosition(i as u8)),
@@ -1525,6 +1554,9 @@ pub(super) fn settings_about(
     button(d2d, hits, Rect::new(b.x + b.w - 112.0, y3 - 6.0, 112.0, 26.0), "All versions", Btn::Secondary, UiAction::OpenChangelog);
     let notes = crate::modules::updater::latest_notes();
     let nr = text_card(d2d, b.x, y3 + 26.0, b.w, &notes, TEXT_SECONDARY);
+    let net: Vec<&str> = data.live.net.iter().map(String::as_str).collect();
+    section_label(d2d, b.x, nr + 18.0, b.w, "NETWORK USE SINCE START");
+    let nr = text_card(d2d, b.x, nr + 40.0, b.w, &net, TEXT_SECONDARY);
     if !data.live.log_tail.is_empty() {
         let y4 = nr + 18.0;
         section_label(d2d, b.x, y4, b.w, "RECENT LOG");

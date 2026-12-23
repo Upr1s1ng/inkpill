@@ -37,12 +37,14 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 
 - **Collapsed island** shows what matters: the song title or the **current lyric line** (the island resizes to fit each line, in sync with the slide), timer countdowns, clock, battery, privacy dots when a mic or camera is in use.
 - **Your own lyrics**: drop an `Artist - Title.lrc` file into `%LOCALAPPDATA%\Islet\lyrics` and it overrides every online source for that song.
-- **Live lyrics** are fetched from [lrclib](https://lrclib.net) with fallbacks (fuzzy matching, then NetEase Music) and cached locally. Lyrics are opt-in (button on the Music tab) and the choice is remembered. A karaoke edge lights each word as it's sung.
+- **Live lyrics** are fetched from [lrclib](https://lrclib.net) with fallbacks (fuzzy matching, then NetEase Music) and cached locally. Lyrics are opt-in (button on the Music tab) and the choice is remembered. A karaoke edge lights each word as it's sung. *Full screen* fills the display with them, and *Translate lyrics* (Settings > Music & Focus) adds your language under each line.
 - **Peeks and HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, audio device switched, finished downloads (with *Open*), copied screenshots (with *Save*), USB / Bluetooth / Wi-Fi / VPN changes, water and task reminders.
 - **Notifications (opt-in):** Windows notifications on the island, with *Open* and per-app mute.
 - **Live activities:** call timer for meeting apps, browser downloads, and progress sent by your own scripts. Alerts queue up; swipe up or right-click to dismiss.
 - **Keyboard and Narrator:** Tab, arrows, Enter and Esc work in the open island and in Settings; Narrator reads alerts.
 - **Tabs:** Home (weather and system cards, in the order you pick; search, now playing, week strip, gauges, quick launch), Music, Tasks (natural times like `Gym 7pm`), Focus (Pomodoro, timer, stopwatch with laps), Water, Shelf & Clipboard (drag files in and out), Controls, Settings.
+- **Shelf & clipboard:** picture previews, missing files marked, pinned clipboard entries that survive a restart, copied pictures.
+- **Light on memory:** the island is drawn by the processor, which keeps about 100 MB of graphics driver out of memory. **Appearance > Drawing** switches to the graphics card, which uses less processor time while the island is open.
 - **Gaming-safe:** hides over fullscreen apps, never steals focus, clicks outside the island pass through. Optional exclusion from screen capture (OBS, Zoom, Teams).
 
 <details>
@@ -64,6 +66,8 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 | `weather colombo` | current weather for the city you type (Open-Meteo; only the city name is sent) |
 | `set accent #ff8800`, `set city colombo` | custom accent colour, city for the Home weather card (`set city off` removes it) |
 | `open notepad`, `open github.com` | launches a pinned app, alias, site or path |
+| `snip`, `pick` | screenshot, or the colour under the pointer (Enter, then click) |
+| `tr good night to german` | translation (Enter translates and copies it) |
 | `? anything` | forces a web search |
 
 </details>
@@ -240,6 +244,7 @@ Islet has no telemetry and no account. It makes these requests, only when the fe
 | Feature | Host | What is sent |
 | --- | --- | --- |
 | Lyrics | `lrclib.net`, `music.163.com` | track title, artist, album, duration |
+| Translation (`tr <text>`, or *Translate lyrics*, off by default) | `api.mymemory.translated.net` | the text to translate |
 | Update check | `api.github.com`, `github.com` | nothing but the request itself (latest release of this repo) |
 | Currency conversion | `api.frankfurter.dev` | the currency codes you typed |
 | Weather (`weather <city>`, or the Home weather card once you set a city) | `open-meteo.com` | the city you typed |

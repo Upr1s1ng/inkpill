@@ -435,7 +435,7 @@ pub(super) fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect,
 }
 
 thread_local! {
-    static AVATAR_BMPS: std::cell::RefCell<std::collections::HashMap<String, (u32, ID2D1Bitmap)>> = Default::default();
+    pub(super) static AVATAR_BMPS: std::cell::RefCell<std::collections::HashMap<String, (u32, ID2D1Bitmap)>> = Default::default();
 }
 
 /// Device bitmap of a voice user's avatar (None while it is still downloading).

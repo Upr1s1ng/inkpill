@@ -16,8 +16,12 @@
 ## A module
 Modules live in `src/modules/`. Keep them free of window state: expose pure functions (tested) plus, if needed, a worker thread that posts a message to the window. Add a config field in `src/config.rs` (field, default, load, save, `summary`) and a Settings row in the matching page of `src/ui/shell/settings.rs`.
 
+A one-off background job (a translation, a picked colour) does not need its own message: add a `JobDone` variant in `src/modules/jobs.rs`, call `jobs::finish` from the thread and handle it in `on_jobs`.
+
+Network requests go through `lyrics::winhttp_*`, which also counts them for Settings > About. A new host needs a row in `PRIVACY.md` and `README.md`.
+
 ## Checklist
-`cargo test`, `cargo clippy`, snapshot looked at, version bumped in `Cargo.toml`, `app.manifest`, `msix/AppxManifest.xml`.
+`cargo test`, `cargo clippy`, snapshot looked at (`ISLET_SNAP_DPI=96` or `192` renders at another display scale), version bumped in `Cargo.toml`, `app.manifest`, `msix/AppxManifest.xml`.
 
 ## Adding a translation
 

@@ -1,6 +1,6 @@
 [package]
 name = "islet"
-version = "0.1.79"
+version = "0.1.80"
 edition = "2021"
 description = "Lightweight native Windows 10/11 Dynamic Island notch in Pure Rust + Direct2D (built with AI assistance)"
 repository = "https://github.com/Upr1s1ng/islet"
@@ -85,3 +85,11 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+# Debug info for the huge `windows` crate made target-dev grow to several GB.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false

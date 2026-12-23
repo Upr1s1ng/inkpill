@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -26,6 +28,34 @@ jobs:
           $size = (Get-Item target/release/islet.exe).Length
           Write-Host "islet.exe: $size bytes"
           if ($size -gt 3MB) { throw "islet.exe is over the 3 MB budget" }
+      - name: Render every state at three display scales
+        shell: pwsh
+        run: |
+          pip install pillow
+          foreach ($dpi in 96, 144, 192) {
+            $env:ISLET_SNAP_DPI = $dpi
+            Start-Process target/release/islet.exe -ArgumentList "--snapshot", "snaps/$dpi" -Wait
+          }
+          python assets/snapshot_check.py snaps/96 snaps/144 snaps/192
+      # Pictures differ on purpose when the UI changes, so this reports instead of failing.
+      - name: Compare with the target branch
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          git fetch --depth 1 origin ${{ github.base_ref }}
+          git worktree add ../base FETCH_HEAD
+          Push-Location ../base
+          cargo build --release --target-dir ../base-target
+          $env:ISLET_SNAP_DPI = 144
+          Start-Process ../base-target/release/islet.exe -ArgumentList "--snapshot", "snaps" -Wait
+          Pop-Location
+          python assets/snapshot_check.py --compare ../base/snaps snaps/144 --out snap-diff
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: changed-screens
+          path: snap-diff
+          if-no-files-found: ignore
 
   arm64:
     runs-on: windows-latest
@@ -37,14 +67,9 @@ jobs:
       - name: Type-check for Windows on ARM
         run: cargo check --target aarch64-pc-windows-msvc
 
-  audit:
+  dependencies:
     runs-on: ubuntu-latest
-    continue-on-error: true
-    permissions:
-      contents: read
-      checks: write
     steps:
       - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Advisories, licences and sources (deny.toml)
+        uses: EmbarkStudios/cargo-deny-action@v2

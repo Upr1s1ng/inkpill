@@ -227,6 +227,55 @@ mod fuzz_smoke {
             let _ = crate::modules::updater::is_newer(s, "0.1.0");
         }
     }
+
+    /// Damaged versions of real input: cut, doubled, spliced and with odd characters put in.
+    #[test]
+    fn damaged_input_never_panics() {
+        let seeds = [
+            "[00:12.00]<00:12.00>Hello <00:12.60>there\n[offset:+250]\n[01:02.3][01:05.10]la la",
+            r#"{"tracks":{"items":[{"name":"A","uri":"spotify:track:1","artists":[{"name":"\u00e9\ud83d\ude00"}]}]},"n":[1,-2.5e3,null,true]}"#,
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART;TZID=Europe/Paris:20261224T090000\r\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=5\r\nSUMMARY:Stand-up\r\nEND:VEVENT\r\nEND:VCALENDAR",
+            "Gym every mon 7am", "20 usd to eur", "t 1h30m tea", "date +30d", "roll 2d6", "tr good night to german", "#ff8800 :fire 255 to hex",
+            "progress 42% Rendering", "notify Title | Body", "こんにちは ラララ 안녕하세요", "v1.20.3-beta.1",
+        ];
+        let odd = ['\0', '"', '\\', '<', '>', '[', ']', '{', ':', '-', '9', ' ', '\n', 'é', '日', '😀', '\u{301}', '٣'];
+        let mut n = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |max: usize| {
+            n ^= n << 13;
+            n ^= n >> 7;
+            n ^= n << 17;
+            (n % max.max(1) as u64) as usize
+        };
+        for round in 0..6000 {
+            let mut c: Vec<char> = seeds[round % seeds.len()].chars().collect();
+            for _ in 0..1 + next(4) {
+                let (a, b) = (next(c.len()), next(c.len()));
+                let (a, b) = (a.min(b), a.max(b));
+                match next(4) {
+                    0 => c.truncate(b),
+                    1 => c.insert(a, odd[next(odd.len())]),
+                    2 => drop(c.drain(a..b)),
+                    _ => {
+                        let part = c[a..b].to_vec();
+                        c.extend(part);
+                    }
+                }
+            }
+            let s: String = c.into_iter().collect();
+            let _ = crate::json_mini::parse(&s);
+            let _ = crate::modules::command::eval(&s);
+            let _ = crate::modules::command::parse(&s, &[]);
+            let _ = crate::modules::cmdtools::parse(&s);
+            let _ = crate::modules::lyrics::parse_lrc(&s);
+            let _ = crate::modules::tasks::parse_due(&s);
+            let _ = crate::modules::agenda::parse_ics_at(&s, 0, 1_798_000_000);
+            let _ = crate::modules::romanize::romanize(&s);
+            let _ = crate::modules::live::parse_line(&s);
+            let _ = crate::modules::translate::parse_request(&s);
+            let _ = crate::modules::updater::is_newer(&s, "0.1.0");
+            let _ = crate::modules::screenshot::parse_dib(s.as_bytes());
+        }
+    }
 }
 
 /// Text block for the "Copy debug info" button. Contains no tokens, paths or account data.

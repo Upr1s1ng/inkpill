@@ -197,14 +197,17 @@ pub enum Pick {
     Font,
     /// Island background: 0 solid, 1 slightly see-through, 2 more.
     Opacity,
+    /// Who draws: 0 = the processor (little memory), 1 = the graphics card.
+    Renderer,
 }
 
 impl Pick {
     /// (pick, config key, number of choices); the default is always 0.
-    pub const ALL: [(Pick, &'static str, u8); 3] = [
+    pub const ALL: [(Pick, &'static str, u8); 4] = [
         (Pick::Monitor, "monitor", 4),
         (Pick::Font, "font", 4),
         (Pick::Opacity, "opacity", 3),
+        (Pick::Renderer, "renderer", 2),
     ];
 }
 
@@ -339,6 +342,9 @@ impl AppConfig {
         crate::i18n::set_lang(self.language);
         crate::state::FONT.store(self.pick(Pick::Font), Relaxed);
         crate::state::OPACITY.store(self.pick(Pick::Opacity), Relaxed);
+        crate::os::d2d::USE_GPU.store(self.pick(Pick::Renderer) == 1, Relaxed);
+        crate::modules::spectrum::ENABLED.store(self.on(Flag::LiveSpectrum), Relaxed);
+        crate::modules::translate::set_lyrics(self.on(Flag::TranslateLyrics), self.language);
         crate::modules::romanize::ROMANIZE.store(self.romanize_lyrics, Relaxed);
         crate::state::ROUNDNESS.store(self.roundness, Relaxed);
         crate::state::LIGHT_THEME.store(
@@ -410,7 +416,7 @@ impl AppConfig {
                 self.bottle_size_ml = d.bottle_size_ml;
                 self.pomodoro_focus_mins = d.pomodoro_focus_mins;
                 self.pomodoro_short_break_mins = d.pomodoro_short_break_mins;
-                &[]
+                &[Flag::LiveSpectrum, Flag::TranslateLyrics]
             }
             _ => &[],
         };

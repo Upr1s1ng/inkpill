@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -35,7 +34,7 @@ fn fmt_size(bytes: u64) -> String {
 }
 
 impl FileShelf {
-    /// Restores the shelf from disk, dropping entries whose files no longer exist.
+    /// Restores the shelf from disk. Files that are gone (or on an unplugged drive) stay, marked.
     pub fn load() -> Self {
         let mut me = Self::default();
         if let Ok(raw) = fs::read_to_string(app_data_dir().join("shelf.json")) {
@@ -44,7 +43,7 @@ impl FileShelf {
                     .iter()
                     .filter_map(|v| v.as_str().map(str::to_string))
                     .collect();
-                me.add_paths_inner(&paths);
+                me.add_paths_inner(&paths, true);
             }
         }
         me
@@ -53,7 +52,6 @@ impl FileShelf {
     fn save(&self) {
         let arr = JsonVal::Arr(self.items.iter().map(|i| JsonVal::Str(i.path.clone())).collect());
         let _ = crate::util::write_atomic(app_data_dir().join("shelf.json"), json_mini::to_string_pretty(&arr));
-        let _ = BTreeMap::<String, JsonVal>::new();
     }
 
     /// Opens Explorer with the item selected.
@@ -72,7 +70,7 @@ impl FileShelf {
     }
 
     pub fn add_paths(&mut self, paths: &[String]) -> usize {
-        let n = self.add_paths_inner(paths);
+        let n = self.add_paths_inner(paths, false);
         if n > 0 {
             self.save();
         }
@@ -80,11 +78,11 @@ impl FileShelf {
     }
 
     /// Stores file path references only (never copies files into RAM or temp folders).
-    fn add_paths_inner(&mut self, paths: &[String]) -> usize {
+    fn add_paths_inner(&mut self, paths: &[String], keep_missing: bool) -> usize {
         let mut added = 0;
         for raw in paths {
             let p = Path::new(raw);
-            if !p.exists() {
+            if !keep_missing && !p.exists() {
                 continue;
             }
             if self
