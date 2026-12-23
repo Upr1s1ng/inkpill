@@ -18,14 +18,14 @@ jobs:
         with:
           components: clippy
       - name: Tests
-        run: cargo test
+        run: cargo test --target x86_64-pc-windows-msvc
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings
       - name: Release build and size budget
         shell: pwsh
         run: |
-          cargo build --release
-          $size = (Get-Item target/release/islet.exe).Length
+          cargo build --release --target x86_64-pc-windows-msvc
+          $size = (Get-Item target/x86_64-pc-windows-msvc/release/islet.exe).Length
           Write-Host "islet.exe: $size bytes"
           if ($size -gt 3MB) { throw "islet.exe is over the 3 MB budget" }
       - name: Render every state at three display scales
@@ -34,7 +34,7 @@ jobs:
           pip install pillow
           foreach ($dpi in 96, 144, 192) {
             $env:ISLET_SNAP_DPI = $dpi
-            Start-Process target/release/islet.exe -ArgumentList "--snapshot", "snaps/$dpi" -Wait
+            Start-Process target/x86_64-pc-windows-msvc/release/islet.exe -ArgumentList "--snapshot", "snaps/$dpi" -Wait
           }
           python assets/snapshot_check.py snaps/96 snaps/144 snaps/192
       # Pictures differ on purpose when the UI changes, so this reports instead of failing.
@@ -45,9 +45,9 @@ jobs:
           git fetch --depth 1 origin ${{ github.base_ref }}
           git worktree add ../base FETCH_HEAD
           Push-Location ../base
-          cargo build --release --target-dir ../base-target
+          cargo build --release --target x86_64-pc-windows-msvc --target-dir ../base-target
           $env:ISLET_SNAP_DPI = 144
-          Start-Process ../base-target/release/islet.exe -ArgumentList "--snapshot", "snaps" -Wait
+          Start-Process ../base-target/x86_64-pc-windows-msvc/release/islet.exe -ArgumentList "--snapshot", "snaps" -Wait
           Pop-Location
           python assets/snapshot_check.py --compare ../base/snaps snaps/144 --out snap-diff
       - uses: actions/upload-artifact@v4

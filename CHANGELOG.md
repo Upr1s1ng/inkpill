@@ -4,7 +4,7 @@ Newest first. The latest section is shown in Settings > About.
 
 ## 0.1.80
 
-- Uses about 100 MB less memory (Appearance > Drawing switches back to the graphics card)
+- Uses about 100 MB less memory, but more processor time while open (Appearance > Drawing switches back to the graphics card)
 - Full-screen lyrics, optional translation under each line, word timing when the lyrics have it
 - The music bars can follow the real sound (Music & Focus)
 - Spotify drawer: recently played songs, and a device picker
