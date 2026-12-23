@@ -1,10 +1,13 @@
 ---
 import { Image } from 'astro:assets';
-import { shots } from '../lib/shots';
+import { shots, frame } from '../lib/shots';
 interface Props { name: string; alt: string; eager?: boolean; sizes?: string }
-const { name, alt, eager = false, sizes = '(max-width: 999px) 90vw, 720px' } = Astro.props;
+const { name, alt, eager = false, sizes = '(max-width: 1000px) 94vw, 62vw' } = Astro.props;
 const img = shots[name];
 if (!img) throw new Error(`No screenshot called ${name}`);
-const widths = [...new Set([480, 760, img.width].filter((w) => w <= img.width))];
+const { whole, style } = frame(name);
+const widths = [...new Set([480, 760, img.width].filter((x) => x <= img.width))];
 ---
-<Image src={img} alt={alt} widths={widths} sizes={img.width < 760 ? `(max-width: ${img.width}px) 90vw, ${img.width}px` : sizes} format="webp" quality={82} class="shot" loading={eager ? 'eager' : 'lazy'} />
+<div class:list={['shot', whole ? 'win' : 'cut hang']} style={style}><div class={whole ? undefined : 'in'}>
+  <Image src={img} alt={alt} widths={widths} sizes={sizes} format="webp" quality={86} loading={eager ? 'eager' : 'lazy'} />
+</div></div>

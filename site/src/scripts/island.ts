@@ -1,45 +1,36 @@
-const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
-const $$ = (s: string) => [...document.querySelectorAll<HTMLElement>(s)];
+import { clockText } from './command';
 
-const isle = $('#isle');
-const sea = $('#sea');
+const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+const $$ = <T extends Element = HTMLElement>(s: string) => [...document.querySelectorAll<T>(s)];
+
+export const isle = $('#isle');
+export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const demo = isle.hasAttribute('data-demo');
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const LOOP = ['play', 'lyrics', 'volume', 'timer', 'alert'];
-const LINES = ['All the windows glowing gold', "Every light's a story waiting", "Every street a road we've known"];
-/** Closed width, open width, open height, accent. */
-const SHAPE: Record<string, [number, number, number, string]> = {
-  idle: [104, 104, 44, '#fff'],
-  toast: [200, 200, 44, '#30e8a0'],
-  play: [290, 340, 154, '#ff7d9c'],
-  lyrics: [380, 400, 86, '#ff7d9c'],
-  volume: [310, 350, 86, '#4dabff'],
-  timer: [210, 330, 86, '#ffc42e'],
-  alert: [320, 400, 104, '#30e8a0'],
-};
+const panels = Object.fromEntries($$('.st').map((p) => [p.dataset.s!, p]));
+const SHUT = 42;
 
-let state = 'idle';
+/** What the closed island shows when nothing is interrupting it. */
+let resting = 'idle';
+let over = ''; // a peek or the volume, for a moment
 let open = false;
-let playing = true;
-let touched = 0;
+let shown = 'idle';
 
 // The app's own spring (src/state.rs): stiffness 380, damping 30.
-const w = { v: 104, t: 104, s: 0 };
-const h = { v: 44, t: 44, s: 0 };
+const w = { v: 96, t: 96, s: 0 };
+const h = { v: SHUT, t: SHUT, s: 0 };
 const step = (x: typeof w, dt: number) => {
   for (let r = dt; r > 0; r -= 0.004) {
     const d = Math.min(r, 0.004);
     x.s += (380 * (x.t - x.v) - 30 * x.s) * d;
     x.v += x.s * d;
   }
-  return Math.abs(x.t - x.v) > 0.1 || Math.abs(x.s) > 0.2;
+  if (Math.abs(x.t - x.v) > 0.1 || Math.abs(x.s) > 0.2) return true;
+  x.v = x.t;
+  return false;
 };
 const paint = () => {
-  for (const e of [isle, sea]) {
-    if (!e) continue;
-    e.style.width = `${w.v}px`;
-    e.style.height = `${h.v}px`;
-  }
+  isle.style.width = `${w.v}px`;
+  isle.style.height = `${h.v}px`;
 };
 let raf = 0;
 let last = 0;
@@ -48,18 +39,13 @@ const tick = (now: number) => {
   last = now;
   const a = step(w, dt);
   const b = step(h, dt);
-  if (!a) w.v = w.t;
-  if (!b) h.v = h.t;
   paint();
   raf = a || b ? requestAnimationFrame(tick) : 0;
 };
-const fit = () => {
-  const [shut, wide, tall] = SHAPE[state];
-  let width = open ? wide : shut;
-  if (state === 'lyrics') width = Math.max($('#ly').offsetWidth + 128, open ? wide : 0);
-  if (state === 'toast') width = $('#toast').scrollWidth + 60;
-  w.t = Math.min(innerWidth - 40, width);
-  h.t = open ? tall : 44;
+export function fit() {
+  const box = panels[shown].firstElementChild as HTMLElement;
+  w.t = Math.min(innerWidth - 36, Math.max(96, box.offsetWidth));
+  h.t = Math.max(SHUT, box.offsetHeight);
   if (calm.matches) {
     w.v = w.t;
     h.v = h.t;
@@ -68,119 +54,102 @@ const fit = () => {
     last = performance.now();
     raf = requestAnimationFrame(tick);
   }
-};
-
-const panels = $$('.st');
-const places = $$('.places button');
-function show(s: string, byUser = false) {
-  state = s;
-  if (byUser) touched = Date.now();
-  for (const p of panels) {
-    p.classList.toggle('on', p.dataset.s === s);
-    // The toast keeps its live region reachable for screen readers.
-    if (p.dataset.s !== 'toast') p.inert = p.dataset.s !== s;
+}
+function render() {
+  const s = over || (open ? (resting === 'timer' ? 'timers' : 'panel') : resting);
+  if (s !== shown) {
+    shown = s;
+    for (const [k, p] of Object.entries(panels)) {
+      p.classList.toggle('on', k === s);
+      if (k !== 'peek' && k !== 'idle') p.inert = k !== s;
+    }
   }
-  isle.style.setProperty('--ac', SHAPE[s][3]);
-  for (const b of places) b.setAttribute('aria-pressed', String(b.dataset.s === s));
   fit();
 }
-function setOpen(o: boolean) {
-  open = o && state !== 'idle' && state !== 'toast';
-  isle.classList.toggle('open', open);
-  fit();
+export const rest = (s: string) => {
+  resting = s;
+  render();
+};
+export function setOpen(o: boolean) {
+  if (o === open || (o && resting === 'idle')) return;
+  open = o;
+  if (o) over = '';
+  render();
 }
 
 let back = 0;
-let before = 'idle';
-/** A short message on the island, as the app does for alerts. */
-export function notify(text: string) {
-  if (state !== 'toast') before = state;
-  $('#toast').textContent = text;
-  setOpen(false);
-  show('toast');
+function brief(s: string, ms: number) {
+  over = s;
+  render();
   clearTimeout(back);
   back = window.setTimeout(() => {
-    $('#toast').textContent = '';
-    show(before);
-  }, 2200);
+    over = '';
+    if (s === 'peek') $('#toast').textContent = '';
+    render();
+  }, ms);
+}
+/** A short alert, as the app shows for a finished download or a charger. */
+export function peek(title: string, sub = '', color = '#3ecf8e') {
+  $('#toast').innerHTML = '';
+  const b = document.createElement('b');
+  b.textContent = title;
+  $('#toast').append(b, sub && ` ${sub}`);
+  isle.style.setProperty('--pk', color);
+  open = false;
+  brief('peek', 2600);
+}
+export function volumePeek(v: number) {
+  $('#vo').textContent = String(v);
+  $('#lvl').style.setProperty('--p', String(v));
+  if (!open) brief('volume', 1300);
 }
 
-if (demo) {
-  const next = () => show(LOOP[(LOOP.indexOf(state) + 1) % LOOP.length], true);
-  let shut = 0;
-  isle.addEventListener('pointerenter', (e) => e.pointerType === 'mouse' && setOpen(true));
-  isle.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && setOpen(false));
-  isle.addEventListener('focusin', () => setOpen(true));
-  isle.addEventListener('focusout', (e) => !isle.contains(e.relatedTarget as Node) && setOpen(false));
-  isle.addEventListener('click', (e) => {
-    if ((e.target as Element).closest('button, input, label')) return;
-    next();
-    setOpen(true);
-    clearTimeout(shut);
-    if (!isle.matches(':hover') || matchMedia('(hover: none)').matches) shut = window.setTimeout(() => setOpen(false), 3000);
-  });
-
-  for (const b of places) {
-    b.addEventListener('click', () => show(b.dataset.s!, true));
-    b.addEventListener('pointerenter', (e) => e.pointerType === 'mouse' && show(b.dataset.s!, true));
-  }
-
-  const vol = $<HTMLInputElement>('#vol');
-  const setVol = () => ($('#vo').textContent = vol.value);
-  vol.addEventListener('input', setVol);
-  isle.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    if (state !== 'volume') show('volume', true);
-    vol.valueAsNumber -= Math.sign(e.deltaY) * 4;
-    setVol();
-  }, { passive: false });
-
-  $('#pp').addEventListener('click', (e) => {
-    playing = !playing;
-    (e.target as HTMLElement).textContent = playing ? 'Pause' : 'Play';
-    isle.classList.toggle('paused', !playing);
-  });
-
-  // Each part of the page names the state that belongs to it.
-  const io = new IntersectionObserver((es) => {
-    const e = es.find((x) => x.isIntersecting);
-    if (e && !open && state !== 'toast' && Date.now() - touched > 1500) show((e.target as HTMLElement).dataset.isle!);
-  }, { rootMargin: '-45% 0px -45% 0px' });
-  for (const s of $$('[data-isle]')) io.observe(s);
-
-  // Lyrics
-  let line = 1;
-  let p = 0;
-  const words = () => {
-    $('#ly').textContent = LINES[line];
-    $('#nx').textContent = `Next: ${LINES[(line + 1) % 3]}`;
-    if (state === 'lyrics') fit();
+let timer = 0;
+let ends = 0;
+let total = 0;
+let after = 'idle';
+export function startTimer(sec: number, label: string) {
+  if (resting !== 'timer') after = resting;
+  total = sec;
+  ends = Date.now() + sec * 1000;
+  for (const e of $$('[data-tl]')) e.textContent = label;
+  const run = () => {
+    const left = Math.max(0, Math.ceil((ends - Date.now()) / 1000));
+    for (const e of $$('[data-tm]')) e.textContent = clockText(left);
+    for (const e of $$('[data-ring]')) e.style.setProperty('--p', String((left / total) * 100));
+    if (!left) {
+      stopTimer();
+      peek(`${label} is done`, '', '#ffc21a');
+    }
   };
-  words();
-  if (!calm.matches) {
-    setInterval(() => {
-      if (state !== 'lyrics' || !playing || document.hidden) return;
-      p += 2;
-      if (p > 112) {
-        p = 0;
-        line = (line + 1) % 3;
-        words();
-      }
-      $('#ly').style.setProperty('--p', String(p));
-    }, 50);
-  }
-  let left = 252;
-  setInterval(() => {
-    left = left > 0 ? left - 1 : 300;
-    $('#tm').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-    $('#rg').style.setProperty('--p', String(left / 3));
-  }, 1000);
+  clearInterval(timer);
+  run();
+  timer = window.setInterval(run, 250);
+  over = '';
+  rest('timer');
 }
+export function stopTimer() {
+  clearInterval(timer);
+  open = false;
+  rest(after);
+}
+/** Song changes land behind a running timer. */
+export const restMusic = () => (resting === 'timer' ? (after = 'music') : rest('music'));
 
-show('idle');
-setOpen(false);
-if (demo) setTimeout(() => state === 'idle' && show('play'), 700);
+const time = () => ($('#clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+time();
+setInterval(time, 5000);
+fit();
+document.fonts.ready.then(fit);
 addEventListener('resize', fit);
+
+// Things the page can really notice, so the island mentions them like the app would.
+addEventListener('keyup', (e) => {
+  if (e.key === 'CapsLock') peek(e.getModifierState('CapsLock') ? 'Caps Lock is on' : 'Caps Lock is off', '', '#6cc6ff');
+});
+addEventListener('offline', () => peek('Disconnected', 'You’re offline', '#ff5a36'));
+addEventListener('online', () => peek('Connected', 'You’re back online'));
+document.addEventListener('copy', () => peek('Copied'));
 
 document.addEventListener('click', async (e) => {
   const b = (e.target as Element).closest<HTMLElement>('.copy, [data-copy]');
@@ -188,8 +157,30 @@ document.addEventListener('click', async (e) => {
   const text = b.dataset.copy ?? b.previousElementSibling?.textContent ?? '';
   try {
     await navigator.clipboard.writeText(text.trim());
-    notify(b.dataset.say ?? 'Copied');
+    peek(b.dataset.say ?? 'Copied');
   } catch {
-    notify('Copy failed. Select the text instead.');
+    peek('Copy failed', 'Select the text instead', '#ff5a36');
   }
 });
+
+if (demo) {
+  isle.addEventListener('pointerenter', (e) => e.pointerType === 'mouse' && setOpen(true));
+  isle.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && setOpen(false));
+  isle.addEventListener('focusin', () => isle.matches(':focus-visible, :has(:focus-visible)') && setOpen(true));
+  isle.addEventListener('focusout', (e) => !isle.contains(e.relatedTarget as Node) && !isle.matches(':hover') && setOpen(false));
+  isle.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') setOpen(false);
+    if (e.key === 'Enter' && e.target === isle) setOpen(!open);
+  });
+  let touch = false;
+  isle.addEventListener('pointerdown', (e) => (touch = e.pointerType !== 'mouse'));
+  isle.addEventListener('click', (e) => {
+    if (touch && !(e.target as Element).closest('button, input, label')) setOpen(!open);
+  });
+  document.addEventListener('pointerdown', (e) => e.pointerType !== 'mouse' && !isle.contains(e.target as Node) && setOpen(false));
+  $('#tplus').addEventListener('click', () => {
+    ends += 60_000;
+    total += 60;
+  });
+  $('#tstop').addEventListener('click', stopTimer);
+}

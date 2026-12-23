@@ -10,7 +10,7 @@ const info: Record<string, { h: string; p: string; b: string }> = {
 };
 const build = await render(buildMd, 1);
 ---
-<Page title="Download" heading="Download Islet" description={`Download Islet ${release.version} for Windows 10 and 11: a single exe or a portable zip, with file sizes, SHA-256 checksums and what to do about SmartScreen.`}>
+<Page c="leaf" title="Download" heading="Download Islet" description={`Download Islet ${release.version} for Windows 10 and 11: a single exe or a portable zip, with file sizes, SHA-256 checksums and what to do about SmartScreen.`}>
   <p slot="top">Version <span data-version>{release.version}</span><span data-date>{release.date && `, released ${day(release.date)}`}</span>. For Windows 10 and 11, 64-bit.</p>
   <div class="band d1"><div class="wrap">
     <div class="files">
@@ -28,11 +28,11 @@ const build = await render(buildMd, 1);
         </section>
       ))}
     </div>
-    <p class="dim" style="margin-top:40px" id="live" role="status"></p>
+    <p style="margin-top:40px" id="live" role="status"></p>
     <p style="margin-top:8px"><a href={`${REPO}/releases/latest`}>All files and older versions on GitHub Releases</a></p>
   </div></div>
 
-  <section class="band land"><div class="wrap two even">
+  <section class="band land"><div class="wrap two">
     <div class="stackv"><h2>Windows will probably warn you</h2>
       <p>Islet isn’t signed with a paid certificate, so Windows doesn’t know who made it. SmartScreen may say “Windows protected your PC”.</p>
       <p>If you’re happy to go on, choose <b>More info</b>, then <b>Run anyway</b>.</p>
@@ -45,7 +45,7 @@ const build = await render(buildMd, 1);
       <div class="code" style="width:100%"><pre tabindex="0"><code>gh attestation verify islet.exe --owner Upr1s1ng</code></pre><button class="copy" type="button">Copy</button></div></div>
   </div></section>
 
-  <section class="band d2" id="requirements"><div class="wrap two even">
+  <section class="band d2" id="requirements"><div class="wrap two">
     <div class="stackv"><h2>What you need</h2>
       <ul class="facts">
         <li><b>Windows 10 or 11</b><span>64-bit (x64).</span></li>
@@ -53,8 +53,8 @@ const build = await render(buildMd, 1);
         <li><b>For Discord control</b><span>The Discord desktop app and a free developer app of your own. <a href="/docs/discord/">Guide</a></span></li>
       </ul></div>
     <div class="stackv"><h2>Updates and leaving</h2>
-      <p class="dim">Islet checks GitHub for a new release every 12 hours unless you turn Auto-check off. An update is checked against the release’s SHA-256 list before it replaces the old file.</p>
-      <p class="dim">To close Islet, right-click the island or the tray icon and choose Quit.</p></div>
+      <p>Islet checks GitHub for a new release every 12 hours unless you turn Auto-check off. An update is checked against the release’s SHA-256 list before it replaces the old file.</p>
+      <p>To close Islet, right-click the island or the tray icon and choose Quit.</p></div>
   </div></section>
 
   <section class="band d3" id="build"><div class="wrap"><div class="prose"><h2>Build from source</h2><Fragment set:html={build} />

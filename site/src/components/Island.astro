@@ -1,19 +1,22 @@
 ---
 const { demo = false } = Astro.props;
 ---
-<div id="isle" class:list={{ still: !demo }} data-demo={demo ? '' : undefined} role="region" aria-label={demo ? 'Live island demo' : 'Island'}>
-  <div class="st on" data-s="idle" aria-hidden="true"><div class="r eyes"><i></i><i></i></div></div>
-  <div class="st" data-s="toast"><div class="r"><i class="dot"></i><span class="g" id="toast" role="status"></span></div></div>
-  {demo && <>
-    <div class="st" data-s="play"><div class="r"><i class="art"></i><span class="g">Midnight City Lights</span><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
-      <div class="more"><span class="soft">The Wanderers, Neon Drive</span><div class="track"></div><button type="button" id="pp">Pause</button></div></div>
-    <div class="st" data-s="lyrics"><div class="r"><i class="art"></i><span class="g" style="text-align:center"><span class="sung" id="ly">Every light's a story waiting</span></span><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
-      <div class="more" style="text-align:center"><span class="soft" id="nx"></span></div></div>
-    <div class="st" data-s="volume"><div class="r"><label for="vol">Volume</label><input id="vol" type="range" min="0" max="100" value="72" /><output id="vo" for="vol">72</output></div>
-      <div class="more"><span class="soft">Scroll over the island to change it</span></div></div>
-    <div class="st" data-s="timer"><div class="r"><i class="ring" id="rg"></i><span class="g">Tea</span><b id="tm">4:12</b></div>
-      <div class="more"><span class="soft">Started by typing <code>t 5m tea</code></span></div></div>
-    <div class="st" data-s="alert"><div class="r"><i class="dot"></i><span class="g"><b>Build finished</b> <span class="soft">all tests green</span></span></div>
-      <div class="more"><code class="soft">islet.exe --notify "Build finished" "all tests green"</code></div></div>
-  </>}
+<div id="isle" class="hang" data-demo={demo ? '' : undefined} role="region" aria-label={demo ? 'Live island demo' : 'Island'} tabindex={demo ? 0 : undefined}>
+  <div class="clip">
+    <div class="st on" data-s="idle"><div class="r"><time id="clock"></time></div></div>
+    <div class="st" data-s="peek"><div class="r"><b class="ic" id="pk-i" aria-hidden="true"></b><span id="toast" role="status"></span></div></div>
+    {demo && <>
+      <div class="st" data-s="music" inert><div class="r"><svg class="th" aria-hidden="true"><use data-art href="#sl-night" /></svg><span class="ly" id="ly">Midnight City Lights</span><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div></div>
+      <div class="st" data-s="volume" inert><div class="r"><span>Volume</span><i class="lvl" id="lvl"></i><b id="vo">70</b></div></div>
+      <div class="st" data-s="timer" inert><div class="r"><i class="ring" data-ring></i><span data-tl>Tea</span><b data-tm>5:00</b></div></div>
+      <div class="st" data-s="panel" inert><div class="pan">
+        <svg class="cover" aria-hidden="true"><use data-art href="#sl-night" /></svg>
+        <div class="who"><b data-title>Midnight City Lights</b><span data-artist>The Wanderers</span></div>
+        <div class="ctl"><button type="button" id="prev" aria-label="Previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2.500v14H6zM20 5v14L9.500 12z" /></svg></button><button type="button" id="pp" aria-label="Pause"><svg viewBox="0 0 24 24"><path class="pa" d="M6 4h4.500v16H6zM13.500 4H18v16h-4.500z" /><path class="pl" d="M7 4v16l13-8z" /></svg></button><button type="button" id="nxt" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M15.500 5H18v14h-2.500zM4 5v14l10.500-7z" /></svg></button><button type="button" class="snd" data-sound aria-pressed="false">Sound off</button></div>
+        <div class="seek"><i id="seek"></i></div>
+        <label class="vol"><span>Volume</span><input id="vol" type="range" min="0" max="100" value="70" /></label>
+      </div></div>
+      <div class="st" data-s="timers" inert><div class="pan tim"><i class="ring big" data-ring></i><div><span data-tl>Tea</span><b data-tm>5:00</b></div><button type="button" id="tplus">+1 min</button><button type="button" id="tstop">Stop</button></div></div>
+    </>}
+  </div>
 </div>

@@ -1,11 +1,15 @@
 <!doctype html><meta charset="utf-8">
-<!-- Source of public/og.png. To redraw it, from site/:
-     msedge --headless --hide-scrollbars --window-size=1200,630 --screenshot=%CD%\public\og.png %CD%\og.html -->
+<!-- Source of public/og.png. To redraw it, from site/ after npm ci:
+     msedge --headless --hide-scrollbars --allow-file-access-from-files --window-size=1200,630 --screenshot=%CD%\public\og.png %CD%\og.html -->
 <style>
-body{margin:0;width:1200px;height:630px;overflow:hidden;background:#07303a;color:#f0ead6;text-align:center;font:30px 'Segoe UI Variable Text','Segoe UI'}
-#i{position:absolute;left:375px;top:44px;width:450px;height:68px;border-radius:34px;background:#000;display:flex;align-items:center;gap:20px;padding:0 24px;box-sizing:border-box;font-size:24px;font-weight:600;box-shadow:0 0 0 16px #e9d6a3,0 0 0 52px #5a9a9b,0 0 0 53px #07303a,0 0 0 104px #3a7c83,0 0 0 105px #07303a,0 0 0 172px #276670,0 0 0 173px #07303a,0 0 0 262px #1a545f,0 0 0 263px #07303a,0 0 0 370px #114651,0 0 0 371px #07303a,0 0 0 560px #0b3a45}
-#i b{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#2340f0,#8a6a9a 50%,#f58d2c)}
-#i span{background:linear-gradient(90deg,#ffd0da 45%,#9189a0 52%);-webkit-background-clip:text;color:transparent}
-h1{position:absolute;inset:262px 0 auto;margin:0;font:400 92px/1 'Sitka Banner',Georgia;letter-spacing:-.015em}
-p{position:absolute;inset:492px 0 auto;margin:0;color:#c9e0de}
-</style><div id="i"><b></b><span>Every light's a story waiting</span></div><h1>Islet, a small island at<br>the top of your screen</h1><p>For Windows 10 and 11. Free, open source, pure Rust.</p>
+@font-face{font-family:A;src:url(node_modules/@fontsource-variable/anybody/files/anybody-latin-standard-normal.woff2);font-weight:100 900;font-stretch:50% 150%}
+@font-face{font-family:S;src:url(node_modules/@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2);font-weight:400 900}
+body{margin:0;width:1200px;height:630px;overflow:hidden;background:#ff86a8;color:#000;font:600 31px S}
+#i{position:absolute;left:330px;top:0;width:540px;height:74px;border-radius:0 0 37px 37px;background:#000;color:#fff;display:flex;align-items:center;justify-content:center;font-size:27px}
+#i::before,#i::after{content:'';position:absolute;top:0;width:20px;height:20px}
+#i::before{right:100%;background:radial-gradient(circle at 0 100%,#0000 19.5px,#000 20px)}#i::after{left:100%;background:radial-gradient(circle at 100% 100%,#0000 19.5px,#000 20px)}
+#i u{color:#8a8a8a;text-decoration:none}
+h1{position:absolute;left:52px;top:166px;margin:0;font-family:A;font-weight:900;line-height:.9;white-space:nowrap}
+h1 span{display:block}p{position:absolute;left:56px;bottom:44px;margin:0}
+</style><div id="i"><span>Every light’s a <u>story waiting</u></span></div>
+<h1><span style="font-size:73px;font-stretch:110%">The top of your screen</span><span style="font-size:129px;font-stretch:62%">was just sitting there.</span></h1><p>Islet. A small black island for Windows 10 and 11. Free.</p>

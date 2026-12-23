@@ -4,7 +4,7 @@ import { contributing, REPO } from '../lib/repo';
 import { render } from '../lib/markdown';
 const html = await render(contributing);
 ---
-<Page title="Contributing" lead="Issues and pull requests are welcome, from people and from people working with AI." description="How to build, test and send changes to Islet.">
-  <div class="btns" slot="top" style="justify-content:center;margin-top:8px"><a class="btn" href={`${REPO}/issues`}>Browse issues</a><a class="btn o" href={`${REPO}/fork`}>Fork the repo</a></div>
+<Page c="lilac" title="Contributing" lead="Issues and pull requests are welcome, from people and from people working with AI." description="How to build, test and send changes to Islet.">
+  <div class="btns" slot="top" style="margin-top:8px"><a class="btn" href={`${REPO}/issues`}>Browse issues</a><a class="btn o" href={`${REPO}/fork`}>Fork the repo</a></div>
   <div class="band d1"><div class="wrap"><div class="prose" set:html={html} /></div></div>
 </Page>

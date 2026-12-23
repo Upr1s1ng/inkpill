@@ -5,17 +5,17 @@ import { render } from '../lib/markdown';
 import { release, day } from '../lib/release';
 const log = await Promise.all(versions.map(async (v) => ({ ...v, html: await render(v.md, 1), date: release.dates[v.version] })));
 ---
-<Page title="Changelog" description="What changed in each version of Islet, newest first, with an RSS feed.">
+<Page c="gold" title="Changelog" description="What changed in each version of Islet, newest first, with an RSS feed.">
   <p slot="top">Newest first. <a href="/rss.xml">Follow with RSS</a></p>
   <div class="band d1"><div class="wrap">
     <div class="log">
       {log.map((v) => (
         <section id={`v${v.version}`}>
-          <div><h2><a class="anchor" href={`#v${v.version}`}>{v.version}</a></h2>{v.date && <p class="dim small" style="margin-top:8px"><time datetime={v.date}>{day(v.date)}</time></p>}</div>
+          <div><h2><a class="anchor" href={`#v${v.version}`}>{v.version}</a></h2>{v.date && <p class="small" style="margin-top:8px"><time datetime={v.date}>{day(v.date)}</time></p>}</div>
           <div class="prose" set:html={v.html} />
         </section>
       ))}
     </div>
-    <p style="margin-top:64px" class="dim">The changelog starts at {log.at(-1)!.version}. Older versions are on <a href={`${REPO}/releases`}>GitHub Releases</a>.</p>
+    <p style="margin-top:64px">The changelog starts at {log.at(-1)!.version}. Older versions are on <a href={`${REPO}/releases`}>GitHub Releases</a>.</p>
   </div></div>
 </Page>

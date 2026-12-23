@@ -1,19 +1,22 @@
 ---
 import '../styles/site.css';
 import Island from '../components/Island.astro';
+import Sleeves from '../components/Sleeves.astro';
+import display from '@fontsource-variable/anybody/files/anybody-latin-standard-normal.woff2?url';
 import { SITE_URL, REPO } from '../../site.config.mjs';
 
-interface Props { title: string; description: string; home?: boolean; noindex?: boolean; data?: object }
-const { title, description, home = false, noindex = false, data } = Astro.props;
+interface Props { c?: string; title: string; description: string; home?: boolean; noindex?: boolean; data?: object }
+const { c = 'pink', title, description, home = false, noindex = false, data } = Astro.props;
 const path = Astro.url.pathname;
 const full = home ? title : `${title} | Islet`;
 const abs = (p: string) => new URL(p, Astro.site).href;
 const here = (p: string) => (path.startsWith(p) ? 'page' : undefined);
-const left = [['Features', '/features/'], ['Docs', '/docs/']];
-const right = [['Changelog', '/changelog/'], ['Download', '/download/'], ['GitHub', REPO]];
+const COLORS: Record<string, string> = { pink: '#ff86a8', gold: '#ffc21a', sky: '#6cc6ff', lilac: '#b9a4ff', leaf: '#3ecf8e' };
+const left = [['Features', '/features/'], ['Docs', '/docs/'], ['Changelog', '/changelog/']];
+const right = [['GitHub', REPO]];
 ---
 <!doctype html>
-<html lang="en">
+<html lang="en" style={`--c:${COLORS[c]}`}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -30,10 +33,11 @@ const right = [['Changelog', '/changelog/'], ['Download', '/download/'], ['GitHu
       <meta property="og:image" content={abs('/og.png')} />
       <meta property="og:image:width" content="1200" />
       <meta property="og:image:height" content="630" />
-      <meta property="og:image:alt" content="Islet: a small island at the top of your screen, drawn as an island on a sea chart" />
+      <meta property="og:image:alt" content="The top of your screen was just sitting there. Islet, for Windows 10 and 11." />
     </>}
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#07303a" />
+    <meta name="theme-color" content={COLORS[c]} />
+    <link rel="preload" href={display} as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -45,22 +49,22 @@ const right = [['Changelog', '/changelog/'], ['Download', '/download/'], ['GitHu
     <a class="skip" href="#main">Skip to content</a>
     <header>
       <nav class="top" aria-label="Main">
-        <ul style="display:flex">
-          <li><a class="logo" href="/"><img src="/icon-192.png" alt="" width="30" height="30" />Islet</a></li>
+        <ul>
+          <li><a class="logo" href="/">Islet</a></li>
+          {left.map(([t, u]) => <li class="far"><a href={u} aria-current={here(u)}>{t}</a></li>)}
         </ul>
-        <ul class="split">{left.map(([t, u]) => <li><a href={u} aria-current={here(u)}>{t}</a></li>)}</ul>
-        <span class="gap"></span>
-        <ul>{right.map(([t, u]) => <li><a href={u} aria-current={u.startsWith('/') ? here(u) : undefined}>{t}</a></li>)}</ul>
-        <details class="menu"><summary>Menu</summary><ul style="display:grid">{[...left, ...right].map(([t, u]) => <li><a href={u}>{t}</a></li>)}</ul></details>
+        <ul class="far">{right.map(([t, u]) => <li><a href={u}>{t}</a></li>)}<li><a class="btn" href="/download/">Download</a></li></ul>
+        <details class="menu"><summary>Menu</summary><ul>{[...left, ...right, ['Download', '/download/']].map(([t, u]) => <li><a href={u}>{t}</a></li>)}</ul></details>
       </nav>
     </header>
+    {home && <Sleeves />}
     <Island demo={home} />
     <main id="main" tabindex="-1"><slot /></main>
     <footer>
       <div class="wrap">
         <div class="cols">
-          <div class="stackv"><a class="logo" href="/" style="display:flex;align-items:center;gap:10px;text-decoration:none"><img src="/icon-192.png" alt="" width="30" height="30" loading="lazy" />Islet</a>
-            <p class="dim" style="max-width:30ch">Free, open source (MIT) and made with AI assistance.</p></div>
+          <div class="stackv"><a class="logo" href="/">Islet</a>
+            <p style="max-width:30ch">Free, open source (MIT) and made with AI assistance.</p></div>
           <div><h2>Use it</h2><ul><li><a href="/download/">Download</a></li><li><a href="/features/">Features</a></li><li><a href="/docs/">Docs</a></li><li><a href="/changelog/">Changelog</a></li></ul></div>
           <div><h2>Project</h2><ul><li><a href={REPO}>Source on GitHub</a></li><li><a href={`${REPO}/issues`}>Issues</a></li><li><a href="/contributing/">Contributing</a></li><li><a href="/about/">About</a></li></ul></div>
           <div><h2>Trust</h2><ul><li><a href="/privacy/">Privacy</a></li><li><a href="/code-signing/">Code signing policy</a></li><li><a href={`${REPO}/blob/main/SECURITY.md`}>Report a vulnerability</a></li><li><a href={`${REPO}/blob/main/LICENSE`}>MIT License</a></li></ul></div>

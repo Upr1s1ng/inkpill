@@ -1,0 +1,28 @@
+---
+// Record sleeves, drawn once and reused by the records and the island.
+const lit = [[22, 118], [22, 134], [38, 126], [62, 92], [62, 108], [78, 92], [78, 140], [62, 156], [106, 134], [122, 134], [106, 166], [148, 104], [164, 104], [148, 120], [164, 152], [148, 168], [180, 136]];
+---
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="sl-night" viewBox="0 0 200 200">
+    <rect width="200" height="200" fill="#2b35d8" /><circle cx="142" cy="82" r="38" fill="#ff8a1f" />
+    <path d="M0 200V108h50v-26h46v44h44V92h36v34h24v74z" fill="#0b0b2a" />
+    <path d="M70 82V58h4v24zM158 92V74h3v18z" fill="#0b0b2a" />
+    {lit.map(([x, y], i) => <rect x={x} y={y} width="8" height="9" fill={i % 4 === 1 ? '#ff86a8' : '#ffc21a'} />)}
+    <text x="12" y="27" fill="#fff" font-size="17">Midnight</text><text x="12" y="45" fill="#fff" font-size="17">City Lights</text>
+  </symbol>
+  <symbol id="sl-boat" viewBox="0 0 200 200">
+    <rect width="200" height="200" fill="#ffe7b0" /><circle cx="46" cy="98" r="24" fill="#ff5a36" />
+    <path d="M112 42v84H58q34-28 54-84z" fill="#fff" /><path d="M120 58v68h38q-10-38-38-68z" fill="#0f7f86" />
+    <path d="M50 134h118q-10 26-28 26H72q-16 0-22-26z" fill="#d8321f" />
+    <path d="M0 154q12.500-12 25 0t25 0 25 0 25 0 25 0 25 0 25 0 25 0v46H0z" fill="#0b4f6c" />
+    <path d="M0 176q12.500-10 25 0t25 0 25 0 25 0 25 0 25 0 25 0 25 0v24H0z" fill="#0a3a52" />
+    <text x="12" y="27" fill="#0b4f6c" font-size="17">Slow Boat</text>
+  </symbol>
+  <symbol id="sl-toast" viewBox="0 0 200 200">
+    <rect width="200" height="200" fill="#0b9a5b" />
+    <path d="M42 70q-20-34 22-38 36-8 72 0 42 4 22 38v96q0 10-10 10H52q-10 0-10-10z" transform="translate(0 12)" fill="#a8541c" />
+    <path d="M52 72q-20-24 14-28 34-6 68 0 34 4 14 28v88q0 6-6 6H58q-6 0-6-6z" transform="translate(0 12)" fill="#f2b45c" />
+    <path d="M68 110q-6-26 24-24 20-10 36 8 20 10 8 32 2 26-28 24-24 10-34-10-12-12-6-30z" fill="#fff" /><circle cx="104" cy="118" r="17" fill="#ffc21a" /><circle cx="98" cy="112" r="4" fill="#fff" />
+    <text x="12" y="27" fill="#fff" font-size="15.500">Second Breakfast</text>
+  </symbol>
+</svg>

@@ -7,12 +7,12 @@ export const getStaticPaths = () => docs.map((doc) => ({ params: { slug: doc.slu
 const { doc } = Astro.props as { doc: Doc };
 const html = await render(doc.md, doc.shift);
 ---
-<Page title={doc.title} lead={doc.about} description={`${doc.title}: ${doc.about}`}>
+<Page c="sky" title={doc.title} lead={doc.about} description={`${doc.title}: ${doc.about}`}>
   <div class="band d1"><div class="wrap docs">
     <nav class="side" aria-label="Docs"><ul><li><a href="/docs/">All docs</a></li>{docs.map((d) => <li><a href={`/docs/${d.slug}/`} aria-current={d === doc ? 'page' : undefined}>{d.title}</a></li>)}</ul></nav>
     <div>
       <article class="prose" set:html={html} />
-      <p class="small dim" style="margin:56px 0 40px">This page is built from <a href={`${REPO}/blob/main/${doc.source}`}>{doc.source}</a>. Spotted a mistake? Fix it there.</p>
+      <p class="small" style="margin:56px 0 40px">This page is built from <a href={`${REPO}/blob/main/${doc.source}`}>{doc.source}</a>. Spotted a mistake? Fix it there.</p>
       <Search />
     </div>
   </div></div>

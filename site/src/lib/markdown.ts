@@ -2,7 +2,7 @@
 import { Marked, type Tokens } from 'marked';
 import { getImage } from 'astro:assets';
 import { REPO } from '../../site.config.mjs';
-import { shots } from './shots';
+import { shots, frame } from './shots';
 
 /** Where links inside the Markdown lead on this site. Anything else goes to GitHub. */
 const LINKS: Record<string, string> = {
@@ -103,8 +103,10 @@ function parser(shift: number) {
 export async function render(md: string, shift = 0): Promise<string> {
   let html = await parser(shift).parse(md);
   for (const m of [...html.matchAll(/<img src="docs\/screenshots\/([\w-]+)\.png" alt="([^"]*)"[^>]*>/g)]) {
-    const img = await getImage({ src: shots[m[1]], width: 880, format: 'webp' });
-    html = html.replace(m[0], `<img src="${img.src}" alt="${m[2]}" width="${img.attributes.width}" height="${img.attributes.height}" class="shot">`);
+    const img = await getImage({ src: shots[m[1]], width: 1000, format: 'webp' });
+    const { whole, style } = frame(m[1]);
+    const pic = `<img src="${img.src}" alt="${m[2]}" width="${img.attributes.width}" height="${img.attributes.height}">`;
+    html = html.replace(m[0], whole ? `<span class="shot win">${pic}</span>` : `<span class="shot cut hang" style="${style}"><span class="in">${pic}</span></span>`);
   }
   return html;
 }
