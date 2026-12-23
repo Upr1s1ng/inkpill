@@ -1,0 +1,38 @@
+---
+import Page from '../layouts/Page.astro';
+import Shot from '../components/Shot.astro';
+import { commandsMd, shortcutsMd } from '../lib/repo';
+import { render } from '../lib/markdown';
+
+const list = [
+  { id: 'home', t: 'Home', p: 'The first tab gathers the day: search, now playing, a week strip, gauges and quick launch.', li: ['Add weather and system cards, and put cards in the order you want', 'Hide any card and the layout fills the space'], pics: [['home', 'Home tab with player, week strip and gauges'], ['home-cards', 'Home tab with system and weather cards added']] },
+  { id: 'music', t: 'Music', p: 'Album art, seek and volume for whatever is playing.', li: ['Volume for the player on its own, not the whole PC', 'Link Spotify for shuffle, repeat, like, playlists, up next, recent songs and devices', 'Podcasts and long mixes get −15 and +30 second buttons'], pics: [['music', 'Music tab with album art, controls and lyrics'], ['playlists', 'Music tab with the Spotify playlist drawer open']] },
+  { id: 'lyrics', t: 'Karaoke lyrics', p: 'Each word lights up as it’s sung, on the island, in the Music tab or across the whole screen.', li: ['Off until you turn them on from the Music tab', 'Fetched from lrclib, with NetEase Music as a fallback, and cached on your PC', 'Your own .lrc file overrides every online source', 'Optional translation under each line'], pics: [['collapsed-lyrics', 'The closed island showing a lyric line, half of it lit'], ['full-screen-lyrics', 'Full-screen lyrics with a translated line under the current one']] },
+  { id: 'command-bar', t: 'Command bar', p: 'Press Ctrl+Alt+Space and type. The answer appears as you go, and Enter copies it.', li: ['Maths, units and about 30 currencies', 'Timers, apps, open windows, colours, text tools and translation', 'Anything else is a web search'], link: ['#commands', 'See the cheat sheet'], pics: [['command-bar', 'Command bar working out 1250 * 1.15 + 3 as 1,440.5']] },
+  { id: 'alerts', t: 'Alerts and HUDs', p: 'Small pop-outs that tell you once and leave.', li: ['Volume, brightness, Caps Lock, keyboard layout, charger and low battery', 'Finished downloads, copied screenshots, and USB, Bluetooth, Wi-Fi and VPN changes', 'Windows notifications too, if you turn them on, with Open and per-app mute', 'Alerts wait their turn. Swipe up or right-click to dismiss one'], pics: [['volume', 'Volume alert at 62'], ['notification', 'A mirrored message notification with mute and Open buttons'], ['peek-screenshot', 'Image copied alert with a Save button']] },
+  { id: 'live', t: 'Live activities', p: 'Longer jobs stay on the island until they finish.', li: ['Call timer for meeting apps', 'Browser downloads', 'Progress from your own scripts, with one command'], link: ['/docs/scripting/', 'Send your own'], pics: [['job', 'The closed island showing Rendering video at 42%']] },
+  { id: 'tasks', t: 'Tasks', p: 'Write the time the way you’d say it, like “Gym 7pm”, and get a reminder on the island.', li: [], pics: [['tasks', 'Tasks tab with two open tasks and one done']] },
+  { id: 'focus', t: 'Focus', p: 'A Pomodoro, quick timers and a stopwatch with laps. The countdown stays on the closed island.', li: [], pics: [['focus', 'Focus tab with a tea timer at 4:12']] },
+  { id: 'water', t: 'Water', p: 'Log a drink in one click and get reminders through the day.', li: [], pics: [['water', 'Water tab showing 1.25 of 2.5 litres']] },
+  { id: 'shelf', t: 'Shelf and clipboard', p: 'Drag files over the island to park them, and drag them out where you need them.', li: ['Files on the shelf are links, never copies', 'Picture previews, and missing files are marked', 'Pinned clipboard entries survive a restart', 'Clipboard history skips password managers'], pics: [['shelf', 'Shelf tab with two files and three clipboard entries']] },
+  { id: 'controls', t: 'Controls', p: 'Master volume, brightness and a slider for each app.', li: ['Brightness for laptop panels and DDC/CI monitors', 'Processor, graphics, memory, disk and network readings'], pics: [['controls', 'Controls tab with volume, brightness and per-app sliders']] },
+  { id: 'discord', t: 'Discord', p: 'See who’s in your voice channel, mute, deafen or leave, and set how loud each person is for you.', li: ['Needs the Discord desktop app and a free developer app of your own', 'Avatars of whoever is talking can appear beside the island'], link: ['/docs/discord/', 'Link Discord'], pics: [['discord', 'Discord tab with four people in a call']] },
+  { id: 'settings', t: 'Settings', p: 'Everything above can be turned off, moved or restyled.', li: ['Attached to the top edge, a floating pill, or a minimal bar', 'Custom accent colour, font and see-through background', 'Hide the island from screen capture', 'Full keyboard control, Narrator support and high contrast'], pics: [['settings', 'Settings window on the General page']] },
+];
+const commands = await render(commandsMd);
+const shortcuts = await render(shortcutsMd);
+---
+<Page title="Features" lead="Every picture here is drawn by Islet itself, using sample data." description="Every Islet feature with a screenshot: karaoke lyrics, command bar, alerts, timers, tasks, shelf, controls and Discord, plus shortcuts and a command cheat sheet.">
+  <ul class="jump" slot="top">{list.map((f) => <li><a href={`#${f.id}`}>{f.t}</a></li>)}<li><a href="#commands">Commands</a></li><li><a href="#shortcuts">Shortcuts</a></li></ul>
+  <div class="band d1"><div class="wrap feat">
+    {list.map((f, i) => (
+      <article id={f.id}>
+        <div class="stackv"><h2>{f.t}</h2><p>{f.p}</p>{f.li.length > 0 && <ul>{f.li.map((x) => <li>{x}</li>)}</ul>}{f.link && <a href={f.link[0]}>{f.link[1]}</a>}</div>
+        <div class="pics">{f.pics.map(([n, alt]) => <Shot name={n} alt={alt} eager={i === 0 && n === 'home'} />)}</div>
+      </article>
+    ))}
+  </div></div>
+  <section class="band d2" id="commands"><div class="wrap stackv"><h2>Command bar cheat sheet</h2><p class="dim">Open it with Ctrl+Alt+Space.</p><div class="cmds" style="width:100%" set:html={commands} />
+    <h3 style="margin-top:20px">With Spotify linked</h3><p class="cmds"><code>sp &lt;song&gt;</code> plays the top match, <code>queue &lt;song&gt;</code> adds it to the queue, <code>play &lt;playlist&gt;</code> starts a playlist, and <code>device &lt;name&gt;</code> moves playback to another device.</p></div></section>
+  <section class="band d3" id="shortcuts"><div class="wrap stackv"><h2>Controls and shortcuts</h2><p class="dim">Prefer other keys? Settings can switch Ctrl+Alt to Ctrl+Shift or Win+Alt.</p><div class="cmds" style="width:100%" set:html={shortcuts} /></div></section>
+</Page>

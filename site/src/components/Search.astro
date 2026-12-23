@@ -1,0 +1,39 @@
+<div class="find" role="search">
+  <label for="q">Search the docs</label>
+  <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Try lyrics, port 43821 or SmartScreen" />
+  <p id="found" class="dim small" role="status" style="margin-top:8px"></p>
+  <ul id="hits" class="hits"></ul>
+</div>
+<script>
+  type Entry = { t: string; p: string; u: string; x: string };
+  const q = document.querySelector<HTMLInputElement>('#q')!;
+  const hits = document.querySelector('#hits')!;
+  const found = document.querySelector('#found')!;
+  let index: Promise<Entry[]> | undefined;
+  const load = () => (index ??= fetch('/search.json').then((r) => (r.ok ? r.json() : Promise.reject(r.status))));
+  q.addEventListener('focus', () => load().catch(() => (index = undefined)));
+  q.addEventListener('input', async () => {
+    const text = q.value;
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) { hits.replaceChildren(); found.textContent = ''; return; }
+    let all: Entry[];
+    try { all = await load(); } catch { index = undefined; found.textContent = 'Search couldn’t load. Check your connection and type again.'; return; }
+    if (q.value !== text) return;
+    const best = all
+      .map((e) => {
+        const t = `${e.t} ${e.p}`.toLowerCase(), x = e.x.toLowerCase();
+        return { e, n: words.every((w) => t.includes(w) || x.includes(w)) ? 1 + words.filter((w) => t.includes(w)).length * 5 : 0 };
+      })
+      .filter((r) => r.n).sort((a, b) => b.n - a.n).slice(0, 8);
+    hits.replaceChildren(...best.map(({ e }) => {
+      const li = document.createElement('li'), a = document.createElement('a'), b = document.createElement('b'), s = document.createElement('span');
+      a.href = e.u;
+      b.textContent = e.t === e.p ? e.t : `${e.t} (${e.p})`;
+      const at = Math.max(0, e.x.toLowerCase().indexOf(words[0]) - 30);
+      s.textContent = (at ? '…' : '') + e.x.slice(at, at + 140);
+      a.append(b, s); li.append(a);
+      return li;
+    }));
+    found.textContent = best.length ? `${best.length} ${best.length === 1 ? 'result' : 'results'}` : 'Nothing found. Try a shorter word.';
+  });
+</script>

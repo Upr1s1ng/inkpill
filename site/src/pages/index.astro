@@ -1,0 +1,101 @@
+---
+import Base from '../layouts/Base.astro';
+import Shot from '../components/Shot.astro';
+import { REPO } from '../lib/repo';
+import { release, mb } from '../lib/release';
+import { SITE_URL } from '../../site.config.mjs';
+
+const exe = release.assets[0];
+const places = [
+  ['play', 'Now playing', '9%', '31%'],
+  ['lyrics', 'Karaoke lyrics', '17%', '17%'],
+  ['volume', 'Volume', '77%', '17%'],
+  ['timer', 'Timers', '85%', '30%'],
+  ['alert', 'Alerts', '79%', '44%'],
+];
+const faq = [
+  ['Is it free?', 'Yes. Islet is open source under the MIT License. There is no account and nothing to buy.'],
+  ['Why does Windows warn me when I open it?', 'Builds are not signed with a paid certificate unless the release says so. If Windows shows “Windows protected your PC”, choose More info, then Run anyway. If Smart App Control is on, Windows blocks every unsigned program. The Download page explains your options and how to check the file.'],
+  ['Will it get in the way of games?', 'By default Islet hides while a fullscreen app is in front and comes back when you switch away. It never takes keyboard focus.'],
+  ['What if it covers a tab or button?', 'Just click the tab or button. The island fades and lets the click through. Hold Ctrl when you want the island itself.'],
+  ['Do I need Spotify Premium?', 'Only for Spotify’s own volume, shuffle, repeat, like and playlists. Without linking, Islet still shows what is playing and moves Spotify’s volume in the Windows mixer.'],
+  ['Did an AI write this?', 'Mostly, yes. Claude, Anthropic’s AI model, wrote most of the code and docs under the direction of the project’s owner, who chooses the features, reviews the results and runs the app daily.'],
+];
+const data = [
+  { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Islet', operatingSystem: 'Windows 10, Windows 11', applicationCategory: 'UtilitiesApplication', softwareVersion: release.version, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, license: 'https://opensource.org/license/mit', downloadUrl: `${REPO}/releases/latest`, ...(SITE_URL && { url: SITE_URL }) },
+  { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
+];
+---
+<Base home title="Islet: a dynamic island for Windows 10 and 11" description="Now playing with karaoke lyrics, volume, timers, tasks and a command bar at the top of your screen. Free, open source and written in pure Rust." data={data}>
+  <div class="shore hero" data-isle="play">
+    <div id="sea"></div>
+    <h1>A small island at the top of your screen</h1>
+    <p>Now playing with karaoke lyrics, volume, timers, tasks and a command bar, for Windows 10 and 11. Free, open source and written in pure Rust.</p>
+    <div class="btns"><a class="btn" href="/download/">Download for Windows</a><a class="btn o" href={REPO}>View on GitHub</a></div>
+    <p class="dim small">Version {release.version}{exe.size && `, ${mb(exe.size)}`}. Made with AI assistance.</p>
+    <div class="places" role="group" aria-label="Show on the island">
+      {places.map(([s, t, x, y]) => <button type="button" data-s={s} aria-pressed="false" style={`--x:${x};--y:${y}`}>{t}</button>)}
+    </div>
+  </div>
+
+  <section class="band d1" data-isle="lyrics">
+    <div class="wrap">
+      <h2>What comes ashore</h2>
+      <ul class="isles">
+        <li><div class="lagoon" aria-hidden="true"><div class="mini"><i class="art"></i><span class="sung">Every light's a story</span></div></div><h3>Karaoke lyrics</h3><p>Each word lights up as it’s sung, and the island resizes to fit the line.</p></li>
+        <li><div class="lagoon" aria-hidden="true"><div class="mini"><span>Volume</span><i class="track" style="--p:62;--ac:#4dabff"></i><span>62</span></div></div><h3>Volume and brightness</h3><p>Scroll over the island to change the volume. Set each app’s volume in Controls.</p></li>
+        <li><div class="lagoon" aria-hidden="true"><div class="mini"><i class="ring"></i><span>Tea</span><b>4:12</b></div></div><h3>Timers and focus</h3><p>A Pomodoro, quick timers and a stopwatch with laps, counting on the island.</p></li>
+        <li><div class="lagoon" aria-hidden="true"><div class="mini"><span>1250 * 1.15 + 3</span><b>1,440.5</b></div></div><h3>Command bar</h3><p>Maths, units, currency, timers and apps, from Ctrl+Alt+Space.</p></li>
+        <li><div class="lagoon" aria-hidden="true"><div class="mini"><i class="dot"></i><span>Gym 7pm</span></div></div><h3>Tasks and water</h3><p>Type tasks with natural times. Reminders for both appear on the island.</p></li>
+        <li><div class="lagoon" aria-hidden="true"><div class="mini"><i class="art"></i><span>Image copied</span><b>Save</b></div></div><h3>Shelf and clipboard</h3><p>Drag files in and out, and pin clipboard entries so they survive a restart.</p></li>
+        <li><div class="lagoon" aria-hidden="true"><div class="mini"><i class="ring" style="--p:42;--amber:#a078ff"></i><span>Rendering video</span><b>42%</b></div></div><h3>Live activities</h3><p>Calls, browser downloads, and progress sent by your own scripts.</p></li>
+        <li><div class="lagoon" aria-hidden="true"><div class="mini"><i class="dot"></i><span>General</span><span class="soft">4 people</span></div></div><h3>Discord and Spotify</h3><p>Link your own free developer app to control the call or the real Spotify volume.</p></li>
+      </ul>
+      <p style="margin-top:44px"><a href="/features/">See every feature with screenshots</a></p>
+    </div>
+  </section>
+
+  <section class="band land" data-isle="play">
+    <div class="wrap two">
+      <div class="stackv"><h2>Hover, and it opens</h2><p>Search, what’s playing, your week, tasks, water and focus. Choose which cards and tabs exist, and the order they come in.</p><p>Rather click? Turn off Open on hover, or press Ctrl+Alt+N.</p></div>
+      <Shot name="home" alt="The Home tab: a search box, a music player, a week strip, and gauges for tasks, water and focus" />
+    </div>
+  </section>
+
+  <section class="band d2" data-isle="volume">
+    <div class="wrap two even">
+      <div class="stackv"><h2>Light on the machine</h2>
+        <ul class="facts">
+          <li><b>About 70 MB</b><span>of memory in use, with no Electron and no WebView.</span></li>
+          {exe.size && <li><b>{mb(exe.size)}</b><span>is the whole download: one file, no installer needed.</span></li>}
+          <li><b>Two ways to draw</b><span>The processor draws the island by default, which keeps about 100 MB of graphics driver out of memory. Switch to the graphics card to use less processor time while it’s open.</span></li>
+          <li><b>Out of the way</b><span>Islet hides over fullscreen apps, never takes keyboard focus, and lets clicks through to whatever is under it.</span></li>
+        </ul>
+      </div>
+      <div class="stackv"><h2>Quiet on the network</h2>
+        <ul class="facts">
+          <li><b>No telemetry</b><span>No account and no analytics.</span></li>
+          <li><b>Every request listed</b><span>Lyrics, weather, currency and the rest go out only when you use them. <a href="/privacy/">Read the full list</a>.</span></li>
+          <li><b>Counted for you</b><span>Settings shows how much data went to each host since Islet started.</span></li>
+          <li><b>Hidden if you like</b><span>Islet can stay out of screen recordings and shared screens.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="band d3" data-isle="alert">
+    <div class="wrap two">
+      <div class="stackv"><h2>Open source, and open about how it’s made</h2>
+        <p class="dim">Islet is MIT licensed and written in pure Rust with Direct2D and DirectWrite. Claude, an AI model, wrote most of it under the direction of its owner. Read it, test it, and file issues like with any other project.</p>
+        <div class="btns"><a class="btn" href={REPO}>Read the source</a><a class="btn o" href="/contributing/">Contribute</a></div></div>
+      <div class="code"><pre tabindex="0"><code>{`git clone ${REPO}\ncd islet\ncargo build --release\n.\\target\\release\\islet.exe`}</code></pre><button class="copy" type="button">Copy</button></div>
+    </div>
+  </section>
+
+  <section class="band d2" data-isle="timer">
+    <div class="wrap two" style="align-items:start">
+      <h2>Questions people ask first</h2>
+      <div class="faq">{faq.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}</div>
+    </div>
+  </section>
+</Base>

@@ -1,0 +1,16 @@
+---
+import Page from '../layouts/Page.astro';
+import { aboutMd, REPO } from '../lib/repo';
+import { render } from '../lib/markdown';
+const html = await render(aboutMd);
+---
+<Page title="About" lead="What Islet is, and who and what made it." description="Islet is an open-source island for Windows, created and maintained with AI assistance. Read the AI disclosure.">
+  <div class="band d1"><div class="wrap"><div class="prose">
+    <h2>What it is</h2>
+    <p>Islet puts a small black island at the top of a Windows screen and uses it for the things you’d otherwise switch windows for: what’s playing, the volume, a timer, a task that’s due.</p>
+    <p>It’s written in pure Rust and drawn with Direct2D and DirectWrite, with no Electron and no WebView. It was called Notch until version 0.1.3.</p>
+    <h2 id="ai">AI disclosure</h2><Fragment set:html={html} />
+    <h2>Licence and names</h2>
+    <p>Islet is free under the <a href={`${REPO}/blob/main/LICENSE`}>MIT License</a>. It isn’t affiliated with Apple, Microsoft, Spotify or Discord.</p>
+  </div></div></div>
+</Page>
