@@ -1,4 +1,4 @@
-name: Release Windows Islet
+name: Release Windows Inkpill
 
 on:
   push:
@@ -52,17 +52,17 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/sign_exe | Out-Null
-          Copy-Item "target/x86_64-pc-windows-msvc/release/islet.exe" "dist/sign_exe/islet.exe" -Force
+          Copy-Item "target/x86_64-pc-windows-msvc/release/inkpill.exe" "dist/sign_exe/inkpill.exe" -Force
 
-      - name: Upload unsigned islet.exe for SignPath
+      - name: Upload unsigned inkpill.exe for SignPath
         id: upload-unsigned
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         uses: actions/upload-artifact@v4
         with:
-          name: islet-unsigned
-          path: dist/sign_exe/islet.exe
+          name: inkpill-unsigned
+          path: dist/sign_exe/inkpill.exe
 
-      - name: Sign islet.exe with SignPath Foundation (free OSS signing)
+      - name: Sign inkpill.exe with SignPath Foundation (free OSS signing)
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         uses: signpath/github-action-submit-signing-request@v1
         with:
@@ -74,13 +74,13 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: dist/signpath-out
 
-      - name: Use the SignPath-signed islet.exe
+      - name: Use the SignPath-signed inkpill.exe
         if: vars.SIGNPATH_ORGANIZATION_ID != ''
         shell: pwsh
         run: |
-          $signed = Get-ChildItem dist/signpath-out -Recurse -Filter islet.exe | Select-Object -First 1
-          if (-not $signed) { throw "SignPath output has no islet.exe" }
-          Copy-Item $signed.FullName "dist/sign_exe/islet.exe" -Force
+          $signed = Get-ChildItem dist/signpath-out -Recurse -Filter inkpill.exe | Select-Object -First 1
+          if (-not $signed) { throw "SignPath output has no inkpill.exe" }
+          Copy-Item $signed.FullName "dist/sign_exe/inkpill.exe" -Force
 
       - name: Azure Login (OIDC for Artifact Signing)
         if: vars.AZURE_SIGNING_ENDPOINT != ''
@@ -90,7 +90,7 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Sign islet.exe with Azure Artifact Signing
+      - name: Sign inkpill.exe with Azure Artifact Signing
         if: vars.AZURE_SIGNING_ENDPOINT != ''
         uses: azure/artifact-signing-action@v2
         with:
@@ -103,7 +103,7 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
-      - name: Optional Authenticode Sign islet.exe (PFX)
+      - name: Optional Authenticode Sign inkpill.exe (PFX)
         shell: pwsh
         env:
           WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
@@ -113,14 +113,14 @@ jobs:
           $pfxPath = "$env:RUNNER_TEMP/cert.pfx"
           [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1 -ExpandProperty FullName
-          & $signtool sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 "dist/sign_exe/islet.exe"
+          & $signtool sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 "dist/sign_exe/inkpill.exe"
           Remove-Item $pfxPath -Force
 
       - name: Package MSIX (Microsoft Store / Sideload)
         shell: pwsh
-        run: ./msix/pack-msix.ps1 -ExePath "dist/sign_exe/islet.exe"
+        run: ./msix/pack-msix.ps1 -ExePath "dist/sign_exe/inkpill.exe"
 
-      - name: Sign Islet_x64.msix with Azure Artifact Signing
+      - name: Sign Inkpill_x64.msix with Azure Artifact Signing
         if: vars.AZURE_SIGNING_ENDPOINT != ''
         uses: azure/artifact-signing-action@v2
         with:
@@ -133,7 +133,7 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
-      - name: Optional Authenticode Sign Islet_x64.msix (PFX)
+      - name: Optional Authenticode Sign Inkpill_x64.msix (PFX)
         shell: pwsh
         env:
           WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
@@ -143,23 +143,26 @@ jobs:
           $pfxPath = "$env:RUNNER_TEMP/cert.pfx"
           [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1 -ExpandProperty FullName
-          & $signtool sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 "dist/Islet_x64.msix"
+          & $signtool sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 "dist/Inkpill_x64.msix"
           Remove-Item $pfxPath -Force
 
       - name: Prepare Release Bundle & SHA-256 Checksums
         shell: pwsh
         run: |
-          Copy-Item "dist/sign_exe/islet.exe" "dist/islet.exe" -Force
+          Copy-Item "dist/sign_exe/inkpill.exe" "dist/inkpill.exe" -Force
           New-Item -ItemType Directory -Force -Path dist/bundle | Out-Null
-          Copy-Item "dist/islet.exe" "dist/bundle/islet.exe" -Force
+          Copy-Item "dist/inkpill.exe" "dist/bundle/inkpill.exe" -Force
           Copy-Item "packaging/install.ps1" "dist/bundle/install.ps1" -Force
-          # Portable marker: Islet keeps its settings in .\data next to the exe (no install, no AppData).
-          Set-Content -Path "dist/bundle/portable.txt" -Value "Delete this file to store settings in %LOCALAPPDATA%\Islet instead of the data folder next to islet.exe."
-          Set-Content -Path "dist/bundle/README.txt" -Value "Islet (portable) - no installer.`r`n1. Extract the whole zip anywhere.`r`n2. Run islet.exe, or run install.ps1 (-Autostart) to install per user.`r`nSettings are stored in the data folder next to islet.exe.`r`nSmartScreen: More info > Run anyway (only if the release is not signed)."
-          Compress-Archive -Path "dist/bundle/*" -DestinationPath "dist/islet-portable-x64.zip" -Force
+          # Portable marker: Inkpill keeps its settings in .\data next to the exe (no install, no AppData).
+          Set-Content -Path "dist/bundle/portable.txt" -Value "Delete this file to store settings in %LOCALAPPDATA%\Inkpill instead of the data folder next to inkpill.exe."
+          Set-Content -Path "dist/bundle/README.txt" -Value "Inkpill (portable) - no installer.`r`n1. Extract the whole zip anywhere.`r`n2. Run inkpill.exe, or run install.ps1 (-Autostart) to install per user.`r`nSettings are stored in the data folder next to inkpill.exe.`r`nSmartScreen: More info > Run anyway (only if the release is not signed)."
+          Compress-Archive -Path "dist/bundle/*" -DestinationPath "dist/inkpill-portable-x64.zip" -Force
           Remove-Item -Recurse -Force dist/bundle, dist/sign_exe
 
-          $files = @("dist/islet.exe", "dist/Islet_x64.msix", "dist/islet-portable-x64.zip")
+          # Copies from before v0.1.81 look for this file name when they update themselves.
+          Copy-Item "dist/inkpill.exe" "dist/islet.exe" -Force
+
+          $files = @("dist/inkpill.exe", "dist/islet.exe", "dist/Inkpill_x64.msix", "dist/inkpill-portable-x64.zip")
           $hashes = foreach ($f in $files) {
             $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
             "$h  $(Split-Path $f -Leaf)"
@@ -170,18 +173,18 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            dist/islet.exe
-            dist/Islet_x64.msix
-            dist/islet-portable-x64.zip
+            dist/inkpill.exe
+            dist/Inkpill_x64.msix
+            dist/inkpill-portable-x64.zip
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: islet-windows-x64
+          name: inkpill-windows-x64
           path: |
-            dist/islet.exe
-            dist/Islet_x64.msix
-            dist/islet-portable-x64.zip
+            dist/inkpill.exe
+            dist/Inkpill_x64.msix
+            dist/inkpill-portable-x64.zip
             dist/SHA256SUMS.txt
 
       - name: Release notes from CHANGELOG.md
@@ -200,7 +203,8 @@ jobs:
         with:
           body_path: notes.md
           files: |
+            dist/inkpill.exe
             dist/islet.exe
-            dist/Islet_x64.msix
-            dist/islet-portable-x64.zip
+            dist/Inkpill_x64.msix
+            dist/inkpill-portable-x64.zip
             dist/SHA256SUMS.txt

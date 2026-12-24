@@ -6,7 +6,7 @@ const here = (u: string) => (path.startsWith(u) ? 'page' : undefined);
 ---
 <header>
   <nav class="top" aria-label="Main">
-    <a class="logo" href="/">Islet</a>
+    <a class="logo" href="/">Inkpill</a>
     <div class="tools">
     <ul>{links.map(([t, u]) => <li><a href={u} aria-current={here(u)}>{t}</a></li>)}</ul>
     <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Dark mode" title="Light or dark" data-switch><i></i>

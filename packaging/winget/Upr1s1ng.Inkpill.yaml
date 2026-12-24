@@ -1,24 +1,24 @@
 # Template for a winget-pkgs submission (singleton manifest). Fill InstallerSha256 from
 # SHA256SUMS.txt of the release, then validate with `winget validate` and submit a PR to
-# microsoft/winget-pkgs under manifests/u/Upr1s1ng/Islet/<version>/.
-PackageIdentifier: Upr1s1ng.Islet
-PackageVersion: 0.1.54
+# microsoft/winget-pkgs under manifests/u/Upr1s1ng/Inkpill/<version>/.
+PackageIdentifier: Upr1s1ng.Inkpill
+PackageVersion: 0.1.81
 PackageLocale: en-US
 Publisher: Upr1s1ng
-PackageName: Islet
+PackageName: Inkpill
 License: MIT
 ShortDescription: Ultra-lightweight Dynamic Island for Windows 10/11, pure Rust.
-PackageUrl: https://github.com/Upr1s1ng/islet
-Moniker: islet
+PackageUrl: https://github.com/Upr1s1ng/inkpill
+Moniker: inkpill
 Tags: [dynamic-island, widget, media, lyrics, productivity]
 Installers:
   - Architecture: x64
     InstallerType: zip
     NestedInstallerType: portable
     NestedInstallerFiles:
-      - RelativeFilePath: islet.exe
-        PortableCommandAlias: islet
-    InstallerUrl: https://github.com/Upr1s1ng/islet/releases/download/v0.1.54/islet-portable-x64.zip
+      - RelativeFilePath: inkpill.exe
+        PortableCommandAlias: inkpill
+    InstallerUrl: https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.81/inkpill-portable-x64.zip
     InstallerSha256: REPLACE_WITH_SHA256_FROM_SHA256SUMS
 ManifestType: singleton
 ManifestVersion: 1.6.0

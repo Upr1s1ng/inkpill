@@ -1,4 +1,4 @@
-"""Copies the README screenshots out of a `islet.exe --snapshot <dir>` run, cropped to the island.
+"""Copies the README screenshots out of a `inkpill.exe --snapshot <dir>` run, cropped to the island.
 Usage: python assets/readme_shots.py <snapshot dir>"""
 import sys, glob, os
 import numpy as np

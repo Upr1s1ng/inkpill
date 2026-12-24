@@ -79,8 +79,8 @@ impl DeviceMonitor {
         let (tx, rx) = mpsc::channel();
         let raw = hwnd.0 as isize;
         let bt_tx = tx.clone();
-        std::thread::Builder::new().name("notch-bluetooth".into()).spawn(move || bluetooth_watch(bt_tx, raw, msg)).ok();
-        std::thread::Builder::new().name("notch-network".into()).spawn(move || network_watch(tx, raw, msg)).ok();
+        std::thread::Builder::new().name("inkpill-bluetooth".into()).spawn(move || bluetooth_watch(bt_tx, raw, msg)).ok();
+        std::thread::Builder::new().name("inkpill-network".into()).spawn(move || network_watch(tx, raw, msg)).ok();
         Self { rx }
     }
 
@@ -489,11 +489,11 @@ mod tests {
         println!("network snapshot: {s:?}");
     }
 
-    /// `NOTCH_TEST_USB_ID='USB\VID_..&PID_..\serial' cargo test -- --ignored --nocapture usb_name_live`.
+    /// `INKPILL_TEST_USB_ID='USB\VID_..&PID_..\serial' cargo test -- --ignored --nocapture usb_name_live`.
     #[test]
-    #[ignore = "needs NOTCH_TEST_USB_ID of a real device"]
+    #[ignore = "needs INKPILL_TEST_USB_ID of a real device"]
     fn usb_name_live() {
-        let id = std::env::var("NOTCH_TEST_USB_ID").expect("set NOTCH_TEST_USB_ID");
+        let id = std::env::var("INKPILL_TEST_USB_ID").expect("set INKPILL_TEST_USB_ID");
         let name = friendly_name(&id);
         println!("{id} -> {name:?}");
         assert!(name.is_some());

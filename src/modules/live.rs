@@ -1,5 +1,5 @@
-//! Live Activities: other programs push peeks into Islet through the local named pipe
-//! `\\.\pipe\islet` (current user only, no remote clients). One command per line:
+//! Live Activities: other programs push peeks into Inkpill through the local named pipe
+//! `\\.\pipe\inkpill` (current user only, no remote clients). One command per line:
 //!
 //! ```text
 //! notify <title>|<subtitle>
@@ -11,7 +11,7 @@
 //!
 //! `progress` and `status` stay on the island until 100, `clear`, or 15 minutes without an update.
 //!
-//! `islet.exe --notify "Build done" "all green"` and `islet.exe --progress 40 "Export"` write
+//! `inkpill.exe --notify "Build done" "all green"` and `inkpill.exe --progress 40 "Export"` write
 //! to the pipe, so no extra binary is needed.
 
 use std::sync::mpsc::{self, Receiver};
@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// The off-screen test instance listens on its own pipe.
 pub fn pipe_name() -> &'static str {
-    if std::env::var_os("ISLET_OFFSCREEN").is_some() { r"\\.\pipe\islet-test" } else { r"\\.\pipe\islet" }
+    if std::env::var_os("INKPILL_OFFSCREEN").is_some() { r"\\.\pipe\inkpill-test" } else { r"\\.\pipe\inkpill" }
 }
 const MAX_REQUEST: usize = 4096;
 const MAX_TEXT: usize = 80;
@@ -85,7 +85,7 @@ impl LiveFeed {
         let (tx, rx) = mpsc::channel();
         let raw = hwnd.0 as isize;
         std::thread::Builder::new()
-            .name("islet-live".into())
+            .name("inkpill-live".into())
             .spawn(move || unsafe {
                 loop {
                     let pipe = CreateNamedPipeW(
@@ -136,13 +136,18 @@ impl LiveFeed {
     }
 }
 
-/// Client side (`islet.exe --notify ...`): write one line to the running instance.
+/// Client side (`inkpill.exe --notify ...`): write one line to the running instance.
 pub fn send(line: &str) -> bool {
     use std::io::Write;
     std::fs::OpenOptions::new().write(true).open(pipe_name()).and_then(|mut f| f.write_all(line.as_bytes())).is_ok()
 }
 
 /// Handles `--notify <title> [sub]` / `--progress <pct> [label]` / `--timer <minutes> [label]` / `--status <text>` / `--clear`; returns true if the args were a live command.
+/// Is this start only a message to the running copy?
+pub fn is_cli(args: &[String]) -> bool {
+    args.get(1).is_some_and(|a| ["--notify", "--progress", "--timer", "--status", "--clear"].contains(&a.as_str()))
+}
+
 pub fn run_cli(args: &[String]) -> Option<bool> {
     let line = match args.get(1).map(String::as_str)? {
         "--notify" => format!("notify {}|{}", args.get(2)?, args.get(3).map(String::as_str).unwrap_or("")),

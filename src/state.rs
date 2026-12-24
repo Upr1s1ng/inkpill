@@ -1,7 +1,7 @@
 
 use std::time::Instant;
 
-use crate::config::{AppConfig, NotchStyle};
+use crate::config::{AppConfig, IslandStyle};
 use crate::modules::devices::NetKind;
 
 /// Which tool the Focus tab is showing.
@@ -25,7 +25,7 @@ impl FocusMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotchState {
+pub enum IslandState {
     Hidden,
     Collapsed,
     Peek,
@@ -308,8 +308,8 @@ pub struct TickOutcome {
     pub needs_repaint: bool,
 }
 
-pub struct NotchStateMachine {
-    pub state: NotchState,
+pub struct IslandStateMachine {
+    pub state: IslandState,
     pub active_tab: ExpandedTab,
     pub width: SpringValue,
     pub height: SpringValue,
@@ -348,12 +348,12 @@ pub struct NotchStateMachine {
     last_step: Instant,
 }
 
-impl NotchStateMachine {
+impl IslandStateMachine {
     pub fn new(cfg: &AppConfig) -> Self {
         let now = Instant::now();
         let (w, h, top, rad) = Self::collapsed_targets(cfg);
         Self {
-            state: NotchState::Collapsed,
+            state: IslandState::Collapsed,
             active_tab: ExpandedTab::Today,
             width: SpringValue::new(w),
             height: SpringValue::new(h),
@@ -386,28 +386,28 @@ impl NotchStateMachine {
 
     fn collapsed_targets(cfg: &AppConfig) -> (f32, f32, f32, f32) {
         match cfg.style {
-            NotchStyle::TopEdge => (cfg.collapsed_width, cfg.collapsed_height, 0.0, cfg.collapsed_height * 0.5 + 2.0),
-            NotchStyle::FloatingPill => (
+            IslandStyle::TopEdge => (cfg.collapsed_width, cfg.collapsed_height, 0.0, cfg.collapsed_height * 0.5 + 2.0),
+            IslandStyle::FloatingPill => (
                 cfg.collapsed_width,
                 cfg.collapsed_height,
                 cfg.top_margin_px,
                 cfg.collapsed_height * 0.5,
             ),
-            NotchStyle::Minimal => (cfg.minimal_width, cfg.minimal_height, 0.0, 6.0),
+            IslandStyle::Minimal => (cfg.minimal_width, cfg.minimal_height, 0.0, 6.0),
         }
     }
 
     pub fn apply_targets(&mut self, cfg: &AppConfig) {
         match self.state {
-            NotchState::Hidden | NotchState::Collapsed => {
+            IslandState::Hidden | IslandState::Collapsed => {
                 let (mut w, mut h, top, rad) = Self::collapsed_targets(cfg);
-                if let (Some(lw), true) = (self.live_width, cfg.style != NotchStyle::Minimal) {
+                if let (Some(lw), true) = (self.live_width, cfg.style != IslandStyle::Minimal) {
                     w = w.max(lw);
                 }
-                if self.live_tall && cfg.style != NotchStyle::Minimal {
+                if self.live_tall && cfg.style != IslandStyle::Minimal {
                     h += 16.0;
                 }
-                if self.state == NotchState::Collapsed && self.hover_active {
+                if self.state == IslandState::Collapsed && self.hover_active {
                     w += 10.0;
                     h += 3.0;
                 }
@@ -416,8 +416,8 @@ impl NotchStateMachine {
                 self.top_offset.set_target(top);
                 self.corner_radius.set_target(rad);
             }
-            NotchState::Peek => {
-                let top = if cfg.style == NotchStyle::FloatingPill {
+            IslandState::Peek => {
+                let top = if cfg.style == IslandStyle::FloatingPill {
                     cfg.top_margin_px
                 } else {
                     0.0
@@ -434,8 +434,8 @@ impl NotchStateMachine {
                 }
                 self.top_offset.set_target(top);
             }
-            NotchState::Expanded => {
-                let top = if cfg.style == NotchStyle::FloatingPill {
+            IslandState::Expanded => {
+                let top = if cfg.style == IslandStyle::FloatingPill {
                     cfg.top_margin_px
                 } else {
                     0.0
@@ -472,9 +472,9 @@ impl NotchStateMachine {
 
     pub fn collapse(&mut self, cfg: &AppConfig) {
         self.state = if self.fullscreen_hidden || self.manual_hidden {
-            NotchState::Hidden
+            IslandState::Hidden
         } else {
-            NotchState::Collapsed
+            IslandState::Collapsed
         };
         self.peek = None;
         self.queue.clear();
@@ -489,7 +489,7 @@ impl NotchStateMachine {
         if self.fullscreen_hidden || self.manual_hidden {
             return;
         }
-        if self.state == NotchState::Expanded && self.active_tab != tab {
+        if self.state == IslandState::Expanded && self.active_tab != tab {
             // Crossfade the body when switching tabs.
             self.tab_fade.value = 0.0;
             self.tab_fade.velocity = 0.0;
@@ -498,7 +498,7 @@ impl NotchStateMachine {
         if let Some(i) = self.tab_order.iter().position(|t| *t == tab) {
             self.tab_pos.set_target(i as f32);
         }
-        self.state = NotchState::Expanded;
+        self.state = IslandState::Expanded;
         self.active_tab = tab;
         self.peek = None;
         self.queue.clear();
@@ -511,10 +511,10 @@ impl NotchStateMachine {
     }
 
     pub fn toggle_expand(&mut self, cfg: &AppConfig) {
-        if self.state == NotchState::Expanded {
+        if self.state == IslandState::Expanded {
             self.pinned_open = false;
             self.collapse(cfg);
-        } else if self.state != NotchState::Hidden {
+        } else if self.state != IslandState::Hidden {
             self.expand(self.active_tab, cfg);
         }
     }
@@ -528,7 +528,7 @@ impl NotchStateMachine {
         subtitle: impl Into<String>,
         cfg: &AppConfig,
     ) {
-        if self.fullscreen_hidden || self.manual_hidden || self.state == NotchState::Expanded {
+        if self.fullscreen_hidden || self.manual_hidden || self.state == IslandState::Expanded {
             return;
         }
         if !cfg.power_alerts && matches!(kind, PeekKind::Charging { .. }) {
@@ -568,7 +568,7 @@ impl NotchStateMachine {
             duration_secs * (cfg.peek_duration_ms as f32 / 2500.0).clamp(0.4, 2.0)
         };
         let now = Instant::now();
-        if let (NotchState::Peek, Some(p)) = (self.state, self.peek.as_mut()) {
+        if let (IslandState::Peek, Some(p)) = (self.state, self.peek.as_mut()) {
             if p.kind.same_slot(&kind) {
                 p.kind = kind;
                 p.title = title.into();
@@ -586,7 +586,7 @@ impl NotchStateMachine {
             started_at: now,
             duration_secs,
         };
-        if self.state == NotchState::Peek {
+        if self.state == IslandState::Peek {
             if let Some(cur) = self.peek.take() {
                 if !banner.kind.urgent() {
                     // Let the one on screen finish; drop the oldest waiting one when too many pile up.
@@ -608,7 +608,7 @@ impl NotchStateMachine {
     fn present(&mut self, mut p: PeekBanner, cfg: &AppConfig) {
         p.started_at = Instant::now();
         self.last_interaction = p.started_at;
-        self.state = NotchState::Peek;
+        self.state = IslandState::Peek;
         self.peek = Some(p);
         self.peek_seq = self.peek_seq.wrapping_add(1);
         self.apply_targets(cfg);
@@ -648,9 +648,9 @@ impl NotchStateMachine {
     pub fn toggle_manual_hide(&mut self, cfg: &AppConfig) {
         self.manual_hidden = !self.manual_hidden;
         self.state = if self.manual_hidden || self.fullscreen_hidden {
-            NotchState::Hidden
+            IslandState::Hidden
         } else {
-            NotchState::Collapsed
+            IslandState::Collapsed
         };
         self.apply_targets(cfg);
     }
@@ -661,9 +661,9 @@ impl NotchStateMachine {
         }
         self.fullscreen_hidden = hidden;
         self.state = if hidden || self.manual_hidden {
-            NotchState::Hidden
+            IslandState::Hidden
         } else {
-            NotchState::Collapsed
+            IslandState::Collapsed
         };
         self.peek = None;
         self.queue.clear();
@@ -676,20 +676,20 @@ impl NotchStateMachine {
         if hovering {
             self.leave_since = None;
             self.collapse_deadline = None;
-            if self.state == NotchState::Collapsed && self.hover_since.is_none() {
+            if self.state == IslandState::Collapsed && self.hover_since.is_none() {
                 self.hover_since = Some(now);
             }
             self.mascot_mood = MascotMood::Wave;
         } else {
             self.hover_since = None;
-            if self.state == NotchState::Expanded
+            if self.state == IslandState::Expanded
                 && !self.input_focused
                 && !self.pinned_open
                 && self.leave_since.is_none()
             {
                 self.leave_since = Some(now);
             }
-            if self.state == NotchState::Collapsed {
+            if self.state == IslandState::Collapsed {
                 self.mascot_mood = MascotMood::Awake;
             }
         }
@@ -699,7 +699,7 @@ impl NotchStateMachine {
 
     /// Collapses the expanded panel after `grace` unless the pointer arrives first.
     pub fn arm_auto_collapse(&mut self, grace: std::time::Duration) {
-        if self.state != NotchState::Expanded || self.pinned_open || self.hover_active {
+        if self.state != IslandState::Expanded || self.pinned_open || self.hover_active {
             return;
         }
         self.collapse_deadline = Some(Instant::now() + grace);
@@ -708,18 +708,18 @@ impl NotchStateMachine {
     /// Restarts the hover-to-open timer: called while the pointer is still moving
     /// fast, so a quick pass across the top edge doesn't pop the panel open.
     pub fn restart_hover_dwell(&mut self) {
-        if self.state == NotchState::Collapsed && self.hover_since.is_some() {
+        if self.state == IslandState::Collapsed && self.hover_since.is_some() {
             self.hover_since = Some(Instant::now());
         }
     }
 
-    pub fn update_cursor_look(&mut self, cursor_x: f32, notch_center_x: f32) {
-        let diff = ((cursor_x - notch_center_x) / 90.0).clamp(-1.0, 1.0);
+    pub fn update_cursor_look(&mut self, cursor_x: f32, island_center_x: f32) {
+        let diff = ((cursor_x - island_center_x) / 90.0).clamp(-1.0, 1.0);
         self.look_x += (diff - self.look_x) * 0.35;
     }
 
     pub fn update_mascot_idle(&mut self, cfg: &AppConfig, has_live_activity: bool) {
-        if !cfg.mascot_enabled || has_live_activity || self.state != NotchState::Collapsed {
+        if !cfg.mascot_enabled || has_live_activity || self.state != IslandState::Collapsed {
             self.mascot_mood = MascotMood::Awake;
             return;
         }
@@ -750,7 +750,7 @@ impl NotchStateMachine {
         self.last_step = now;
         let mut changed = false;
 
-        if self.state == NotchState::Peek {
+        if self.state == IslandState::Peek {
             if self.hover_active {
                 self.hold_peek();
             }
@@ -762,14 +762,14 @@ impl NotchStateMachine {
             }
         }
 
-        if self.state == NotchState::Collapsed && self.hover_active && !cfg.open_click {
+        if self.state == IslandState::Collapsed && self.hover_active && !cfg.open_click {
             if let Some(since) = self.hover_since {
                 if now.duration_since(since).as_millis() as u64 >= cfg.hover_expand_delay_ms {
                     self.expand(self.active_tab, cfg);
                     changed = true;
                 }
             }
-        } else if self.state == NotchState::Expanded
+        } else if self.state == IslandState::Expanded
             && !self.hover_active
             && !self.input_focused
             && !self.pinned_open
@@ -796,7 +796,7 @@ impl NotchStateMachine {
         let pending = self.hover_since.is_some()
             || self.leave_since.is_some()
             || self.collapse_deadline.is_some()
-            || self.state == NotchState::Peek;
+            || self.state == IslandState::Peek;
 
         TickOutcome {
             needs_timer: anim || pending,
@@ -827,12 +827,12 @@ mod motion_tests {
 mod queue_tests {
     use super::*;
 
-    fn machine() -> (NotchStateMachine, AppConfig) {
+    fn machine() -> (IslandStateMachine, AppConfig) {
         let cfg = AppConfig::default();
-        (NotchStateMachine::new(&cfg), cfg)
+        (IslandStateMachine::new(&cfg), cfg)
     }
 
-    fn title(sm: &NotchStateMachine) -> &str {
+    fn title(sm: &IslandStateMachine) -> &str {
         sm.peek.as_ref().map(|p| p.title.as_str()).unwrap_or("")
     }
 
@@ -847,7 +847,7 @@ mod queue_tests {
         assert_eq!(title(&sm), "b");
         sm.dismiss_peek(&cfg);
         sm.dismiss_peek(&cfg);
-        assert_eq!(sm.state, NotchState::Collapsed);
+        assert_eq!(sm.state, IslandState::Collapsed);
     }
 
     #[test]
@@ -906,12 +906,12 @@ mod collapse_tests {
     #[test]
     fn an_old_auto_collapse_does_not_close_the_next_open() {
         let cfg = AppConfig::default();
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.expand(ExpandedTab::Today, &cfg);
         sm.arm_auto_collapse(std::time::Duration::ZERO);
         sm.collapse(&cfg);
         sm.expand(ExpandedTab::Today, &cfg);
         sm.tick(&cfg);
-        assert_eq!(sm.state, NotchState::Expanded);
+        assert_eq!(sm.state, IslandState::Expanded);
     }
 }

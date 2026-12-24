@@ -1,6 +1,6 @@
 # The app's own interface code, compiled for the website. See ../README.md.
 [package]
-name = "islet-web"
+name = "inkpill-web"
 version = "0.0.0"
 edition = "2021"
 publish = false

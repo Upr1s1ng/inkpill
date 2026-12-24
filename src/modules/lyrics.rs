@@ -318,7 +318,7 @@ pub(crate) fn winhttp_bytes(host: &str, path_and_query: &str) -> Option<Vec<u8>>
 fn session() -> Option<*mut core::ffi::c_void> {
     static SESSION: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     let h = *SESSION.get_or_init(|| unsafe {
-        let agent = HSTRING::from("IsletWindows/0.1");
+        let agent = HSTRING::from("InkpillWindows/0.1");
         let h = WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
         if !h.is_null() {
             // Ask for compressed answers; a server that has none sends plain text.
@@ -486,7 +486,7 @@ pub fn fetch_lyrics_async(
         return;
     }
     std::thread::spawn(move || {
-        // A hand-made `Artist - Title.lrc` in %LOCALAPPDATA%\Islet\lyrics wins over every online source.
+        // A hand-made `Artist - Title.lrc` in %LOCALAPPDATA%\Inkpill\lyrics wins over every online source.
         if let Some(res) = override_lyrics(&key, &title, &artist) {
             deliver(res, &tx);
             return;

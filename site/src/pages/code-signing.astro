@@ -4,7 +4,7 @@ import { signingMd, REPO } from '../lib/repo';
 import { render } from '../lib/markdown';
 const html = await render(signingMd);
 ---
-<Page title="Code signing policy" lead="Who can sign Islet, what gets signed, and how builds are made." description="How Islet release binaries are built and signed, and who is responsible.">
+<Page title="Code signing policy" lead="Who can sign Inkpill, what gets signed, and how builds are made." description="How Inkpill release binaries are built and signed, and who is responsible.">
   <div class="band d1"><div class="wrap"><div class="prose"><Fragment set:html={html} />
     <h2>Until then</h2><p>Releases are unsigned, and Windows may warn you. The <a href="/download/">Download page</a> shows how to check a file’s SHA-256 and prove which workflow built it. Security problems go through <a href={`${REPO}/blob/main/SECURITY.md`}>GitHub Security Advisories</a>.</p></div></div></div>
 </Page>

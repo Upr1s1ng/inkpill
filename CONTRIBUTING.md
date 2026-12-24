@@ -1,21 +1,21 @@
-# Contributing to Islet
+# Contributing to Inkpill
 
-Thanks for helping! Islet is a small pure-Rust Windows app, and it is **built with AI assistance** (see the README). Human and AI contributions are equally welcome.
+Thanks for helping! Inkpill is a small pure-Rust Windows app, and it is **built with AI assistance** (see the README). Human and AI contributions are equally welcome.
 
 ## Setup
 
 ```powershell
-git clone https://github.com/Upr1s1ng/islet
-cd islet
+git clone https://github.com/Upr1s1ng/inkpill
+cd inkpill
 cargo build --release
 cargo test
 ```
 
-Use `$env:CARGO_TARGET_DIR="target-dev"` for dev builds so a running `target\release\islet.exe` is never locked.
+Use `$env:CARGO_TARGET_DIR="target-dev"` for dev builds so a running `target\release\inkpill.exe` is never locked.
 
 ## Working on the UI without a window
 
-`islet.exe --snapshot <folder>` renders every state (tabs, peeks, HUDs, collapsed styles) to PNGs offscreen. Add a new case in `src/snapshot.rs` for any UI you add and look at the PNG before opening a PR. Please do not launch the visible window while a fullscreen game is running.
+`inkpill.exe --snapshot <folder>` renders every state (tabs, peeks, HUDs, collapsed styles) to PNGs offscreen. Add a new case in `src/snapshot.rs` for any UI you add and look at the PNG before opening a PR. Please do not launch the visible window while a fullscreen game is running.
 
 ## Guidelines
 
@@ -28,7 +28,7 @@ Use `$env:CARGO_TARGET_DIR="target-dev"` for dev builds so a running `target\rel
 
 ## Reporting bugs
 
-Open an issue using the bug template. Include your Windows version, the Islet version (Settings footer) and steps to reproduce. For UI problems a `--snapshot` PNG helps.
+Open an issue using the bug template. Include your Windows version, the Inkpill version (Settings footer) and steps to reproduce. For UI problems a `--snapshot` PNG helps.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is organised.
 See also [docs/ADDING.md](docs/ADDING.md) (adding a peek, tab or module) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).

@@ -16,7 +16,7 @@ extern "C" {
     fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32);
     fn arc(cx: f32, cy: f32, r: f32, a0: f32, a1: f32);
     fn poly(pts: *const f32, n: usize, close: i32);
-    fn notch(x: f32, y: f32, w: f32, h: f32, br: f32, ear: f32);
+    fn edge(x: f32, y: f32, w: f32, h: f32, br: f32, ear: f32);
     fn fill();
     fn stroke(w: f32);
     fn clip(x: f32, y: f32, w: f32, h: f32, snap: i32);
@@ -213,7 +213,7 @@ impl D2dRenderer {
     fn outline(x: f32, y: f32, w: f32, h: f32, bottom_r: f32, ear_r: f32) {
         let ear = ear_r.min(h * 0.45).max(2.0);
         let br = bottom_r.min(w * 0.45).min(h * 0.9).max(2.0);
-        unsafe { notch(x, y, w, h, br, ear) };
+        unsafe { edge(x, y, w, h, br, ear) };
     }
 
     pub fn glow_in_round_rect(&self, rr: (f32, f32, f32, f32, f32), glow: (f32, f32, f32, f32), color: D2D1_COLOR_F) {
@@ -224,7 +224,7 @@ impl D2dRenderer {
         }
     }
 
-    pub fn glow_in_notch(&self, o: (f32, f32, f32, f32, f32, f32), glow: (f32, f32, f32, f32), color: D2D1_COLOR_F) {
+    pub fn glow_in_edge(&self, o: (f32, f32, f32, f32, f32, f32), glow: (f32, f32, f32, f32), color: D2D1_COLOR_F) {
         Self::outline(o.0, o.1, o.2, o.3, o.4, o.5);
         unsafe {
             radial(glow.0, glow.1, glow.2, glow.3, pack(color), pack(clear_of(color)));
@@ -232,7 +232,7 @@ impl D2dRenderer {
         }
     }
 
-    pub fn draw_top_edge_notch(&self, x: f32, y: f32, w: f32, h: f32, bottom_r: f32, ear_r: f32, top_col: D2D1_COLOR_F, bot_col: D2D1_COLOR_F, border_col: D2D1_COLOR_F) {
+    pub fn draw_top_edge_island(&self, x: f32, y: f32, w: f32, h: f32, bottom_r: f32, ear_r: f32, top_col: D2D1_COLOR_F, bot_col: D2D1_COLOR_F, border_col: D2D1_COLOR_F) {
         Self::outline(x, y, w, h, bottom_r, ear_r);
         unsafe {
             linear(0.0, y, 0.0, y + h, pack(top_col), pack(bot_col));
@@ -305,7 +305,7 @@ impl D2dRenderer {
             return;
         }
         unsafe {
-            solid(pack(color));
+            solid(pack(crate::ui::theme::text_color(color)));
             text(s.as_ptr(), s.len(), x, y, w, h.max(1.0), fmt.0, align as u32);
         }
     }

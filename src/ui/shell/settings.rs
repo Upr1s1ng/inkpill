@@ -11,12 +11,12 @@ pub(super) const SIDEBAR_W: f32 = 196.0;
 
 /// (label, subtitle) of each settings page, in sidebar order.
 pub(super) const SETTINGS_PAGES: [(&str, &str); SETTINGS_PAGE_COUNT] = [
-    ("General", "How Islet starts, hides and what keys it answers to"),
+    ("General", "How Inkpill starts, hides and what keys it answers to"),
     ("Behaviour", "Timing and placement of the island"),
     ("Alerts", "What pops out of the island, and for how long"),
     ("Appearance", "Make the island look and feel like yours"),
     ("Music & Focus", "Lyrics, water and focus timer"),
-    ("Integrations", "Link the apps Islet can control"),
+    ("Integrations", "Link the apps Inkpill can control"),
     ("About", "Version, updates and credits"),
 ];
 
@@ -122,7 +122,7 @@ pub fn draw_settings_window(
     d2d.draw_round_rect(22.0, 26.0, 38.0, 20.0, 10.0, rgba(255, 255, 255, 0.22), 1.0);
     d2d.fill_circle(49.0, 36.0, 3.2, rgba(132, 118, 255, 1.0));
     d2d.draw_text(
-        "Islet",
+        "Inkpill",
         70.0,
         22.0,
         100.0,
@@ -730,7 +730,7 @@ pub(super) fn settings_general(
             ),
             (
                 "Start with Windows",
-                "Launch Islet when you sign in",
+                "Launch Inkpill when you sign in",
                 data.autostart,
                 UiAction::ToggleAutostart,
             ),
@@ -881,7 +881,7 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellDa
             (
                 "Windows notifications",
                 if data.live.toast_denied {
-                    "Allow Islet under Windows Settings > Privacy & security > Notifications"
+                    "Allow Inkpill under Windows Settings > Privacy & security > Notifications"
                 } else {
                     "Mirror them here with an Open button. They never leave this PC"
                 },
@@ -987,9 +987,9 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellDa
 
 pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let styles = [
-        NotchStyle::TopEdge,
-        NotchStyle::FloatingPill,
-        NotchStyle::Minimal,
+        IslandStyle::TopEdge,
+        IslandStyle::FloatingPill,
+        IslandStyle::Minimal,
     ];
     let si = styles.iter().position(|s| *s == cfg.style).unwrap_or(0);
     let monitors: Vec<String> = (1..=data.live.monitors.min(3)).map(|i| i.to_string()).collect();
@@ -999,7 +999,7 @@ pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, data: &She
     type Row<'a> = (&'a str, &'a str, f32, &'a [&'a str], usize, &'a dyn Fn(usize) -> UiAction);
     let set_style = |i: usize| UiAction::SetStyle(styles[i]);
     let mut rows: Vec<Row> = vec![
-        ("Style", "Shape and position of the island", 230.0, &["Notch", "Pill", "Minimal"], si, &set_style),
+        ("Style", "Shape and position of the island", 230.0, &["Edge", "Pill", "Minimal"], si, &set_style),
         ("Theme", "Dark, light, or follow Windows", 230.0, &["Dark", "Light", "Auto"], cfg.theme.min(2) as usize, &|i| UiAction::SetTheme(i as u8)),
         (
             "Accent colour",
@@ -1353,7 +1353,7 @@ pub(super) fn settings_integrations(d2d: &D2dRenderer, data: &ShellData<'_>, b: 
         &dc_btn,
     );
     d2d.draw_text(
-        "Both links stay on this PC. Islet talks to Spotify's web API and to Discord's local app.",
+        "Both links stay on this PC. Inkpill talks to Spotify's web API and to Discord's local app.",
         b.x + 4.0,
         b.y + card_h * 2.0 + 30.0,
         b.w - 8.0,
@@ -1375,7 +1375,7 @@ pub(super) fn settings_about(
     let top = Rect::new(b.x, b.y, b.w, 74.0);
     card_tinted(d2d, top, rgba(132, 118, 255, 1.0), 0.14);
     d2d.draw_text(
-        &format!("Islet v{CURRENT}"),
+        &format!("Inkpill v{CURRENT}"),
         top.x + 20.0,
         top.y + 12.0,
         top.w - 220.0,
@@ -1485,7 +1485,7 @@ pub(super) fn settings_about(
         ),
         ("Made with AI assistance (Claude).", TEXT_SECONDARY),
         (
-            "Settings and data live in %LOCALAPPDATA%\\Islet.",
+            "Settings and data live in %LOCALAPPDATA%\\Inkpill.",
             TEXT_MUTED,
         ),
     ];
@@ -1539,7 +1539,7 @@ pub(super) fn settings_about(
         UiAction::ImportSettings,
     );
     d2d.draw_text(
-        "Desktop\\islet-settings.json, no tokens",
+        "Desktop\\inkpill-settings.json, no tokens",
         b.x + 322.0,
         y2,
         b.w - 322.0,

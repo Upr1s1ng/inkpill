@@ -57,7 +57,7 @@ impl DownloadWatcher {
         let partial = Arc::new(Mutex::new(None));
         let shared = partial.clone();
         std::thread::Builder::new()
-            .name("notch-downloads".into())
+            .name("inkpill-downloads".into())
             .spawn(move || {
                 if let Some(dir) = downloads_dir() {
                     watch(&dir, &tx, raw, msg, &shared);

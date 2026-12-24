@@ -65,7 +65,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-use crate::config::{AppConfig, Flag, NotchStyle, Pick};
+use crate::config::{AppConfig, Flag, IslandStyle, Pick};
 use crate::modules::activity::{self, Activity, ActivityKind, LiveInfo};
 use crate::modules::audio::{looks_like_headphones, AppAudioSession, AudioController};
 use crate::modules::brightness::{BrightnessState, BrightnessWorker};
@@ -94,7 +94,7 @@ use crate::modules::timer::{live_timer, TimerState};
 use crate::modules::updater::{UpStatus, Updater};
 use crate::modules::water::WaterTracker;
 use crate::os::d2d::D2dRenderer;
-use crate::state::{ExpandedTab, FocusMode, NotchState, NotchStateMachine, PeekKind};
+use crate::state::{ExpandedTab, FocusMode, IslandState, IslandStateMachine, PeekKind};
 use crate::ui::shell::{
     draw_settings_window, draw_shell, expanded_height_for, lyric_ticker_active, ShellData,
     UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_DC_IN, SLIDER_DC_OUT, SLIDER_DC_USER,
@@ -229,7 +229,7 @@ thread_local! {
 struct WindowInner {
     hwnd: HWND,
     cfg: AppConfig,
-    sm: NotchStateMachine,
+    sm: IslandStateMachine,
     d2d: D2dRenderer,
     hits: UiHitMap,
     dpi: f32,
@@ -397,19 +397,22 @@ mod tray;
 mod width;
 
 use proc::{win_event_proc, wndproc};
-use tray::{is_autostart_enabled, make_notch_icon, play_chime, toggle_autostart};
+use tray::{carry_over_autostart, is_autostart_enabled, make_app_icon, play_chime, toggle_autostart};
 
-pub struct NotchWindow;
+pub struct IslandWindow;
 
-impl NotchWindow {
+impl IslandWindow {
     pub fn run() -> windows::core::Result<()> {
         // Single instance: a second launch just exits.
         let _mutex =
-            unsafe { CreateMutexW(None, true, w!("Local\\Notch.DynamicIsland.SingleInstance"))? };
+            unsafe { CreateMutexW(None, true, w!("Local\\Inkpill.SingleInstance"))? };
         let second = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-        // ISLET_MULTI=1 lets a development build run beside the installed one.
-        if second && std::env::var_os("ISLET_MULTI").is_none() && another_instance_has_window() {
+        // INKPILL_MULTI=1 lets a development build run beside the installed one.
+        if second && std::env::var_os("INKPILL_MULTI").is_none() && another_instance_has_window() {
             return Ok(());
+        }
+        if std::env::var_os("INKPILL_MULTI").is_none() {
+            carry_over_autostart();
         }
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -424,11 +427,11 @@ impl NotchWindow {
         let cfg = AppConfig::load();
         cfg.apply_globals();
         let cfg_show_lyrics = cfg.show_lyrics;
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.set_tab_order(&cfg.tab_order);
         let hinst = unsafe { GetModuleHandleW(None)? };
-        let tray_icon = make_notch_icon();
-        let class_name = w!("NotchD2DWindowClass");
+        let tray_icon = make_app_icon();
+        let class_name = w!("InkpillWindow");
         unsafe {
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -446,7 +449,7 @@ impl NotchWindow {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                 class_name,
-                w!("Islet"),
+                w!("Inkpill"),
                 WS_POPUP,
                 0,
                 0,
@@ -668,11 +671,11 @@ impl NotchWindow {
     }
 }
 
-/// `ISLET_OFFSCREEN=1` (tests): the real app, but its windows sit far off every display, never
+/// `INKPILL_OFFSCREEN=1` (tests): the real app, but its windows sit far off every display, never
 /// take the keyboard and add no tray icon.
 fn offscreen() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("ISLET_OFFSCREEN").is_some())
+    *ON.get_or_init(|| std::env::var_os("INKPILL_OFFSCREEN").is_some())
 }
 
 /// Gives a window of ours the keyboard.
@@ -684,11 +687,11 @@ fn take_foreground(hwnd: HWND) {
     }
 }
 
-/// True when a live Notch window exists. A leftover process that holds the
+/// True when a live Inkpill window exists. A leftover process that holds the
 /// mutex but has no window (e.g. one stuck shutting down) does not count.
 fn another_instance_has_window() -> bool {
     for _ in 0..20 {
-        if unsafe { FindWindowW(w!("NotchD2DWindowClass"), PCWSTR::null()) }
+        if unsafe { FindWindowW(w!("InkpillWindow"), PCWSTR::null()) }
             .is_ok_and(|h| !h.is_invalid())
         {
             return true;
@@ -704,7 +707,7 @@ impl WindowInner {
         std::env::var_os("USERPROFILE").map(|u| {
             std::path::PathBuf::from(u)
                 .join("Desktop")
-                .join("islet-settings.json")
+                .join("inkpill-settings.json")
         })
     }
 
@@ -807,21 +810,21 @@ impl WindowInner {
             && (speakers_fading
                 || self.accent_settling()
                 || self.swapping()
-                || (self.sm.state == NotchState::Expanded
+                || (self.sm.state == IslandState::Expanded
                     && self.sm.active_tab == ExpandedTab::Tasks
                     && self.task_pop_state().is_some())
                 || match self.sm.state {
-                    NotchState::Collapsed => {
+                    IslandState::Collapsed => {
                         ((playing && !counting) || self.live_info.main().is_some())
-                            && self.cfg.style != NotchStyle::Minimal
+                            && self.cfg.style != IslandStyle::Minimal
                     }
-                    NotchState::Peek => self
+                    IslandState::Peek => self
                         .sm
                         .peek
                         .as_ref()
                         .map(|p| p.kind == PeekKind::Media)
                         .unwrap_or(false),
-                    NotchState::Expanded => match self.sm.active_tab {
+                    IslandState::Expanded => match self.sm.active_tab {
                         ExpandedTab::Media | ExpandedTab::Today => {
                             playing || self.seek_preview.is_some()
                         }
@@ -833,13 +836,13 @@ impl WindowInner {
                         }
                         _ => false,
                     },
-                    NotchState::Hidden => false,
+                    IslandState::Hidden => false,
                 });
         // 60 fps while the collapsed lyric ticker is up so line slides look smooth.
         let ms = if need
             && (self.swapping()
                 || self.task_pop_state().is_some()
-                || (self.sm.state == NotchState::Collapsed
+                || (self.sm.state == IslandState::Collapsed
                     && lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
                     && line_transition_near(
                         &self.lyrics_res.synced,
@@ -847,7 +850,7 @@ impl WindowInner {
                     )))
         {
             16
-        } else if self.sm.state == NotchState::Collapsed
+        } else if self.sm.state == IslandState::Collapsed
             && !lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
         {
             // Only the little bars or a ring move.
@@ -876,7 +879,7 @@ impl WindowInner {
         let h = self.sm.height.value.max(self.sm.height.target);
         // The minimal bar draws neither badge nor avatars: don't reserve (click-blocking) room.
         let minimal =
-            self.cfg.style == NotchStyle::Minimal && self.sm.state == NotchState::Collapsed;
+            self.cfg.style == IslandStyle::Minimal && self.sm.state == IslandState::Collapsed;
         let ear = if minimal { 6.0 } else { 12.0 };
         // Room for the mute / deafen badge on the left.
         let badge = badge && !minimal;
@@ -1062,7 +1065,7 @@ impl WindowInner {
     /// A new image on the clipboard: show it in a peek with a Save button.
     fn on_clipboard_image(&mut self) {
         if !clipboard_has_only_image()
-            || matches!(self.sm.state, NotchState::Expanded | NotchState::Hidden)
+            || matches!(self.sm.state, IslandState::Expanded | IslandState::Hidden)
         {
             return;
         }
@@ -1143,7 +1146,7 @@ impl WindowInner {
     }
 
     fn paint(&mut self) {
-        if self.sm.state == NotchState::Hidden {
+        if self.sm.state == IslandState::Hidden {
             self.set_visible(false);
             return;
         }
@@ -1165,7 +1168,7 @@ impl WindowInner {
         let up_state = self.updater.snapshot();
         // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
         let tasks_tab =
-            self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
+            self.sm.state == IslandState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
         let filtered = if tasks_tab {
             self.tasks.filtered(self.task_filter)
         } else {
@@ -1173,7 +1176,7 @@ impl WindowInner {
         };
         let open = self.tasks.open_count();
         // Home search doubles as a command bar (maths, units, currency, timers, "open …").
-        let cmd: Option<Command> = if self.sm.state == NotchState::Expanded
+        let cmd: Option<Command> = if self.sm.state == IslandState::Expanded
             && self.sm.active_tab == ExpandedTab::Today
             && !self.search_text.is_empty()
         {
@@ -1478,7 +1481,7 @@ impl WindowInner {
     fn important_peek(&mut self, kind: PeekKind, title: String, subtitle: String) {
         // While hidden (fullscreen game) or expanded a peek can't show, so keep it
         // for when the island is back to its resting state.
-        if matches!(self.sm.state, NotchState::Hidden | NotchState::Expanded) {
+        if matches!(self.sm.state, IslandState::Hidden | IslandState::Expanded) {
             self.missed.retain(|(k, _, _)| *k != kind);
             self.missed.push((kind, title, subtitle));
         } else {
@@ -1489,7 +1492,7 @@ impl WindowInner {
 
     /// Shows the latest reminder that fired while the island was hidden.
     fn replay_missed(&mut self) {
-        if self.sm.state == NotchState::Hidden {
+        if self.sm.state == IslandState::Hidden {
             return;
         }
         if let Some((kind, title, sub)) = self.missed.pop() {
@@ -1510,12 +1513,12 @@ impl WindowInner {
         let cfg = self.cfg.clone();
         let was = self.sm.state;
         self.sm.set_fullscreen_hidden(fs, &cfg);
-        if self.sm.state == NotchState::Hidden {
+        if self.sm.state == IslandState::Hidden {
             if self.focused_input.is_some() {
                 self.set_smart_focus(None);
             }
             self.set_visible(false);
-        } else if was == NotchState::Hidden {
+        } else if was == IslandState::Hidden {
             self.replay_missed();
             self.paint();
         }
@@ -1701,7 +1704,7 @@ impl WindowInner {
             self.drawer_open(),
             self.lists_open(),
         );
-        if self.sm.state != NotchState::Expanded && cfg.on(Flag::UiSounds) {
+        if self.sm.state != IslandState::Expanded && cfg.on(Flag::UiSounds) {
             crate::os::sounds::open();
         }
         self.hits.nav = None;

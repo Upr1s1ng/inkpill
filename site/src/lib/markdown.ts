@@ -20,7 +20,7 @@ const LINKS: Record<string, string> = {
   'PRIVACY.md': '/privacy/',
   'CHANGELOG.md': '/changelog/',
   'docs/TROUBLESHOOTING.md': '/docs/troubleshooting/',
-  'https://github.com/Upr1s1ng/islet/releases': '/download/',
+  'https://github.com/Upr1s1ng/inkpill/releases': '/download/',
 };
 
 export const esc = (s: string) =>

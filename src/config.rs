@@ -5,13 +5,13 @@ use std::path::PathBuf;
 use crate::json_mini::{self, JsonVal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotchStyle {
+pub enum IslandStyle {
     TopEdge,
     FloatingPill,
     Minimal,
 }
 
-impl NotchStyle {
+impl IslandStyle {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::TopEdge => "top_edge",
@@ -56,7 +56,7 @@ impl VisibilityMode {
 
 #[derive(Debug, Clone)]
 pub struct AppConfig {
-    pub style: NotchStyle,
+    pub style: IslandStyle,
     pub visibility_mode: VisibilityMode,
     pub mascot_enabled: bool,
     pub exclude_from_capture: bool,
@@ -217,7 +217,7 @@ pub const TAB_COUNT: usize = 8;
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            style: NotchStyle::TopEdge,
+            style: IslandStyle::TopEdge,
             visibility_mode: VisibilityMode::Fixed,
             mascot_enabled: true,
             exclude_from_capture: false,
@@ -312,12 +312,7 @@ pub fn app_data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let dir = base.join("Islet");
-    // Before the rename (v0.1.3) the folder was called Notch: carry the settings over.
-    let old = base.join("Notch");
-    if !dir.exists() && old.exists() {
-        let _ = fs::rename(&old, &dir);
-    }
+    let dir = crate::legacy::data_dir(&base);
     let _ = fs::create_dir_all(&dir);
     dir
 }
@@ -450,7 +445,7 @@ impl AppConfig {
         };
         let mut cfg = Self::default();
         if let Some(s) = map.get("style").and_then(JsonVal::as_str) {
-            cfg.style = NotchStyle::from_str(s);
+            cfg.style = IslandStyle::from_str(s);
         }
         if let Some(s) = map.get("visibility_mode").and_then(JsonVal::as_str) {
             cfg.visibility_mode = VisibilityMode::from_str(s);
@@ -780,7 +775,7 @@ mod tests {
 
     fn tmp(name: &str, body: &str) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("islet-cfg-test-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("inkpill-cfg-test-{}-{name}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let p = dir.join("config.json");
         fs::write(&p, body).unwrap();
@@ -790,7 +785,7 @@ mod tests {
     #[test]
     fn missing_file_gives_defaults() {
         let p = std::env::temp_dir()
-            .join("islet-cfg-does-not-exist")
+            .join("inkpill-cfg-does-not-exist")
             .join("config.json");
         assert_eq!(
             AppConfig::load_from(&p).ui_size,

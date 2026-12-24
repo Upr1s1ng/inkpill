@@ -4,7 +4,7 @@ about: Suggest an improvement
 labels: enhancement
 ---
 
-**What would you like Islet to do?**
+**What would you like Inkpill to do?**
 
 **Why is it useful?**
 

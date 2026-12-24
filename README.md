@@ -1,8 +1,8 @@
-<p align="center"><img src="assets/icon.png" width="112" alt="Islet icon"/></p>
+<p align="center"><img src="assets/icon.png" width="112" alt="Inkpill icon"/></p>
 
-# Islet — a Dynamic Island for Windows 10 & 11
+# Inkpill — a Dynamic Island for Windows 10 & 11
 
-[![Release](https://github.com/Upr1s1ng/islet/actions/workflows/release.yml/badge.svg)](https://github.com/Upr1s1ng/islet/actions/workflows/release.yml)
+[![Release](https://github.com/Upr1s1ng/inkpill/actions/workflows/release.yml/badge.svg)](https://github.com/Upr1s1ng/inkpill/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange)
@@ -10,13 +10,11 @@
 
 A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of your screen: now playing with live karaoke lyrics, volume and brightness HUDs, timers, tasks, water reminders, a file shelf, a command bar and more. Written in **pure Rust** with Direct2D and DirectWrite. No Electron, no WebView, about 70 MB of memory in use.
 
-![Islet home tab](docs/screenshots/home.png)
+![Inkpill home tab](docs/screenshots/home.png)
 
 > **Made with AI.** This project was designed, written and is maintained by **Claude (Anthropic's AI coding agent) working with its human owner**, [@Upr1s1ng](https://github.com/Upr1s1ng). Most of the code, the documentation and the commit history are AI-generated and human-directed. Everything is open source: read it, test it, and file issues like with any other project. See [AI disclosure](#ai-disclosure).
 
 ---
-
-> Islet was called *Notch* until v0.1.3 (renamed in v0.1.4). Existing installs update in place and keep their settings.
 
 ## Contents
 
@@ -36,7 +34,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 </table>
 
 - **Collapsed island** shows what matters: the song title or the **current lyric line** (the island resizes to fit each line, in sync with the slide), timer countdowns, clock, battery, privacy dots when a mic or camera is in use.
-- **Your own lyrics**: drop an `Artist - Title.lrc` file into `%LOCALAPPDATA%\Islet\lyrics` and it overrides every online source for that song.
+- **Your own lyrics**: drop an `Artist - Title.lrc` file into `%LOCALAPPDATA%\Inkpill\lyrics` and it overrides every online source for that song.
 - **Live lyrics** are fetched from [lrclib](https://lrclib.net) with fallbacks (fuzzy matching, then NetEase Music) and cached locally. Lyrics are opt-in (button on the Music tab) and the choice is remembered. A karaoke edge lights each word as it's sung. *Full screen* fills the display with them, and *Translate lyrics* (Settings > Music & Focus) adds your language under each line.
 - **Peeks and HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, audio device switched, finished downloads (with *Open*), copied screenshots (with *Save*), USB / Bluetooth / Wi-Fi / VPN changes, water and task reminders.
 - **Notifications (opt-in):** Windows notifications on the island, with *Open* and per-app mute.
@@ -62,7 +60,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 | `upper/lower/title/slug text`, `count text`, `urlenc/urldec text` | text tools |
 | `epoch 1700000000`, `date +30d`, `days until 2027-01-01` | timestamps and date maths |
 | `win chrome` | window switcher: Enter brings the matching window to the front |
-| `next` / `agenda`, `join` | next event from `%LOCALAPPDATA%\Islet\calendar.ics` (or a path in `calendar_path.txt`); `join` opens its Teams/Zoom/Meet link; a peek appears 5 min before |
+| `next` / `agenda`, `join` | next event from `%LOCALAPPDATA%\Inkpill\calendar.ics` (or a path in `calendar_path.txt`); `join` opens its Teams/Zoom/Meet link; a peek appears 5 min before |
 | `weather colombo` | current weather for the city you type (Open-Meteo; only the city name is sent) |
 | `set accent #ff8800`, `set city colombo` | custom accent colour, city for the Home weather card (`set city off` removes it) |
 | `open notepad`, `open github.com` | launches a pinned app, alias, site or path |
@@ -74,25 +72,25 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 
 ## Install
 
-1. Download `islet.exe`, or the portable zip `islet-portable-x64.zip` (extract anywhere and run; settings stay in the `data` folder beside it, delete `portable.txt` to use AppData) from **[Releases](https://github.com/Upr1s1ng/islet/releases)**.
-2. Run it. Islet sits at the top of the screen; right-click the island or the tray icon for *Start with Windows* and *Quit*.
+1. Download `inkpill.exe`, or the portable zip `inkpill-portable-x64.zip` (extract anywhere and run; settings stay in the `data` folder beside it, delete `portable.txt` to use AppData) from **[Releases](https://github.com/Upr1s1ng/inkpill/releases)**.
+2. Run it. Inkpill sits at the top of the screen; right-click the island or the tray icon for *Start with Windows* and *Quit*.
 
-**Updating.** After the first install Islet updates itself: *Settings → Updates* checks the latest GitHub Release (automatically every 12 h unless you turn *Auto-check* off) and **Install & restart** downloads `islet.exe`, verifies it against the release's `SHA256SUMS.txt`, swaps it in and relaunches. Nothing installs without your click. Store (MSIX) installs update through the Store.
+**Updating.** After the first install Inkpill updates itself: *Settings → Updates* checks the latest GitHub Release (automatically every 12 h unless you turn *Auto-check* off) and **Install & restart** downloads `inkpill.exe`, verifies it against the release's `SHA256SUMS.txt`, swaps it in and relaunches. Nothing installs without your click. Store (MSIX) installs update through the Store.
 
-**Windows SmartScreen / Smart App Control.** Builds are not signed with a paid certificate unless the release says so. If Windows shows *"Windows protected your PC"* click **More info → Run anyway**. If *Smart App Control* is **On**, Windows blocks every unsigned program: either build it yourself (below) or turn that feature off. You can verify a download came from this repository's CI with `gh attestation verify islet.exe --owner Upr1s1ng`. Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+**Windows SmartScreen / Smart App Control.** Builds are not signed with a paid certificate unless the release says so. If Windows shows *"Windows protected your PC"* click **More info → Run anyway**. If *Smart App Control* is **On**, Windows blocks every unsigned program: either build it yourself (below) or turn that feature off. You can verify a download came from this repository's CI with `gh attestation verify inkpill.exe --owner Upr1s1ng`. Details: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-**Build it locally with nothing installed:** download [`build-local.cmd`](build-local.cmd) (or clone the repo) and double-click it. It fetches a private Rust toolchain and linker into a `build-tools` folder, builds, and leaves `islet.exe` beside it. Smart App Control can still block the downloaded compiler tools; if so, only turning that feature off helps.
+**Build it locally with nothing installed:** download [`build-local.cmd`](build-local.cmd) (or clone the repo) and double-click it. It fetches a private Rust toolchain and linker into a `build-tools` folder, builds, and leaves `inkpill.exe` beside it. Smart App Control can still block the downloaded compiler tools; if so, only turning that feature off helps.
 
 ## Optional setup
 
-Islet works fully out of the box. Two features need a free developer app **of your own**, because Discord and Spotify only allow remote control through an app you own (a shared one would hit their per-app limits). Each guide below takes about five minutes, is done once, and keeps everything on your PC.
+Inkpill works fully out of the box. Two features need a free developer app **of your own**, because Discord and Spotify only allow remote control through an app you own (a shared one would hit their per-app limits). Each guide below takes about five minutes, is done once, and keeps everything on your PC.
 
 | I want... | Guide | You need |
 | --- | --- | --- |
 | Mute / deafen / leave, see who is in the call, per-person volume | [Link Discord](#link-discord) | Discord **desktop** app |
 | Spotify's real in-app volume, shuffle, repeat, like, playlists | [Link Spotify](#link-spotify) | Spotify **Premium** |
 
-> **Before you start:** open Islet's Settings window (click the gear icon, or right-click the tray icon > *Settings*) and go to the **Integrations** page. The *Connect* buttons are there.
+> **Before you start:** open Inkpill's Settings window (click the gear icon, or right-click the tray icon > *Settings*) and go to the **Integrations** page. The *Connect* buttons are there.
 
 ### Link Discord
 
@@ -104,7 +102,7 @@ Islet works fully out of the box. Two features need a free developer app **of yo
 
 1. Go to the [Discord Developer Portal](https://discord.com/developers/applications) and sign in.
 2. Click **New Application** (top right).
-3. Name it `Islet`, tick the terms box, click **Create**.
+3. Name it `Inkpill`, tick the terms box, click **Create**.
 4. In the left menu click **OAuth2**.
 5. Find the **Redirects** box. Click **Add Redirect** and type exactly:
    ```
@@ -114,10 +112,10 @@ Islet works fully out of the box. Two features need a free developer app **of yo
 7. On the same page, copy the **Client ID** (a long number) and keep it somewhere handy.
 8. Click **Reset Secret**, confirm, and copy the **Client Secret**. Discord shows it only once.
 
-#### Part 2: give the two values to Islet
+#### Part 2: give the two values to Inkpill
 
 1. Make sure the **Discord desktop app** is running (the website version does not work).
-2. In Islet: **Settings > Integrations > Discord > Connect**. Notepad opens with a file called `discord.json`.
+2. In Inkpill: **Settings > Integrations > Discord > Connect**. Notepad opens with a file called `discord.json`.
 3. Paste your values between the quotes:
    ```json
    {
@@ -127,7 +125,7 @@ Islet works fully out of the box. Two features need a free developer app **of yo
    ```
 4. Save the file (`Ctrl+S`) and close Notepad.
 5. Within a few seconds Discord shows an **Authorize** window. Click **Authorize**.
-6. Open Islet's **Discord** tab. In Settings the row now says **Linked**.
+6. Open Inkpill's **Discord** tab. In Settings the row now says **Linked**.
 
 Join a voice channel and the tab fills in. To undo everything press **Unlink** in the same row.
 
@@ -144,7 +142,7 @@ Join a voice channel and the tab fills in. To undo everything press **Unlink** i
 | *Not in a call* while you are in one | Leave and rejoin the channel once after linking. |
 | Per-person sliders do nothing | They only change what *you* hear. If they still fail, press **Unlink** and link again so the voice permissions are re-granted. |
 
-Your secret and token stay in `%LOCALAPPDATA%\Islet` (the token is encrypted with Windows DPAPI). The Home tab can also show a small mute/deafen card (**Settings > Integrations > Discord controls on Home**).
+Your secret and token stay in `%LOCALAPPDATA%\Inkpill` (the token is encrypted with Windows DPAPI). The Home tab can also show a small mute/deafen card (**Settings > Integrations > Discord controls on Home**).
 
 </details>
 
@@ -152,28 +150,28 @@ Your secret and token stay in `%LOCALAPPDATA%\Islet` (the token is encrypted wit
 
 **What you get:** Spotify's **real in-app volume slider** on the Music and Home tabs (Windows alone can only move the mixer volume), plus **shuffle, repeat, like**, a **playlist drawer** (play, pin, add the current song), an **Up next** queue, and command-bar `sp <song>`, `queue <song>`, `play <playlist>`.
 
-**Requirements:** a **Spotify Premium** account (Spotify only allows remote volume control for Premium, and developer apps need it too). Without linking, Islet still shows what is playing and moves Spotify's mixer volume.
+**Requirements:** a **Spotify Premium** account (Spotify only allows remote volume control for Premium, and developer apps need it too). Without linking, Inkpill still shows what is playing and moves Spotify's mixer volume.
 
 #### Part 1: create the Spotify app (website)
 
 1. Go to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and log in with the account you listen with.
 2. Click **Create app**.
-3. **App name:** `Islet`. **App description:** anything, e.g. `Islet volume control`.
+3. **App name:** `Inkpill`. **App description:** anything, e.g. `Inkpill volume control`.
 4. **Redirect URIs:** paste exactly the line below and click **Add**:
    ```
    http://127.0.0.1:43821/callback
    ```
-   (Islet also copies this line to your clipboard when you first press *Connect*, so you can simply paste it.)
+   (Inkpill also copies this line to your clipboard when you first press *Connect*, so you can simply paste it.)
 5. Under *Which API/SDKs are you planning to use?* tick **Web API**.
 6. Tick the terms box and click **Save**.
 7. Open your new app, click **Settings**, and **copy the Client ID**. You do not need the secret.
 
-#### Part 2: link it in Islet
+#### Part 2: link it in Inkpill
 
-1. In Islet: **Settings > Integrations > Spotify > Connect**. (The first press opens the dashboard and copies the redirect line. If you already did Part 1, go straight on.)
-2. With the **Client ID still on your clipboard**, press **Connect** again. Islet reads the ID from the clipboard.
+1. In Inkpill: **Settings > Integrations > Spotify > Connect**. (The first press opens the dashboard and copies the redirect line. If you already did Part 1, go straight on.)
+2. With the **Client ID still on your clipboard**, press **Connect** again. Inkpill reads the ID from the clipboard.
 3. Your browser opens a Spotify page. Click **Agree**.
-4. Come back to Islet: the row says **Linked**.
+4. Come back to Inkpill: the row says **Linked**.
 5. Play something in Spotify and open the **Music** tab: the volume slider now moves Spotify's own slider.
 
 **Linked before v0.1.16, or adding songs to playlists doesn't work?** Press **Connect** once more to grant the newer playlist permissions.
@@ -187,22 +185,22 @@ Your secret and token stay in `%LOCALAPPDATA%\Islet` (the token is encrypted wit
 | *INVALID_CLIENT* or a redirect error in the browser | The Redirect URI in the dashboard must be exactly `http://127.0.0.1:43821/callback`: **127.0.0.1**, not `localhost`, no trailing slash. Save the app again. |
 | *Connect* does nothing the second time | Your clipboard no longer holds the Client ID. Copy it again from the app's **Settings** page in the dashboard. |
 | Slider does not move Spotify | Spotify must have an active device: press play once in the Spotify app. |
-| Volume control is greyed out in Spotify | Some devices (phones, some speakers) refuse remote volume; Islet then falls back to the Windows mixer. |
+| Volume control is greyed out in Spotify | Some devices (phones, some speakers) refuse remote volume; Inkpill then falls back to the Windows mixer. |
 
-**Unlink** removes the saved Client ID and tokens (`%LOCALAPPDATA%\Islet\spotify*.json`).
+**Unlink** removes the saved Client ID and tokens (`%LOCALAPPDATA%\Inkpill\spotify*.json`).
 
 </details>
 
 ### Games
 
-By default Islet hides itself while a fullscreen app (a game, a video, a presentation) is in front and returns when you switch away, so it never gets in the way of alt-tabbing. Turn that off with **Settings > Hide in fullscreen apps** if you want it over borderless-window games. Islet never takes keyboard focus either way.
+By default Inkpill hides itself while a fullscreen app (a game, a video, a presentation) is in front and returns when you switch away, so it never gets in the way of alt-tabbing. Turn that off with **Settings > Hide in fullscreen apps** if you want it over borderless-window games. Inkpill never takes keyboard focus either way.
 
 ## Customise everything
 
 - **Reorder the header tabs** by dragging one sideways; the order is remembered.
 - **Mute / deafen badge**: while you are muted or deafened in a Discord call, a small red mic or headset icon appears just left of the island (**Settings > Mute / deafen badge by island** to turn it off).
 
-Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widget (clock, week strip, task / water / focus gauges, quick launch, player), and the Home layout re-flows to fill the space. **Alerts stay** sets how long banners linger. **Style** switches between Notch (attached to the top edge), floating Pill and Minimal. **Idle ring** picks the small progress dial beside the idle clock (water, tasks or off). Everything is saved to `%LOCALAPPDATA%\Islet\config.json`.
+Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widget (clock, week strip, task / water / focus gauges, quick launch, player), and the Home layout re-flows to fill the space. **Alerts stay** sets how long banners linger. **Style** switches between Edge (attached to the top edge), floating Pill and Minimal. **Idle ring** picks the small progress dial beside the idle clock (water, tasks or off). Everything is saved to `%LOCALAPPDATA%\Inkpill\config.json`.
 
 ## Controls & Shortcuts
 
@@ -225,21 +223,21 @@ Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widge
 Requires Rust (stable, MSVC toolchain) on Windows 10/11.
 
 ```powershell
-git clone https://github.com/Upr1s1ng/islet
-cd islet
+git clone https://github.com/Upr1s1ng/inkpill
+cd inkpill
 cargo build --release
-.\target\release\islet.exe
+.\target\release\inkpill.exe
 ```
 
 - `cargo test` runs the unit tests (parsers, command bar, lyrics, state machine).
-- `islet.exe --snapshot <folder>` renders every UI state to PNG **without showing a window**, which is how the screenshots above are made and the easiest way to work on the UI.
+- `inkpill.exe --snapshot <folder>` renders every UI state to PNG **without showing a window**, which is how the screenshots above are made and the easiest way to work on the UI.
 - Live probes for hardware (Discord, brightness events, lyrics sources) are `#[ignore]`d tests: `cargo test <name> -- --ignored --nocapture`.
 
 Source layout: `src/os` (window, Direct2D, drag and drop), `src/ui` (shell drawing, icons), `src/modules` (media, lyrics, audio, brightness, Discord, devices, tasks, timers…), `src/state.rs` (state machine and springs), `src/config.rs`.
 
 ## Privacy & network use
 
-Islet has no telemetry and no account. It makes these requests, only when the feature is used:
+Inkpill has no telemetry and no account. It makes these requests, only when the feature is used:
 
 | Feature | Host | What is sent |
 | --- | --- | --- |
@@ -257,9 +255,9 @@ Clipboard history skips password managers, files on the shelf are links (never c
 
 Release binaries are signed with a certificate provided by the [SignPath Foundation](https://signpath.org/), using [SignPath.io](https://signpath.io/) (once the project is approved; until then releases are unsigned).
 
-- **Builds:** signed `islet.exe` is produced only by the GitHub Actions workflow in this repository from the tagged source.
+- **Builds:** signed `inkpill.exe` is produced only by the GitHub Actions workflow in this repository from the tagged source.
 - **Roles:** the maintainer ([Upr1s1ng](https://github.com/Upr1s1ng)) is committer, reviewer and approver.
-- **Privacy:** see [Privacy & network use](#privacy--network-use). Islet sends nothing anywhere except the optional features you enable.
+- **Privacy:** see [Privacy & network use](#privacy--network-use). Inkpill sends nothing anywhere except the optional features you enable.
 
 ## Contributing
 
@@ -267,7 +265,7 @@ Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## AI disclosure
 
-This repository is **created and maintained with AI assistance**. Islet was built in collaboration with Anthropic's **Claude** (via Claude Code): Claude wrote most of the Rust, the tests, the CI and these docs under the direction of the project owner, who chose the features, reviews the results and runs the app daily. Commits made by the agent carry a `Co-Authored-By: Claude` trailer. AI-written code can contain mistakes, so treat it like any open-source code: review before trusting, especially anything touching your system (audio, brightness, network, clipboard).
+This repository is **created and maintained with AI assistance**. Inkpill was built in collaboration with Anthropic's **Claude** (via Claude Code): Claude wrote most of the Rust, the tests, the CI and these docs under the direction of the project owner, who chose the features, reviews the results and runs the app daily. Commits made by the agent carry a `Co-Authored-By: Claude` trailer. AI-written code can contain mistakes, so treat it like any open-source code: review before trusting, especially anything touching your system (audio, brightness, network, clipboard).
 
 ## License
 
@@ -275,14 +273,14 @@ This repository is **created and maintained with AI assistance**. Islet was buil
 
 ## Live Activities (push peeks from scripts)
 
-While Islet runs, other programs can show a peek on the island:
+While Inkpill runs, other programs can show a peek on the island:
 
 ```powershell
-islet.exe --notify "Build finished" "all tests green"
-islet.exe --progress 40 "Exporting video"
-islet.exe --status "Building"
-islet.exe --clear
-islet.exe --timer 5 "Tea"
+inkpill.exe --notify "Build finished" "all tests green"
+inkpill.exe --progress 40 "Exporting video"
+inkpill.exe --status "Building"
+inkpill.exe --clear
+inkpill.exe --timer 5 "Tea"
 ```
 
-These write one line to the local pipe `\\.\pipe\islet` (current user only, no remote clients), so any tool can do the same: `notify <title>|<subtitle>` or `progress <0-100> <label>`.
+These write one line to the local pipe `\\.\pipe\inkpill` (current user only, no remote clients), so any tool can do the same: `notify <title>|<subtitle>` or `progress <0-100> <label>`.

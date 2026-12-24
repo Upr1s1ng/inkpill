@@ -25,16 +25,16 @@ jobs:
         shell: pwsh
         run: |
           cargo build --release --target x86_64-pc-windows-msvc
-          $size = (Get-Item target/x86_64-pc-windows-msvc/release/islet.exe).Length
-          Write-Host "islet.exe: $size bytes"
-          if ($size -gt 3MB) { throw "islet.exe is over the 3 MB budget" }
+          $size = (Get-Item target/x86_64-pc-windows-msvc/release/inkpill.exe).Length
+          Write-Host "inkpill.exe: $size bytes"
+          if ($size -gt 3MB) { throw "inkpill.exe is over the 3 MB budget" }
       - name: Render every state at three display scales
         shell: pwsh
         run: |
           pip install pillow
           foreach ($dpi in 96, 144, 192) {
-            $env:ISLET_SNAP_DPI = $dpi
-            Start-Process target/x86_64-pc-windows-msvc/release/islet.exe -ArgumentList "--snapshot", "snaps/$dpi" -Wait
+            $env:INKPILL_SNAP_DPI = $dpi
+            Start-Process target/x86_64-pc-windows-msvc/release/inkpill.exe -ArgumentList "--snapshot", "snaps/$dpi" -Wait
           }
           python assets/snapshot_check.py snaps/96 snaps/144 snaps/192
       # Pictures differ on purpose when the UI changes, so this reports instead of failing.
@@ -46,8 +46,8 @@ jobs:
           git worktree add ../base FETCH_HEAD
           Push-Location ../base
           cargo build --release --target x86_64-pc-windows-msvc --target-dir ../base-target
-          $env:ISLET_SNAP_DPI = 144
-          Start-Process ../base-target/x86_64-pc-windows-msvc/release/islet.exe -ArgumentList "--snapshot", "snaps" -Wait
+          $env:INKPILL_SNAP_DPI = 144
+          Start-Process ../base-target/x86_64-pc-windows-msvc/release/inkpill.exe -ArgumentList "--snapshot", "snaps" -Wait
           Pop-Location
           python assets/snapshot_check.py --compare ../base/snaps snaps/144 --out snap-diff
       - uses: actions/upload-artifact@v4

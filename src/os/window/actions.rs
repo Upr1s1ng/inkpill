@@ -121,7 +121,7 @@ impl WindowInner {
         match act {
             UiAction::ToggleExpand => {
                 self.sm.toggle_expand(&cfg);
-                if self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::HUD {
+                if self.sm.state == IslandState::Expanded && self.sm.active_tab == ExpandedTab::HUD {
                     self.app_sessions = self.audio.list_app_sessions();
                 }
             }
@@ -211,7 +211,7 @@ impl WindowInner {
                     &crash,
                 );
                 let url = format!(
-                    "https://github.com/Upr1s1ng/islet/issues/new?title={}&body={}",
+                    "https://github.com/Upr1s1ng/inkpill/issues/new?title={}&body={}",
                     crate::modules::lyrics::url_encode("Bug: "),
                     crate::modules::lyrics::url_encode(&format!(
                         "**What happened?**\n\n\n---\n{body}"
@@ -233,7 +233,7 @@ impl WindowInner {
                 self.settings_scroll = scroll as usize;
             }
             UiAction::OpenChangelog => {
-                command::launch("https://github.com/Upr1s1ng/islet/releases");
+                command::launch("https://github.com/Upr1s1ng/inkpill/releases");
             }
             UiAction::PromptCity | UiAction::PromptAccent => {
                 self.select_tab(ExpandedTab::Today);
@@ -290,7 +290,7 @@ impl WindowInner {
                 let ok =
                     Self::settings_share_path().is_some_and(|to| std::fs::copy(from, to).is_ok());
                 let (t, s) = if ok {
-                    ("Settings exported", "islet-settings.json on your Desktop")
+                    ("Settings exported", "inkpill-settings.json on your Desktop")
                 } else {
                     ("Export failed", "Couldn't write to the Desktop")
                 };
@@ -305,14 +305,14 @@ impl WindowInner {
                     self.sm.show_peek(
                         PeekKind::Info,
                         "Settings imported",
-                        "from islet-settings.json".to_string(),
+                        "from inkpill-settings.json".to_string(),
                         &cfg,
                     );
                 }
                 None => self.sm.show_peek(
                     PeekKind::Notice,
                     "Nothing to import",
-                    "Put islet-settings.json on your Desktop".to_string(),
+                    "Put inkpill-settings.json on your Desktop".to_string(),
                     &cfg,
                 ),
             },

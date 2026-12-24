@@ -311,7 +311,7 @@ fn is_sensitive_source() -> bool {
     }
 }
 
-/// Reads plain text from the clipboard (used for Ctrl+V in notch inputs).
+/// Reads plain text from the clipboard (used for Ctrl+V in island inputs).
 pub fn read_clipboard_text(owner: HWND) -> Option<String> {
     unsafe {
         if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() || OpenClipboard(Some(owner)).is_err() {

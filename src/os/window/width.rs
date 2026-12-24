@@ -54,7 +54,7 @@ impl WindowInner {
     pub(super) fn update_live_width(&mut self) {
         // The minimal bar shows no text, so nothing may widen it: the lyric glide used to write
         // straight to the width and stretch the bar along with every line.
-        if self.cfg.style == NotchStyle::Minimal {
+        if self.cfg.style == IslandStyle::Minimal {
             self.ticker_idx = self.lyric_key();
             self.glide = None;
             self.sm.width_glide = false;
@@ -139,7 +139,7 @@ impl WindowInner {
         let cfg = self.cfg.clone();
         self.sm.set_live_width(w, &cfg);
         self.sm.set_live_tall(tall, &cfg);
-        if self.sm.state == NotchState::Collapsed
+        if self.sm.state == IslandState::Collapsed
             && (to - from).abs() > 1.5
             && (to - self.sm.live_width.unwrap_or(0.0)).abs() < 0.5
         {
@@ -184,14 +184,14 @@ impl WindowInner {
             GlideKind::Timed { t0, dur } => (t0.elapsed().as_secs_f32() / dur, false),
         };
         let p = p.clamp(0.0, 1.0);
-        let e = if ends || self.sm.state != NotchState::Collapsed {
+        let e = if ends || self.sm.state != IslandState::Collapsed {
             1.0
         } else {
             1.0 - (1.0 - p).powi(3)
         };
         if e >= 1.0 {
             self.sm.width.velocity = 0.0;
-            if self.sm.state == NotchState::Collapsed {
+            if self.sm.state == IslandState::Collapsed {
                 self.sm.width.value = g.to + (self.sm.width.target - g.to);
             }
             self.glide = None;

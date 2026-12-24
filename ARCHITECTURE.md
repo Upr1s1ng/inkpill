@@ -1,4 +1,4 @@
-# Islet architecture
+# Inkpill architecture
 
 Pure Rust on the `windows` crate: Direct2D/DirectWrite drawing, Win32 window, no web views.
 
@@ -7,11 +7,11 @@ Pure Rust on the `windows` crate: Direct2D/DirectWrite drawing, Win32 window, no
 | Entry | `src/main.rs` | panic hook, CLI (`--snapshot`, `--notify`, `--progress`, `--timer`), message loop |
 | Window | `src/os/window.rs`, `src/os/window/*.rs` | layered non-activating topmost window, wndproc, timers, worker-message handling; standalone Settings window |
 | Rendering | `src/os/d2d.rs`, `src/ui/shell.rs` (island, peeks, panel frame), `src/ui/shell/*.rs` (one file per tab plus the Settings window), `src/ui/icons.rs`, `src/ui/theme.rs` | Direct2D wrapper, all UI drawing as pure functions of `ShellData` that also fill a `UiHitMap` |
-| State | `src/state.rs` | `NotchState` machine (Hidden/Collapsed/Peek/Expanded), `SpringValue` physics, `PeekKind`, `show_peek` |
-| Config | `src/config.rs`, `src/json_mini.rs` | tiny JSON reader/writer, `%LOCALAPPDATA%\Islet\config.json` |
+| State | `src/state.rs` | `IslandState` machine (Hidden/Collapsed/Peek/Expanded), `SpringValue` physics, `PeekKind`, `show_peek` |
+| Config | `src/config.rs`, `src/json_mini.rs` | tiny JSON reader/writer, `%LOCALAPPDATA%\Inkpill\config.json` |
 | Modules | `src/modules/*` | one file per feature: media (SMTC), lyrics, Spotify/Discord, audio, brightness, downloads, devices, privacy, live (named pipe), sysstats, … |
-| Snapshots | `src/snapshot.rs` | `islet.exe --snapshot <dir>` renders every UI state offscreen to PNG (used for visual QA and README shots) |
-| Off-screen run | env `ISLET_OFFSCREEN=1` (with `ISLET_MULTI=1`) | runs the real app outside the visible desktop, no tray icon, no focus, own pipe `islet-test`; drive it with posted window messages |
+| Snapshots | `src/snapshot.rs` | `inkpill.exe --snapshot <dir>` renders every UI state offscreen to PNG (used for visual QA and README shots) |
+| Off-screen run | env `INKPILL_OFFSCREEN=1` (with `INKPILL_MULTI=1`) | runs the real app outside the visible desktop, no tray icon, no focus, own pipe `inkpill-test`; drive it with posted window messages |
 
 ## Rules that keep it stable
 
@@ -25,4 +25,4 @@ Pure Rust on the `windows` crate: Direct2D/DirectWrite drawing, Win32 window, no
 
 ## Releases
 
-Push a `vX.Y.Z` tag: `release.yml` runs tests, builds, signs, and publishes `islet.exe` and `SHA256SUMS.txt`. The in-app updater reads the latest release. Bump the version in `Cargo.toml`, `app.manifest` and `msix/AppxManifest.xml`.
+Push a `vX.Y.Z` tag: `release.yml` runs tests, builds, signs, and publishes `inkpill.exe` and `SHA256SUMS.txt`. The in-app updater reads the latest release. Bump the version in `Cargo.toml`, `app.manifest` and `msix/AppxManifest.xml`.

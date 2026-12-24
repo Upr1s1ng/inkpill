@@ -33,7 +33,7 @@ pub fn level(i: usize, n: usize) -> Option<f32> {
     }
     WANTED_MS.store(now_ms(), Relaxed);
     if !RUNNING.swap(true, Relaxed) {
-        let started = std::thread::Builder::new().name("islet-spectrum".into()).spawn(|| {
+        let started = std::thread::Builder::new().name("inkpill-spectrum".into()).spawn(|| {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }

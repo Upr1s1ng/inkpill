@@ -1,4 +1,4 @@
-//! How much Islet itself sends and receives, per host, since it started. Every request goes through
+//! How much Inkpill itself sends and receives, per host, since it started. Every request goes through
 //! `lyrics::winhttp_raw`, which reports here; only the updater's download (curl) is not counted.
 
 use std::collections::BTreeMap;
@@ -41,7 +41,7 @@ fn report(hosts: &BTreeMap<String, Use>, secs: u64) -> Vec<String> {
     let total: u64 = hosts.values().map(bytes).sum();
     let requests: u32 = hosts.values().map(|u| u.requests).sum();
     if requests == 0 {
-        return vec!["Nothing sent or received since Islet started".into()];
+        return vec!["Nothing sent or received since Inkpill started".into()];
     }
     let mut head = format!("{} in {requests} requests over {}", fmt_size(total), crate::modules::command::fmt_words(secs));
     // A rate from the first few minutes would only show the start-up requests.

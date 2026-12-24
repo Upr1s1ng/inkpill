@@ -13,7 +13,7 @@ labels: bug
 
 **Environment**
 - Windows version (e.g. 11 23H2):
-- Islet version (Settings footer):
+- Inkpill version (Settings footer):
 - Display scale / monitors:
 - Smart App Control on or off:
 

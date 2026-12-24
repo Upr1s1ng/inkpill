@@ -39,7 +39,7 @@ pub fn refresh(paths: Vec<String>, hwnd: isize, msg: u32) {
     if paths.is_empty() || BUSY.swap(true, Relaxed) {
         return;
     }
-    let spawned = std::thread::Builder::new().name("islet-thumbs".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("inkpill-thumbs".into()).spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }

@@ -17,7 +17,7 @@ impl WindowInner {
                 hIcon: self.tray_icon,
                 ..Default::default()
             };
-            let tip: Vec<u16> = "Islet".encode_utf16().collect();
+            let tip: Vec<u16> = "Inkpill".encode_utf16().collect();
             nid.szTip[..tip.len()].copy_from_slice(&tip);
             self.tray_added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
         }
@@ -50,7 +50,7 @@ impl WindowInner {
                 menu,
                 MF_STRING | check(self.sm.manual_hidden),
                 IDM_HIDE,
-                w!("Hide Islet\tCtrl+Alt+D"),
+                w!("Hide Inkpill\tCtrl+Alt+D"),
             );
             let _ = AppendMenuW(
                 menu,
@@ -65,7 +65,7 @@ impl WindowInner {
                 w!("Hide from screen capture"),
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, w!("Quit Islet"));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, w!("Quit Inkpill"));
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
             let _ = SetForegroundWindow(self.hwnd);
@@ -95,7 +95,7 @@ impl WindowInner {
 }
 
 /// Builds the tray/window icon at runtime: a white pill with two "eyes".
-pub(super) fn make_notch_icon() -> HICON {
+pub(super) fn make_app_icon() -> HICON {
     // The app icon linked into the exe (assets/icon.res); the drawn pill below is the fallback.
     unsafe {
         if let Ok(h) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) {
@@ -172,12 +172,14 @@ pub(super) fn play_chime() {
     }
 }
 
-pub(super) fn is_autostart_enabled() -> bool {
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+
+fn has_run_value(path: PCWSTR, name: PCWSTR) -> bool {
     unsafe {
         let mut key = Default::default();
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            path,
             Some(0),
             KEY_READ,
             &mut key,
@@ -186,20 +188,26 @@ pub(super) fn is_autostart_enabled() -> bool {
         {
             return false;
         }
-        let ok = RegQueryValueExW(key, w!("Islet"), None, None, None, None).is_ok()
-            || RegQueryValueExW(key, w!("Notch"), None, None, None, None).is_ok();
+        let ok = RegQueryValueExW(key, name, None, None, None, None).is_ok();
         let _ = RegCloseKey(key);
         ok
     }
 }
 
+pub(super) fn is_autostart_enabled() -> bool {
+    has_run_value(RUN, w!("Inkpill"))
+}
+
 pub(super) fn toggle_autostart() {
-    let enabled = is_autostart_enabled();
+    set_autostart(RUN, !is_autostart_enabled());
+}
+
+fn set_autostart(path: PCWSTR, on: bool) {
     unsafe {
         let mut key = Default::default();
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            path,
             Some(0),
             KEY_READ | KEY_WRITE,
             &mut key,
@@ -208,16 +216,55 @@ pub(super) fn toggle_autostart() {
         {
             return;
         }
-        if enabled {
-            let _ = RegDeleteValueW(key, w!("Notch"));
-            let _ = RegDeleteValueW(key, w!("Islet"));
+        if !on {
+            let _ = RegDeleteValueW(key, w!("Inkpill"));
         } else if let Ok(exe) = std::env::current_exe() {
             let val = format!("\"{}\"", exe.display());
             let wide: Vec<u16> = val.encode_utf16().chain(std::iter::once(0)).collect();
             let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
-            let _ = RegSetValueExW(key, w!("Islet"), Some(0), REG_SZ, Some(bytes));
-            let _ = RegDeleteValueW(key, w!("Notch"));
+            let _ = RegSetValueExW(key, w!("Inkpill"), Some(0), REG_SZ, Some(bytes));
+        }
+        for old in crate::legacy::RUN_VALUES {
+            let _ = RegDeleteValueW(key, old);
         }
         let _ = RegCloseKey(key);
+    }
+}
+
+/// Autostart set up under an old name moves to the new name and program file.
+pub(super) fn carry_over_autostart() {
+    move_autostart(RUN);
+}
+
+fn move_autostart(path: PCWSTR) {
+    if crate::legacy::RUN_VALUES.iter().any(|v| has_run_value(path, *v)) {
+        set_autostart(path, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Registry::{RegCreateKeyW, RegDeleteTreeW};
+
+    #[test]
+    fn autostart_moves_to_the_new_name() {
+        let path = w!("Software\\InkpillAutostartTest");
+        unsafe {
+            let mut key = Default::default();
+            assert!(RegCreateKeyW(HKEY_CURRENT_USER, path, &mut key).is_ok());
+            move_autostart(path);
+            assert!(!has_run_value(path, w!("Inkpill")), "stays off when it was off");
+            for v in crate::legacy::RUN_VALUES {
+                let _ = RegSetValueExW(key, v, Some(0), REG_SZ, Some(&[b'x', 0, 0, 0]));
+            }
+            move_autostart(path);
+            assert!(has_run_value(path, w!("Inkpill")));
+            assert!(crate::legacy::RUN_VALUES.iter().all(|v| !has_run_value(path, *v)));
+            set_autostart(path, false);
+            assert!(!has_run_value(path, w!("Inkpill")));
+            let _ = RegCloseKey(key);
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, path);
+        }
     }
 }

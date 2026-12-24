@@ -117,11 +117,11 @@ pub struct D2dRenderer {
 /// Draw with the graphics card. Its driver alone costs about 100 MB of memory in the process.
 pub static USE_GPU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The setting, unless `ISLET_RENDER=gpu|cpu` overrides it (measurements).
+/// The setting, unless `INKPILL_RENDER=gpu|cpu` overrides it (measurements).
 fn on_gpu() -> bool {
     static FORCED: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
     FORCED
-        .get_or_init(|| std::env::var("ISLET_RENDER").ok().map(|v| v == "gpu"))
+        .get_or_init(|| std::env::var("INKPILL_RENDER").ok().map(|v| v == "gpu"))
         .unwrap_or_else(|| USE_GPU.load(std::sync::atomic::Ordering::Relaxed))
 }
 
@@ -774,7 +774,7 @@ impl D2dRenderer {
         }
     }
 
-    /// Builds the top-edge notch outline: inverted "ears" at the top corners
+    /// Builds the top-edge outline: inverted "ears" at the top corners
     /// flowing into rounded bottom corners.
     fn top_edge_path(
         &self,
@@ -822,7 +822,7 @@ impl D2dRenderer {
         Some(path)
     }
 
-    /// Radial glow painted only inside a rounded rectangle (pill style counterpart of `glow_in_notch`).
+    /// Radial glow painted only inside a rounded rectangle (pill style counterpart of `glow_in_edge`).
     pub fn glow_in_round_rect(
         &self,
         rr: (f32, f32, f32, f32, f32),
@@ -842,8 +842,8 @@ impl D2dRenderer {
         }
     }
 
-    /// Radial glow painted only inside the notch outline (so it never bleeds past the rounded corners).
-    pub fn glow_in_notch(
+    /// Radial glow painted only inside the top-edge outline (so it never bleeds past the rounded corners).
+    pub fn glow_in_edge(
         &self,
         outline: (f32, f32, f32, f32, f32, f32),
         glow: (f32, f32, f32, f32),
@@ -860,8 +860,8 @@ impl D2dRenderer {
         }
     }
 
-    /// Draws a top-edge attached notch with inverted-ear top corners and smooth rounded bottom corners.
-    pub fn draw_top_edge_notch(
+    /// Draws a top-edge attached island with inverted-ear top corners and smooth rounded bottom corners.
+    pub fn draw_top_edge_island(
         &self,
         x: f32,
         y: f32,
@@ -1044,7 +1044,7 @@ impl D2dRenderer {
         if text.is_empty() || w <= 1.0 {
             return;
         }
-        let Ok(b) = self.brush(color) else {
+        let Ok(b) = self.brush(crate::ui::theme::text_color(color)) else {
             return;
         };
         let wide: Vec<u16> = text.encode_utf16().collect();

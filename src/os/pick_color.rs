@@ -23,7 +23,7 @@ pub fn start() {
     if OPEN.swap(true, Relaxed) {
         return;
     }
-    let spawned = std::thread::Builder::new().name("islet-pick".into()).spawn(|| {
+    let spawned = std::thread::Builder::new().name("inkpill-pick".into()).spawn(|| {
         let _ = unsafe { run() };
         OPEN.store(false, Relaxed);
     });
@@ -34,7 +34,7 @@ pub fn start() {
 
 unsafe fn run() -> windows::core::Result<()> {
     let hinst = GetModuleHandleW(None)?;
-    let class = w!("IsletPickWindow");
+    let class = w!("InkpillPickWindow");
     RegisterClassExW(&WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
         lpfnWndProc: Some(proc),
@@ -47,7 +47,7 @@ unsafe fn run() -> windows::core::Result<()> {
     let hwnd = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         class,
-        w!("Islet colour picker"),
+        w!("Inkpill colour picker"),
         WS_POPUP,
         m(SM_XVIRTUALSCREEN),
         m(SM_YVIRTUALSCREEN),

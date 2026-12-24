@@ -1,4 +1,4 @@
-# Clean-Room Redesign Blueprint: Notch (Windows 10/11 Dynamic Island)
+# Clean-Room Redesign Blueprint: Inkpill (Windows 10/11 Dynamic Island)
 
 ## 1. Reverse-Engineering Synthesis (Reference Products)
 
@@ -20,7 +20,7 @@
 
 | Category | Decisions |
 |---|---|
-| **PRESERVED** | Top-edge inverted-ear notch + Floating Pill + Minimal Notch modes; Dual-HWND clipped glass; `WS_EX_NOACTIVATE` focus discipline; Nusa Mascot eyes; 2.5s transient Peek alerts; SMTC + LRCLIB click-to-seek lyrics; reference-only File Shelf; `WDA_EXCLUDEFROMCAPTURE`. |
+| **PRESERVED** | Top-edge inverted-ear + Floating Pill + Minimal modes; Dual-HWND clipped glass; `WS_EX_NOACTIVATE` focus discipline; Nusa Mascot eyes; 2.5s transient Peek alerts; SMTC + LRCLIB click-to-seek lyrics; reference-only File Shelf; `WDA_EXCLUDEFROMCAPTURE`. |
 | **MODIFIED** | Pure Rust + Direct2D + DirectWrite + WinHttp with **zero `serde`/`winres`/`embed-manifest`** `build.rs` dependencies (custom `json_mini.rs` + `.cargo/config.toml` `/MANIFEST:EMBED`). |
 | **DROPPED** | Electron/WebView2/Tauri, global `WH_KEYBOARD_LL`/`WH_MOUSE_LL` hooks, UPX packers, continuous 60fps idle render loops, password-manager clipboard capture. |
 | **NEW** | Discord Local IPC (`\\.\pipe\discord-ipc-0`) + CoreAudio/SendInput fallback controls, smart-focus Google Search Bar (`Ctrl+Alt+Space`), Custom App Shortcuts launcher, and GitHub Actions + MSIX Store CI pipeline. |

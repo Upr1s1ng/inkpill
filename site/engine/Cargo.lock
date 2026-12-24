@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "islet-web"
+name = "inkpill-web"
 version = "0.0.0"
 dependencies = [
  "quote",

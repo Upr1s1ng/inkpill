@@ -1,7 +1,7 @@
 """Cuts light-theme frames to match every screenshot the site shows, into src/shots/light.
 
-    islet.exe --snapshot DARK
-    ISLET_SNAP_LIGHT=1 islet.exe --snapshot LIGHT
+    inkpill.exe --snapshot DARK
+    INKPILL_SNAP_LIGHT=1 inkpill.exe --snapshot LIGHT
     python assets/light_shots.py DARK LIGHT        (in site/)
 
 Each existing (dark) screenshot is found again in the dark run, which says where to cut the light one.

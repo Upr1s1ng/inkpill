@@ -2,6 +2,14 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.81
+
+- The app has a new name: Inkpill
+- Settings, tasks, linked accounts and "start with Windows" carry over
+- Scripts that write to the island's pipe need its new address, `\\.\pipe\inkpill`
+- Light theme: coloured text and icons are dark enough to read
+- The Style setting that joins the island to the top edge is now called Edge
+
 ## 0.1.80
 
 - Uses about 100 MB less memory, but more processor time while open (Appearance > Drawing switches back to the graphics card)
@@ -13,8 +21,8 @@ Newest first. The latest section is shown in Settings > About.
 - Clipboard: pin entries, and copied pictures are kept too
 - Shelf: picture previews, and missing files are marked
 - Command bar: `snip`, `pick` (colour from the screen) and `tr good night to german`
-- About shows how much network data Islet has used
-- Fixed: a damaged calendar file could close Islet
+- About shows how much network data Inkpill has used
+- Fixed: a damaged calendar file could close Inkpill
 
 ## 0.1.79
 

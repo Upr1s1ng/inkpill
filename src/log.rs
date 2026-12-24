@@ -1,4 +1,4 @@
-//! Tiny file logger: `%LOCALAPPDATA%\Islet\logs\islet.log`, rotated at 256 KiB (one `.old` copy).
+//! Tiny file logger: `%LOCALAPPDATA%\Inkpill\logs\inkpill.log`, rotated at 256 KiB (one `.old` copy).
 //! Warnings and errors are always written; info lines only with `--verbose`.
 
 use std::io::Write;
@@ -36,9 +36,9 @@ pub fn write(level: Level, msg: &str) {
     }
     let dir = crate::config::app_data_dir().join("logs");
     let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("islet.log");
+    let path = dir.join("inkpill.log");
     if std::fs::metadata(&path).map(|m| m.len() > MAX_BYTES).unwrap_or(false) {
-        let _ = std::fs::rename(&path, dir.join("islet.old.log"));
+        let _ = std::fs::rename(&path, dir.join("inkpill.old.log"));
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let t = crate::util::local_now();
@@ -52,7 +52,7 @@ pub fn write(level: Level, msg: &str) {
 
 /// Last `n` lines of the log.
 pub fn tail(n: usize) -> Vec<String> {
-    let text = std::fs::read(crate::config::app_data_dir().join("logs").join("islet.log")).unwrap_or_default();
+    let text = std::fs::read(crate::config::app_data_dir().join("logs").join("inkpill.log")).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(n)..].iter().map(|l| l.chars().take(110).collect()).collect()

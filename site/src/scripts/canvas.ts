@@ -1,6 +1,6 @@
 // The other half of `engine/src/os/d2d.rs`: what the app draws with Direct2D, drawn on a canvas.
 // The module also expects a bare WASI host; there is no file system here, so files just fail.
-import url from '../engine/islet.wasm?url';
+import url from '../engine/inkpill.wasm?url';
 
 const TEXT = '"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif';
 const DISPLAY = '"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif';
@@ -104,7 +104,7 @@ const canvas = {
     if (close) ctx.closePath();
   },
   // `top_edge_path` in the app: two ears that flare into the screen edge, round corners below.
-  notch(x: number, y: number, w: number, h: number, b: number, e: number) {
+  edge(x: number, y: number, w: number, h: number, b: number, e: number) {
     const r = x + w, d = y + h;
     ctx.beginPath();
     ctx.moveTo(x - e, y);

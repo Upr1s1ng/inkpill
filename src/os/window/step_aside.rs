@@ -114,7 +114,7 @@ impl WindowInner {
         if !self.cfg.step_aside
             || self.aside.on
             || self.aside.hold
-            || self.sm.state != NotchState::Collapsed
+            || self.sm.state != IslandState::Collapsed
             || self.drag.is_some()
             || held(VK_CONTROL.0 as i32)
         {
@@ -195,7 +195,7 @@ impl WindowInner {
                 }
             };
             let recalled = inside && (resting || held(VK_CONTROL.0 as i32));
-            if !inside || recalled || self.sm.state == NotchState::Expanded || !self.visible {
+            if !inside || recalled || self.sm.state == IslandState::Expanded || !self.visible {
                 self.aside.on = false;
                 self.aside.hold = recalled;
                 self.set_click_through(false);

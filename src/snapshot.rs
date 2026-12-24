@@ -1,10 +1,10 @@
-//! `notch.exe --snapshot <dir>`: renders every island state offscreen to PNGs.
+//! `inkpill.exe --snapshot <dir>`: renders every island state offscreen to PNGs.
 //! Used to check visuals without ever showing a window (safe while gaming).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::config::{AppConfig, NotchStyle};
+use crate::config::{AppConfig, IslandStyle};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::brightness::BrightnessState;
 use crate::modules::clipboard::ClipEntry;
@@ -22,11 +22,11 @@ use crate::modules::timer::TimerState;
 use crate::modules::water::WaterState;
 use crate::os::d2d::D2dRenderer;
 use crate::modules::activity::{Activity, ActivityKind, LiveInfo};
-use crate::state::{ExpandedTab, FocusMode, NotchStateMachine, PeekKind};
+use crate::state::{ExpandedTab, FocusMode, IslandStateMachine, PeekKind};
 use crate::ui::shell::{draw_shell, expanded_height_for, ShellData, UiHitMap};
 use crate::ui::theme::{rgba, SKY};
 
-fn settle(sm: &mut NotchStateMachine) {
+fn settle(sm: &mut IslandStateMachine) {
     for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius, &mut sm.tab_fade, &mut sm.tab_pos] {
         s.value = s.target;
         s.velocity = 0.0;
@@ -51,12 +51,12 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
     std::fs::create_dir_all(dir).ok();
     let mut cfg = AppConfig::default();
-    if std::env::var_os("ISLET_SNAP_LIGHT").is_some() {
+    if std::env::var_os("INKPILL_SNAP_LIGHT").is_some() {
         cfg.theme = 1;
         cfg.apply_globals();
     }
-    // ISLET_SNAP_DPI=96|120|192... renders the same states at another display scale.
-    let dpi = std::env::var("ISLET_SNAP_DPI").ok().and_then(|v| v.parse().ok()).filter(|d| (96.0..=288.0).contains(d)).unwrap_or(144.0f32);
+    // INKPILL_SNAP_DPI=96|120|192... renders the same states at another display scale.
+    let dpi = std::env::var("INKPILL_SNAP_DPI").ok().and_then(|v| v.parse().ok()).filter(|d| (96.0..=288.0).contains(d)).unwrap_or(144.0f32);
     let scale = dpi / 96.0;
     let cw = (cfg.expanded_width + 48.0).max(crate::ui::shell::SETTINGS_W);
     let ch = (cfg.expanded_height + 172.0 + cfg.top_margin_px + 24.0).max(crate::ui::shell::SETTINGS_H);
@@ -116,7 +116,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     };
     let shortcuts = vec![AppShortcut { id: 1, name: "Terminal".into(), target: "wt.exe".into() }, AppShortcut { id: 2, name: "Notepad".into(), target: "notepad.exe".into() }];
     let shelf = vec![ShelfItem { path: "C:\\a.pdf".into(), name: "Quarterly report.pdf".into(), size_label: "2.4 MB".into() }, ShelfItem { path: "C:\\b.png".into(), name: "screenshot-2026-12-16.png".into(), size_label: "812 KB".into() }];
-    let mut clips = vec![ClipEntry::text("https://github.com/Upr1s1ng/islet"), ClipEntry::text("cargo build --release")];
+    let mut clips = vec![ClipEntry::text("https://github.com/Upr1s1ng/inkpill"), ClipEntry::text("cargo build --release")];
     clips[0].pinned = true;
     let pic = crate::modules::spotify::CoverImg { w: art.w, h: art.h, bgra: art.bgra.clone() };
     clips.push(ClipEntry { text: String::new(), preview: "Image · 1920 × 1080".into(), pinned: false, image: Some(crate::modules::clipboard::ClipPic { path: "sample.png".into(), fp: 1, thumb: Arc::new(pic) }) });
@@ -133,7 +133,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     let sw_paused = Stopwatch::paused_at(secs(134.37), vec![secs(31.2), secs(58.9), secs(97.4)]);
 
     let mut frame = 0usize;
-    let mut render = |name: &str, sm: &NotchStateMachine, cfg: &AppConfig, media: &MediaSnapshot, timer: &TimerState, show_lyrics: bool| {
+    let mut render = |name: &str, sm: &IslandStateMachine, cfg: &AppConfig, media: &MediaSnapshot, timer: &TimerState, show_lyrics: bool| {
         let art_bmp = d2d.create_bitmap(art.w, art.h, &art.bgra);
         // Command-bar cases type their query into the Home search box.
         let cmd_text = [
@@ -295,10 +295,10 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     let none = MediaSnapshot::default();
     let stopped = TimerState::default();
 
-    for style in [NotchStyle::TopEdge, NotchStyle::FloatingPill] {
+    for style in [IslandStyle::TopEdge, IslandStyle::FloatingPill] {
         cfg.style = style;
-        let tag = if style == NotchStyle::TopEdge { "edge" } else { "pill" };
-        let mut sm = NotchStateMachine::new(&cfg);
+        let tag = if style == IslandStyle::TopEdge { "edge" } else { "pill" };
+        let mut sm = IslandStateMachine::new(&cfg);
         settle(&mut sm);
         render(&format!("{tag}_idle"), &sm, &cfg, &none, &stopped, true);
         sm.set_live_width(Some(300.0), &cfg);
@@ -311,11 +311,11 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         settle(&mut sm);
         render(&format!("{tag}_timer"), &sm, &cfg, &idle, &timer, true);
     }
-    cfg.style = NotchStyle::TopEdge;
+    cfg.style = IslandStyle::TopEdge;
 
     // Wrapped (two-row) lyric line.
     {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.set_live_width(Some(520.0), &cfg);
         sm.set_live_tall(true, &cfg);
         settle(&mut sm);
@@ -327,7 +327,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     // Lyric transition mid-slide.
     {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.set_live_width(Some(400.0), &cfg);
         settle(&mut sm);
         media.position_secs = 21.0 - 0.15 + 0.12;
@@ -347,7 +347,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_task", PeekKind::Task, "Reminder", "Send the design review notes"),
         ("peek_device", PeekKind::AudioDevice(true), "Headphones", "AirPods Pro"),
         ("peek_image", PeekKind::Image, "Image copied", "1920 × 1080 · Save to keep it on the shelf"),
-        ("peek_download", PeekKind::Download, "Download complete", "Notch_x64.msix"),
+        ("peek_download", PeekKind::Download, "Download complete", "Inkpill_x64.msix"),
         ("peek_timer", PeekKind::Timer, "Focus session done", "Nice work — take a short break"),
         ("peek_usb_in", PeekKind::Usb(true), "USB device connected", "USB GAMING MOUSE"),
         ("peek_usb_out", PeekKind::Usb(false), "USB device removed", "USB GAMING MOUSE"),
@@ -364,7 +364,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_notice", PeekKind::Notice, "Couldn't open", "nosuchapp"),
     ];
     for (name, kind, t, s) in peeks {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.show_peek(kind, t, s, &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &media, &stopped, true);
@@ -381,7 +381,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     ] {
         let mut c2 = cfg.clone();
         c2.open_click = name.contains("hover");
-        let mut sm = NotchStateMachine::new(&c2);
+        let mut sm = IslandStateMachine::new(&c2);
         sm.hover_active = c2.open_click;
         sm.set_live_width(Some(width), &c2);
         settle(&mut sm);
@@ -391,7 +391,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         let mut c2 = cfg.clone();
         c2.weather_city = "Colombo".into();
         c2.home_hidden = 0;
-        let mut sm = NotchStateMachine::new(&c2);
+        let mut sm = IslandStateMachine::new(&c2);
         sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &c2);
         settle(&mut sm);
@@ -406,7 +406,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     // Expanded tabs
     for tab in ExpandedTab::ALL.iter().copied() {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, tab, true, true, false);
         sm.expand(tab, &cfg);
         settle(&mut sm);
@@ -416,7 +416,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
 
     {
-        let sm = NotchStateMachine::new(&cfg);
+        let sm = IslandStateMachine::new(&cfg);
         for p in 0..crate::ui::shell::SETTINGS_PAGE_COUNT {
             render(&format!("settings_window_p{p}"), &sm, &cfg, &media, &stopped, true);
         }
@@ -426,24 +426,24 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     // Pill style expanded: glow must stay inside the rounded corners.
     for tab in [ExpandedTab::Today, ExpandedTab::Media] {
-        cfg.style = NotchStyle::FloatingPill;
-        let mut sm = NotchStateMachine::new(&cfg);
+        cfg.style = IslandStyle::FloatingPill;
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, tab, true, true, false);
         sm.expand(tab, &cfg);
         settle(&mut sm);
         render(&format!("pill_tab_{}", tab.label().to_lowercase()), &sm, &cfg, &media, &stopped, true);
-        cfg.style = NotchStyle::TopEdge;
+        cfg.style = IslandStyle::TopEdge;
     }
 
     {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, false, false);
         sm.expand(ExpandedTab::Media, &cfg);
         settle(&mut sm);
         render("tab_music_tip", &sm, &cfg, &media, &stopped, false);
         render("tab_music_nolyrics", &sm, &cfg, &media, &stopped, false);
         render("tab_music_swap", &sm, &cfg, &media, &stopped, false);
-        let mut sm2 = NotchStateMachine::new(&cfg);
+        let mut sm2 = IslandStateMachine::new(&cfg);
         sm2.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, false, true);
         sm2.expand(ExpandedTab::Media, &cfg);
         settle(&mut sm2);
@@ -454,14 +454,14 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         let podcast = MediaSnapshot { title: "Episode 12: Small Windows".into(), artist: "The Desktop Show".into(), duration_secs: 3300.0, ..media.clone() };
         render("tab_music_podcast", &sm, &cfg, &podcast, &stopped, false);
         render("big_lyrics", &sm, &cfg, &media, &stopped, true);
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.set_live_width(Some(300.0), &cfg);
         settle(&mut sm);
         render("edge_swap", &sm, &cfg, &media, &stopped, false);
     }
 
     {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Shelf, true, true, false);
         sm.expand(ExpandedTab::Shelf, &cfg);
         settle(&mut sm);
@@ -472,7 +472,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     for (name, mask) in [("home_launch_only", 0b1_0001_1110u16), ("home_week_launch", 0b1_0001_1100u16), ("home_player_only", 0b1_1011_1110u16)] {
         let mut c2 = cfg.clone();
         c2.home_hidden = mask;
-        let mut sm = NotchStateMachine::new(&c2);
+        let mut sm = IslandStateMachine::new(&c2);
         sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &c2);
         settle(&mut sm);
@@ -484,7 +484,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         let mut c2 = cfg.clone();
         c2.home_hidden = mask;
         c2.home_discord = true;
-        let mut sm = NotchStateMachine::new(&c2);
+        let mut sm = IslandStateMachine::new(&c2);
         sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &c2);
         settle(&mut sm);
@@ -493,7 +493,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     // Command bar: each query typed into the Home search box.
     for name in ["cmd_calc", "cmd_convert", "cmd_timer", "cmd_open", "cmd_stopwatch"] {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &cfg);
         settle(&mut sm);
@@ -502,14 +502,14 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     // Focus tab: Pomodoro idle is covered above; one-shot timer and stopwatch states here.
     for name in ["tab_timer_quickidle", "tab_timer_quickrun"] {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Timer, true, true, false);
         sm.expand(ExpandedTab::Timer, &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &media, &stopped, true);
     }
     for name in ["tab_timer_swidle", "tab_timer_swrun", "tab_timer_swpaused"] {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Timer, true, true, false);
         sm.expand(ExpandedTab::Timer, &cfg);
         settle(&mut sm);
@@ -518,14 +518,14 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
 
     // Collapsed islands for the stopwatch and the one-shot timer.
     for (name, width) in [("edge_swrun_collapsed", 250.0), ("edge_quickrun_collapsed", 250.0)] {
-        let mut sm = NotchStateMachine::new(&cfg);
+        let mut sm = IslandStateMachine::new(&cfg);
         sm.set_live_width(Some(width), &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &idle, &stopped, true);
     }
 
     // Expand animation filmstrip (60 fps steps).
-    let mut sm = NotchStateMachine::new(&cfg);
+    let mut sm = IslandStateMachine::new(&cfg);
     settle(&mut sm);
     sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Media, true, true, false);
         sm.expand(ExpandedTab::Media, &cfg);

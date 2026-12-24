@@ -61,8 +61,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "islet"
-version = "0.1.80"
+name = "inkpill"
+version = "0.1.81"
 dependencies = [
  "embed-resource",
  "windows",

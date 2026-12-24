@@ -104,7 +104,7 @@ impl WindowInner {
     }
 
     pub(super) fn begin_press(&mut self, x: f32, y: f32) {
-        if matches!(self.sm.state, NotchState::Collapsed | NotchState::Peek) {
+        if matches!(self.sm.state, IslandState::Collapsed | IslandState::Peek) {
             self.press = Some(Press { x, y, scrub: None, done: false });
             unsafe { SetCapture(self.hwnd) };
         }
@@ -120,12 +120,12 @@ impl WindowInner {
         }
         let (dx, dy) = (x - p.x, y - p.y);
         match self.sm.state {
-            NotchState::Peek if dy < -SWIPE => {
+            IslandState::Peek if dy < -SWIPE => {
                 p.done = true;
                 self.dismiss_peek();
                 true
             }
-            NotchState::Collapsed => {
+            IslandState::Collapsed => {
                 // Holding the button is a gesture, not a wish to open the panel.
                 self.sm.restart_hover_dwell();
                 let m = &self.media_snap;
@@ -184,7 +184,7 @@ impl WindowInner {
                     self.sm.toggle_manual_hide(&cfg);
                 }
                 self.handle_action(UiAction::ToggleExpand);
-                if self.sm.state == NotchState::Expanded {
+                if self.sm.state == IslandState::Expanded {
                     // The panel takes the keyboard: Tab, arrows and Enter work until Esc.
                     self.set_smart_focus(Some(input::NAV));
                 } else {
@@ -197,13 +197,13 @@ impl WindowInner {
                 }
                 let tabs = ExpandedTab::visible_ordered(cfg.hidden_tabs, &cfg.tab_order);
                 let n = tabs.len().max(1);
-                let cur = if self.sm.state == NotchState::Expanded {
+                let cur = if self.sm.state == IslandState::Expanded {
                     tabs.iter().position(|t| *t == self.sm.active_tab).unwrap_or(0)
                 } else {
                     0
                 };
                 let next = if id == HOTKEY_NEXT_TAB { (cur + 1) % n } else { (cur + n - 1) % n };
-                let first_open = self.sm.state != NotchState::Expanded;
+                let first_open = self.sm.state != IslandState::Expanded;
                 self.select_tab(tabs[if first_open { cur } else { next }]);
                 if first_open && !self.sm.hover_active {
                     self.sm.arm_auto_collapse(Duration::from_secs(4));

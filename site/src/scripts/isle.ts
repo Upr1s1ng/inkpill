@@ -103,7 +103,7 @@ export class Isle extends EventTarget {
     touch.tabIndex = 0;
     touch.setAttribute('role', 'button');
     touch.setAttribute('aria-expanded', 'false');
-    touch.setAttribute('aria-label', 'Islet, working. Enter opens it, arrow keys move around, Escape closes it.');
+    touch.setAttribute('aria-label', 'Inkpill, working. Enter opens it, arrow keys move around, Escape closes it.');
     touch.append(input, this.say);
     const send = (kind: number, e: PointerEvent) => { x.pointer(i, kind, ...this.at(e)); this.wake(kind === 2); };
     touch.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch' || e.buttons) send(0, e); });

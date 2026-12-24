@@ -1,7 +1,7 @@
 //! Calendar agenda from a plain `.ics` file (no account, nothing leaves the machine).
 //!
-//! Put an export (Outlook, Google, Apple...) at `%LOCALAPPDATA%\Islet\calendar.ics`, or write
-//! another path into `%LOCALAPPDATA%\Islet\calendar_path.txt`. Command bar: `next` / `agenda`
+//! Put an export (Outlook, Google, Apple...) at `%LOCALAPPDATA%\Inkpill\calendar.ics`, or write
+//! another path into `%LOCALAPPDATA%\Inkpill\calendar_path.txt`. Command bar: `next` / `agenda`
 //! shows the next event with a countdown, `join` opens its meeting link. Recurring events are
 //! expanded for FREQ=DAILY/WEEKLY (INTERVAL, BYDAY, COUNT, UNTIL); other rules show only the first start.
 
@@ -219,7 +219,7 @@ pub fn summary() -> (String, Option<String>) {
     let ev = load();
     match next_event(&ev, local_epoch_now()) {
         Some((e, d)) => (format!("{} · {}", e.title, countdown(d)), e.link.clone()),
-        None if ev.is_empty() => ("No calendar: put calendar.ics in the Islet data folder".into(), None),
+        None if ev.is_empty() => ("No calendar: put calendar.ics in the Inkpill data folder".into(), None),
         None => ("No upcoming events".into(), None),
     }
 }

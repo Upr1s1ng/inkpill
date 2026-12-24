@@ -1,27 +1,27 @@
 {
-    "version": "0.1.54",
+    "version": "0.1.81",
     "description": "Ultra-lightweight Dynamic Island for Windows (pure Rust, Direct2D).",
-    "homepage": "https://github.com/Upr1s1ng/islet",
+    "homepage": "https://github.com/Upr1s1ng/inkpill",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Upr1s1ng/islet/releases/download/v0.1.54/islet-portable-x64.zip",
+            "url": "https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.81/inkpill-portable-x64.zip",
             "hash": "REPLACE_WITH_SHA256_FROM_SHA256SUMS.txt"
         }
     },
-    "bin": "islet.exe",
-    "shortcuts": [["islet.exe", "Islet"]],
+    "bin": "inkpill.exe",
+    "shortcuts": [["inkpill.exe", "Inkpill"]],
     "persist": "data",
     "checkver": "github",
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "https://github.com/Upr1s1ng/islet/releases/download/v$version/islet-portable-x64.zip"
+                "url": "https://github.com/Upr1s1ng/inkpill/releases/download/v$version/inkpill-portable-x64.zip"
             }
         },
         "hash": {
             "url": "$baseurl/SHA256SUMS.txt",
-            "regex": "$sha256\\s+islet-portable-x64\\.zip"
+            "regex": "$sha256\\s+inkpill-portable-x64\\.zip"
         }
     }
 }

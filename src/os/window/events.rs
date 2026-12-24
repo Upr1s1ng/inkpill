@@ -88,7 +88,7 @@ impl WindowInner {
             }
         }
         let home_stats = self.sm.active_tab == ExpandedTab::Today && self.cfg.home_hidden & (1 << 8) == 0;
-        if self.sm.state == NotchState::Expanded && (self.sm.active_tab == ExpandedTab::HUD || home_stats) {
+        if self.sm.state == IslandState::Expanded && (self.sm.active_tab == ExpandedTab::HUD || home_stats) {
             self.stats.sample();
             self.paint();
         }
@@ -177,7 +177,7 @@ impl WindowInner {
                 );
             }
         }
-        if self.sm.state == NotchState::Collapsed && !self.missed.is_empty() {
+        if self.sm.state == IslandState::Collapsed && !self.missed.is_empty() {
             self.replay_missed();
         }
         self.water.roll_day();
@@ -214,14 +214,14 @@ impl WindowInner {
             self.important_peek(PeekKind::Timer, "Timer done".into(), sub);
             chime = true;
         }
-        if chime && cfg.chimes_enabled && self.sm.state != NotchState::Hidden {
+        if chime && cfg.chimes_enabled && self.sm.state != IslandState::Hidden {
             play_chime();
         }
         self.poll_system_events();
         // Idle: hand cold pages back to the OS so the working set stays small.
         // Pages fault back in on demand, so this is invisible to the user.
         if self.slow_ticks.is_multiple_of(20)
-            && matches!(self.sm.state, NotchState::Collapsed | NotchState::Hidden)
+            && matches!(self.sm.state, IslandState::Collapsed | IslandState::Hidden)
         {
             unsafe {
                 let _ = windows::Win32::System::Threading::SetProcessWorkingSetSize(
@@ -231,7 +231,7 @@ impl WindowInner {
                 );
             }
         }
-        if self.sm.state == NotchState::Expanded
+        if self.sm.state == IslandState::Expanded
             && self.sm.active_tab == ExpandedTab::HUD
             && self.slow_ticks.is_multiple_of(2)
         {
@@ -260,7 +260,7 @@ impl WindowInner {
             self.master_muted = m;
             if self.cfg.hud_enabled
                 && Instant::now() >= self.vol_suppress_until
-                && self.sm.state != NotchState::Expanded
+                && self.sm.state != IslandState::Expanded
             {
                 let cfg = self.cfg.clone();
                 self.sm
@@ -278,7 +278,7 @@ impl WindowInner {
     pub(super) fn on_fast_timer(&mut self) {
         // Keep the Music tab's app-volume slider in step with Spotify's own volume.
         let mut src_changed = false;
-        if self.sm.state == NotchState::Expanded
+        if self.sm.state == IslandState::Expanded
             && matches!(self.sm.active_tab, ExpandedTab::Media | ExpandedTab::Today)
             && self.media_snap.has_session
             && Instant::now() >= self.src_vol_hold
@@ -322,7 +322,7 @@ impl WindowInner {
         }
     }
 
-    /// Peeks pushed by other programs through the `\\.\pipe\islet` pipe.
+    /// Peeks pushed by other programs through the `\\.\pipe\inkpill` pipe.
     pub(super) fn on_live(&mut self) {
         use crate::modules::live::LiveMsg;
         let msgs = self.live.drain();
@@ -401,7 +401,7 @@ impl WindowInner {
             self.live_info.weather = crate::modules::weather::current(&self.cfg.weather_city).0;
             self.warn_about_rain();
         }
-        let home_open = self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Today;
+        let home_open = self.sm.state == IslandState::Expanded && self.sm.active_tab == ExpandedTab::Today;
         if home_open && self.live_info.battery_health.is_none() && self.cfg.home_hidden & (1 << 8) == 0 {
             self.live_info.battery_health = crate::modules::sysstats::battery_health();
         }
@@ -417,7 +417,7 @@ impl WindowInner {
             return;
         };
         let recent = self.rain_warned.is_some_and(|t| t.elapsed() < Duration::from_secs(6 * 3600));
-        if !(1..=2).contains(&h) || recent || !self.cfg.on(Flag::RainAlerts) || self.sm.state != NotchState::Collapsed {
+        if !(1..=2).contains(&h) || recent || !self.cfg.on(Flag::RainAlerts) || self.sm.state != IslandState::Collapsed {
             return;
         }
         self.rain_warned = Some(Instant::now());
@@ -525,7 +525,7 @@ impl WindowInner {
                 w.sm.show_peek(
                     PeekKind::Info,
                     "Update available",
-                    format!("Islet v{v} · open Settings to install"),
+                    format!("Inkpill v{v} · open Settings to install"),
                     &cfg,
                 );
             }
@@ -596,7 +596,7 @@ impl WindowInner {
             && external
             && st.supported
             && self.cfg.hud_enabled
-            && self.sm.state != NotchState::Expanded
+            && self.sm.state != IslandState::Expanded
         {
             let cfg = self.cfg.clone();
             self.sm

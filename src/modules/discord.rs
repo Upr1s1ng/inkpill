@@ -1,6 +1,6 @@
 //! Discord voice awareness and mute/deafen control through Discord's local RPC.
 //!
-//! Notch talks to the running Discord client over its named pipe (`discord-ipc-N`),
+//! Inkpill talks to the running Discord client over its named pipe (`discord-ipc-N`),
 //! the same interface overlays and Stream Deck plugins use. It needs a free Discord
 //! application of the user's own (client id + secret in `discord.json`) and a one-time
 //! "Authorize" click inside Discord. After that Mute/Deafen are real Discord commands
@@ -742,7 +742,7 @@ impl DiscordController {
         let st = self.state.clone();
         let stop = self.stop_flag.clone();
         std::thread::Builder::new()
-            .name("notch-discord".into())
+            .name("inkpill-discord".into())
             .spawn(move || {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -767,7 +767,7 @@ impl DiscordController {
         let stop = self.stop_flag.clone();
         let reset = self.reset_flag.clone();
         std::thread::Builder::new()
-            .name("notch-discord-rpc".into())
+            .name("inkpill-discord-rpc".into())
             .spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     let Some((id, secret)) = load_creds() else {

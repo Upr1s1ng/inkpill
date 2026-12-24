@@ -1,4 +1,4 @@
-# Islet website
+# Inkpill website
 
 Static Astro site. Most text comes straight from the repository when the site is built: `README.md`, `CHANGELOG.md`, `PRIVACY.md`, `CONTRIBUTING.md` and `docs/TROUBLESHOOTING.md`. Edit those, not the site. If a heading the site needs is renamed, the build stops and names it.
 
@@ -16,7 +16,7 @@ Site changes need no app version bump or release tag.
 | --- | --- |
 | `site.config.mjs` | The domain (`SITE_URL`) and repository address |
 | `engine/` | The app's own interface code (`../src/ui` and friends) compiled to WebAssembly, so the islands on the page are the real thing. `src/demo.rs` feeds it made-up songs and sample data |
-| `src/engine/islet.wasm` | The built engine. Committed, because Cloudflare's build has no Rust |
+| `src/engine/inkpill.wasm` | The built engine. Committed, because Cloudflare's build has no Rust |
 | `src/scripts/canvas.ts` | Draws the engine's shapes and text on a canvas |
 | `src/scripts/isle.ts` | One island: pointer, touch, keyboard, typing, pausing off screen |
 | `src/scripts/home.ts` | The home page's buttons |
@@ -25,13 +25,13 @@ Site changes need no app version bump or release tag.
 | `src/scripts/theme.ts`, `public/theme.js` | The light and dark switch. The page follows the system until someone picks the other one, and the islands follow the page |
 | `src/lib/markdown.ts`, `src/lib/repo.ts` | Turn the repository's Markdown into pages |
 | `src/lib/release.ts`, `src/scripts/release.ts` | Latest release, at build time and in the browser |
-| `src/shots/` | Extra frames from `islet.exe --snapshot`, beside `docs/screenshots`. `src/lib/shots.ts` crops each one to the island. `light/` has every frame in the app's light theme, cut by `assets/light_shots.py`: run it again when a screenshot changes, or the build stops |
+| `src/shots/` | Extra frames from `inkpill.exe --snapshot`, beside `docs/screenshots`. `src/lib/shots.ts` crops each one to the island. `light/` has every frame in the app's light theme, cut by `assets/light_shots.py`: run it again when a screenshot changes, or the build stops |
 | `public/_headers` | Security headers. Scripts and requests to new hosts must be allowed here |
 | `og.html` | Source of `public/og.png`, the picture shown when the site is shared |
 
 ## When the app's interface changes
 
-Rebuild the engine so the site matches, then commit `src/engine/islet.wasm`:
+Rebuild the engine so the site matches, then commit `src/engine/inkpill.wasm`:
 
 ```powershell
 rustup target add wasm32-wasip1
@@ -44,9 +44,9 @@ npm run engine
 
 Once, in the [Cloudflare dashboard](https://dash.cloudflare.com):
 
-1. **Workers & Pages > Create application > GitHub**, then pick `Upr1s1ng/islet`.
+1. **Workers & Pages > Create application > GitHub**, then pick `Upr1s1ng/inkpill`.
 2. Fill in:
-   - Project name: `islet-site` (must match `wrangler.jsonc`)
+   - Project name: `inkpill-site` (must match `wrangler.jsonc`)
    - Production branch: `main`
    - Build command: `npm run build`
    - Deploy command: `npx wrangler deploy`

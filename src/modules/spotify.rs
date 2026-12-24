@@ -2,8 +2,8 @@
 //!
 //! Windows only exposes the mixer volume of Spotify.exe; the in-app slider is separate and can
 //! only be read or set through the Web API (Premium account, one-time link). The user creates a
-//! free developer app once, copies its Client ID, presses **Connect** in Notch, and approves in
-//! the browser. Tokens live in `%LOCALAPPDATA%\Notch\spotify_token.json` and refresh silently.
+//! free developer app once, copies its Client ID, presses **Connect** in Inkpill, and approves in
+//! the browser. Tokens live in `%LOCALAPPDATA%\Inkpill\spotify_token.json` and refresh silently.
 //! PKCE means there is no client secret to handle.
 
 use std::collections::hash_map::RandomState;
@@ -395,9 +395,9 @@ fn authorize(client_id: &str, stop: &AtomicBool) -> Result<Token, String> {
             .map(str::to_string);
         let reply = |s: &mut std::net::TcpStream, ok: bool| {
             let body = if ok {
-                "<html><body style=\"font-family:Segoe UI,sans-serif;background:#111;color:#fff;text-align:center;padding-top:20vh\"><h2>Islet is linked to Spotify</h2><p>You can close this tab.</p></body></html>"
+                "<html><body style=\"font-family:Segoe UI,sans-serif;background:#111;color:#fff;text-align:center;padding-top:20vh\"><h2>Inkpill is linked to Spotify</h2><p>You can close this tab.</p></body></html>"
             } else {
-                "<html><body style=\"font-family:Segoe UI,sans-serif;background:#111;color:#fff;text-align:center;padding-top:20vh\"><h2>Spotify link was not approved</h2><p>Go back to Islet and try again.</p></body></html>"
+                "<html><body style=\"font-family:Segoe UI,sans-serif;background:#111;color:#fff;text-align:center;padding-top:20vh\"><h2>Spotify link was not approved</h2><p>Go back to Inkpill and try again.</p></body></html>"
             };
             let _ = write!(
                 s,
@@ -788,7 +788,7 @@ impl SpotifyController {
         let stop = self.stop.clone();
         let poll = self.poll.clone();
         std::thread::Builder::new()
-            .name("notch-spotify".into())
+            .name("inkpill-spotify".into())
             .spawn(move || worker(rx, st, stop, poll))
             .ok();
     }

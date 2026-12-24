@@ -30,7 +30,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
         Ok(match id {
             UIA_NamePropertyId => {
                 let n = NAME.lock().unwrap_or_else(|e| e.into_inner());
-                VARIANT::from(if n.is_empty() { "Islet" } else { n.as_str() })
+                VARIANT::from(if n.is_empty() { "Inkpill" } else { n.as_str() })
             }
             UIA_ControlTypePropertyId => VARIANT::from(UIA_TextControlTypeId.0),
             _ => VARIANT::default(),
@@ -67,7 +67,7 @@ pub fn announce(hwnd: HWND, text: &str) {
             NotificationKind_Other,
             NotificationProcessing_MostRecent,
             &BSTR::from(text),
-            &BSTR::from("islet"),
+            &BSTR::from("inkpill"),
         );
     }
 }

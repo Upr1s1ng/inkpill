@@ -22,7 +22,7 @@ const list = [
 const commands = await render(commandsMd);
 const shortcuts = await render(shortcutsMd);
 ---
-<Page title="Features" lead="Every picture here is drawn by Islet itself, using sample data." description="Every Islet feature with a screenshot: karaoke lyrics, command bar, alerts, timers, tasks, shelf, controls and Discord, plus shortcuts and a command cheat sheet.">
+<Page title="Features" lead="Every picture here is drawn by Inkpill itself, using sample data." description="Every Inkpill feature with a screenshot: karaoke lyrics, command bar, alerts, timers, tasks, shelf, controls and Discord, plus shortcuts and a command cheat sheet.">
   <ul class="jump" slot="top">{list.map((f) => <li><a href={`#${f.id}`}>{f.t}</a></li>)}<li><a href="#commands">Commands</a></li><li><a href="#shortcuts">Shortcuts</a></li></ul>
   {list.map((f, i) => (
     <article class="f" id={f.id}><div class="wrap edge">

@@ -101,7 +101,7 @@ pub fn current(city: &str) -> (Option<Report>, bool) {
     }
     e.pending = now;
     drop(g);
-    let spawned = std::thread::Builder::new().name("islet-weather".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("inkpill-weather".into()).spawn(move || {
         let res = fetch(&key);
         {
             let mut g = lock();

@@ -10,11 +10,11 @@ export const GET: APIRoute = async ({ site }) => {
       const html = (await render(v.md)).replace(/href="\//g, `href="${abs('/')}`);
       const url = abs(`/changelog/#v${v.version}`);
       const date = release.dates[v.version];
-      return `<item><title>Islet ${v.version}</title><link>${url}</link><guid isPermaLink="false">islet-${v.version}</guid>${date ? `<pubDate>${new Date(date).toUTCString()}</pubDate>` : ''}<description>${esc(html)}</description></item>`;
+      return `<item><title>Inkpill ${v.version}</title><link>${url}</link><guid isPermaLink="false">inkpill-${v.version}</guid>${date ? `<pubDate>${new Date(date).toUTCString()}</pubDate>` : ''}<description>${esc(html)}</description></item>`;
     }),
   );
   return new Response(
-    `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Islet releases</title><link>${abs('/changelog/')}</link><description>What changed in each version of Islet.</description><language>en</language><atom:link href="${abs('/rss.xml')}" rel="self" type="application/rss+xml"/>${items.join('')}</channel></rss>\n`,
+    `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Inkpill releases</title><link>${abs('/changelog/')}</link><description>What changed in each version of Inkpill.</description><language>en</language><atom:link href="${abs('/rss.xml')}" rel="self" type="application/rss+xml"/>${items.join('')}</channel></rss>\n`,
     { headers: { 'content-type': 'application/rss+xml; charset=utf-8' } },
   );
 };

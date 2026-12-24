@@ -4,8 +4,8 @@ import { cargoVersion, REPO } from './repo';
 export interface Asset { name: string; url: string; size?: number; sha256?: string }
 export interface Release { version: string; date?: string; assets: Asset[]; dates: Record<string, string> }
 
-const API = 'https://api.github.com/repos/Upr1s1ng/islet/releases?per_page=100';
-export const FILES = ['islet.exe', 'islet-portable-x64.zip'];
+const API = 'https://api.github.com/repos/Upr1s1ng/inkpill/releases?per_page=100';
+export const FILES = ['inkpill.exe', 'inkpill-portable-x64.zip'];
 /** GitHub redirects this address to the newest release, so it works without the API. */
 export const latestUrl = (name: string) => `${REPO}/releases/latest/download/${name}`;
 
@@ -13,7 +13,7 @@ async function load(): Promise<Release> {
   try {
     const token = process.env.GITHUB_TOKEN;
     const r = await fetch(API, {
-      headers: { accept: 'application/vnd.github+json', 'user-agent': 'islet-site-build', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'inkpill-site-build', ...(token ? { authorization: `Bearer ${token}` } : {}) },
       signal: AbortSignal.timeout(10_000),
     });
     if (!r.ok) throw new Error(`GitHub answered ${r.status}`);

@@ -1,4 +1,4 @@
-"""Checks the pictures `islet.exe --snapshot` wrote.
+"""Checks the pictures `inkpill.exe --snapshot` wrote.
 
     snapshot_check.py DIR...                    every state was drawn, at the same set of names
     snapshot_check.py --compare OLD NEW --out D  writes old | new for each state that changed

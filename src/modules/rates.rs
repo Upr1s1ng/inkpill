@@ -77,7 +77,7 @@ pub fn ensure_fresh(hwnd: isize, msg: u32) {
         g.fetching = true;
         g.last_attempt = now;
     }
-    let spawned = std::thread::Builder::new().name("notch-rates".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("inkpill-rates".into()).spawn(move || {
         let parsed = winhttp_get(HOST, PATH).ok().and_then(|body| parse_response(&body));
         {
             let mut g = lock();

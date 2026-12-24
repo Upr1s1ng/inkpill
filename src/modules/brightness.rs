@@ -51,7 +51,7 @@ impl BrightnessWorker {
         let (st_tx, st_rx) = mpsc::channel::<BrightnessState>();
         let raw = hwnd.0 as isize;
         std::thread::Builder::new()
-            .name("notch-brightness".into())
+            .name("inkpill-brightness".into())
             .spawn(move || worker_main(set_rx, st_tx, raw, msg))
             .ok();
         Self {

@@ -17,7 +17,7 @@ impl WindowInner {
         }
         unsafe {
             let Ok(hinst) = GetModuleHandleW(None) else { return };
-            let class = w!("IsletLyricsWindow");
+            let class = w!("InkpillLyricsWindow");
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(big_wndproc),
@@ -31,7 +31,7 @@ impl WindowInner {
             let m = self.mon_rect;
             let (ww, wh) = (m.right - m.left, m.bottom - m.top);
             let x = if offscreen() { -30_000 } else { m.left };
-            let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Islet Lyrics"), WS_POPUP, x, m.top, ww, wh, None, None, Some(hinst.into()), None)
+            let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Inkpill Lyrics"), WS_POPUP, x, m.top, ww, wh, None, None, Some(hinst.into()), None)
             else {
                 return;
             };

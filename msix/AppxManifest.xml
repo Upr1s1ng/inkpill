@@ -6,14 +6,14 @@
   IgnorableNamespaces="uap rescap">
 
   <Identity
-    Name="Islet.App"
-    Publisher="CN=IsletDeveloper"
-    Version="0.1.80.0"
+    Name="Inkpill.App"
+    Publisher="CN=InkpillDeveloper"
+    Version="0.1.81.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Islet</DisplayName>
-    <PublisherDisplayName>Islet</PublisherDisplayName>
+    <DisplayName>Inkpill</DisplayName>
+    <PublisherDisplayName>Inkpill</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -26,9 +26,9 @@
   </Resources>
 
   <Applications>
-    <Application Id="Islet" Executable="islet.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="Inkpill" Executable="inkpill.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Islet"
+        DisplayName="Inkpill"
         Description="Lightweight Pure Rust + Direct2D Dynamic Island for Windows 10/11"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"

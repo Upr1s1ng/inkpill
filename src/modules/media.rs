@@ -2,7 +2,7 @@
 //!
 //! All WinRT calls run on a dedicated worker thread so the UI thread never
 //! blocks on `.join()`. The worker polls the current session, decodes album
-//! art with WIC, and posts a message to the notch window whenever something
+//! art with WIC, and posts a message to the island window whenever something
 //! the UI cares about changes.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -123,7 +123,7 @@ impl MediaWorker {
         let (snap_tx, snap_rx) = mpsc::channel::<MediaSnapshot>();
         let hwnd_raw = hwnd.0 as isize;
         std::thread::Builder::new()
-            .name("notch-media".into())
+            .name("inkpill-media".into())
             .spawn(move || worker_main(cmd_rx, snap_tx, hwnd_raw, msg))
             .ok();
         Self {

@@ -26,10 +26,10 @@ const tabs = [
   ['discord', 'Discord', 'Mute, leave, or turn one friend down. It takes a few minutes to link first.'],
 ];
 const data = [
-  { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Islet', operatingSystem: 'Windows 10, Windows 11', applicationCategory: 'UtilitiesApplication', softwareVersion: release.version, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, license: 'https://opensource.org/license/mit', downloadUrl: `${REPO}/releases/latest`, ...(SITE_URL && { url: SITE_URL }) },
+  { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Inkpill', operatingSystem: 'Windows 10, Windows 11', applicationCategory: 'UtilitiesApplication', softwareVersion: release.version, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, license: 'https://opensource.org/license/mit', downloadUrl: `${REPO}/releases/latest`, ...(SITE_URL && { url: SITE_URL }) },
 ];
 ---
-<Base home title="Islet: a small island for the top of your Windows screen" description="Music with lyrics, volume, timers, tasks and quick sums at the top of your screen. Free and open source, for Windows 10 and 11. Try it on the page." data={data}>
+<Base home title="Inkpill: a small island for the top of your Windows screen" description="Music with lyrics, volume, timers, tasks and quick sums at the top of your screen. Free and open source, for Windows 10 and 11. Try it on the page." data={data}>
   <Fragment slot="head">
     {seas.map(({ theme, wide, tall }) => <>
       <link rel="preload" as="image" type="image/avif" media={`(prefers-color-scheme: ${theme}) and ${UPRIGHT}`} imagesrcset={tall} imagesizes={uprightSizes} fetchpriority="high" />
@@ -43,7 +43,7 @@ const data = [
     <div class="say">
       <div>
         <h1>That’s it, up there.</h1>
-        <p>Islet is a small island for the top of your Windows screen. It shows what’s playing and what just happened, and opens when you point at it. The one above is real: it’s the app’s own code, running in this page.</p>
+        <p>Inkpill is a small island for the top of your Windows screen. It shows what’s playing and what just happened, and opens when you point at it. The one above is real: it’s the app’s own code, running in this page.</p>
       </div>
       <div class="get">
         <a class="btn" href="/download/">Download for Windows</a>

@@ -1,4 +1,4 @@
-//! Islet's interface, running in a browser: the app's own drawing code, springs, command bar and
+//! Inkpill's interface, running in a browser: the app's own drawing code, springs, command bar and
 //! timers (see `build.rs`), with a canvas in place of Direct2D and pretend data in place of a PC.
 #![allow(dead_code, unused_imports, clippy::too_many_arguments, clippy::upper_case_acronyms, clippy::type_complexity)]
 
@@ -16,6 +16,11 @@ mod covers;
 mod demo;
 mod os {
     pub mod d2d;
+}
+mod legacy {
+    pub fn data_dir(base: &std::path::Path) -> std::path::PathBuf {
+        base.join("Inkpill")
+    }
 }
 mod log {
     pub fn info(_: &str) {}

@@ -21,7 +21,7 @@ A one-off background job (a translation, a picked colour) does not need its own 
 Network requests go through `lyrics::winhttp_*`, which also counts them for Settings > About. A new host needs a row in `PRIVACY.md` and `README.md`.
 
 ## Checklist
-`cargo test`, `cargo clippy`, snapshot looked at (`ISLET_SNAP_DPI=96` or `192` renders at another display scale), version bumped in `Cargo.toml`, `app.manifest`, `msix/AppxManifest.xml`.
+`cargo test`, `cargo clippy`, snapshot looked at (`INKPILL_SNAP_DPI=96` or `192` renders at another display scale), version bumped in `Cargo.toml`, `app.manifest`, `msix/AppxManifest.xml`.
 
 ## Adding a translation
 
@@ -34,6 +34,6 @@ strings (built with `format!`) are not translated. `cargo test` rejects duplicat
 
 - `sp <song>` searches Spotify and plays the top match, `queue <song>` adds it to the queue,
   `device <name>` moves playback to a device (needs a linked Spotify app).
-- Put executable names (one per line, e.g. `vlc.exe`) in `%LOCALAPPDATA%\Islet\fullscreen_allow.txt`
+- Put executable names (one per line, e.g. `vlc.exe`) in `%LOCALAPPDATA%\Inkpill\fullscreen_allow.txt`
   to keep the island visible while those apps are fullscreen.
 - Settings > Appearance > *Lyrics script* romanizes kana and Hangul lyrics (from the next song).

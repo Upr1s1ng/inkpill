@@ -29,7 +29,7 @@ impl WindowInner {
                 self.settings_d2d = None;
             }
             let Ok(hinst) = GetModuleHandleW(None) else { return };
-            let class = w!("IsletSettingsWindow");
+            let class = w!("InkpillSettingsWindow");
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(settings_wndproc),
@@ -50,7 +50,7 @@ impl WindowInner {
             let x = m.left + ((m.right - m.left) - ow) / 2;
             let y = (m.top + ((m.bottom - m.top) - oh) / 2).max(m.top);
             let x = if offscreen() { -30_000 } else { x };
-            let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Islet Settings"), style, x, y, ow, oh, None, None, Some(hinst.into()), None) else {
+            let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Inkpill Settings"), style, x, y, ow, oh, None, None, Some(hinst.into()), None) else {
                 return;
             };
             let dark = 1i32;

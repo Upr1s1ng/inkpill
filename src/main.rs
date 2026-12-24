@@ -8,6 +8,7 @@
 mod config;
 mod i18n;
 mod json_mini;
+mod legacy;
 mod log;
 mod modules;
 mod os;
@@ -52,6 +53,10 @@ fn install_panic_hook() {
 fn main() {
     install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
+    let plain_start = !args.iter().any(|a| a == "--snapshot") && !modules::live::is_cli(&args);
+    if plain_start && legacy::take_over(std::env::var_os("INKPILL_MULTI").is_some()) {
+        return;
+    }
     log::init(args.iter().any(|a| a == "--verbose"));
     log::info("starting");
     modules::net::start();
@@ -68,7 +73,7 @@ fn main() {
         }
         return;
     }
-    if let Err(err) = os::window::NotchWindow::run() {
-        eprintln!("Islet failed to initialize: {err:?}");
+    if let Err(err) = os::window::IslandWindow::run() {
+        eprintln!("Inkpill failed to initialize: {err:?}");
     }
 }

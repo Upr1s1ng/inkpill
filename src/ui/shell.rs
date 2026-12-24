@@ -2,7 +2,7 @@
 
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
-use crate::config::{AppConfig, Flag, NotchStyle, Pick};
+use crate::config::{AppConfig, Flag, IslandStyle, Pick};
 use crate::modules::activity::{Activity, ActivityKind, LiveInfo};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::brightness::BrightnessState;
@@ -21,7 +21,7 @@ use crate::modules::tasks::{TaskFilter, TaskItem};
 use crate::modules::timer::{live_timer, TimerState};
 use crate::modules::water::WaterState;
 use crate::os::d2d::{Bitmap, D2dRenderer, TextFormat};
-use crate::state::{ExpandedTab, FocusMode, MascotMood, NotchState, NotchStateMachine, PeekKind};
+use crate::state::{ExpandedTab, FocusMode, MascotMood, IslandState, IslandStateMachine, PeekKind};
 use crate::ui::icons::*;
 use crate::ui::theme::*;
 use crate::util::{fmt_duration, local_now, long_date};
@@ -80,7 +80,7 @@ pub enum UiAction {
     Collapse,
     TogglePin,
     SelectTab(ExpandedTab),
-    SetStyle(NotchStyle),
+    SetStyle(IslandStyle),
     ToggleMascot,
     ToggleTabVisible(usize),
     ToggleHomeItem(usize),
@@ -1185,7 +1185,7 @@ fn tab_tint(tab: ExpandedTab, data: &ShellData<'_>) -> D2D1_COLOR_F {
 }
 
 /// Tint at the (fractional) position of the header highlight, so colour glides between tabs.
-fn panel_tint(sm: &NotchStateMachine, data: &ShellData<'_>) -> D2D1_COLOR_F {
+fn panel_tint(sm: &IslandStateMachine, data: &ShellData<'_>) -> D2D1_COLOR_F {
     let n = sm.tab_order.len();
     let p = sm.tab_pos.value.clamp(0.0, (n - 1) as f32);
     let a = p.floor() as usize;
@@ -1199,14 +1199,14 @@ fn panel_tint(sm: &NotchStateMachine, data: &ShellData<'_>) -> D2D1_COLOR_F {
 
 pub fn draw_shell(
     d2d: &D2dRenderer,
-    sm: &NotchStateMachine,
+    sm: &IslandStateMachine,
     cfg: &AppConfig,
     data: &ShellData<'_>,
     canvas_w: f32,
     hits: &mut UiHitMap,
 ) {
     hits.clear();
-    if sm.state == NotchState::Hidden {
+    if sm.state == IslandState::Hidden {
         return;
     }
 
@@ -1217,11 +1217,11 @@ pub fn draw_shell(
     let r = sm.corner_radius.value * crate::state::radius_scale();
 
     // Minimal style collapses to a thin bezel bar with a status dot.
-    if cfg.style == NotchStyle::Minimal
-        && sm.state == NotchState::Collapsed
+    if cfg.style == IslandStyle::Minimal
+        && sm.state == IslandState::Collapsed
         && h < cfg.collapsed_height
     {
-        d2d.draw_top_edge_notch(
+        d2d.draw_top_edge_island(
             x,
             y,
             w,
@@ -1273,7 +1273,7 @@ pub fn draw_shell(
         rgba(255, 255, 255, 0.07)
     };
     match cfg.style {
-        NotchStyle::FloatingPill => {
+        IslandStyle::FloatingPill => {
             d2d.fill_round_rect_v(x, y, w, h, r.min(h * 0.5), bg(BG_TOP), bg(BG_BOTTOM));
             d2d.draw_round_rect(x, y, w, h, r.min(h * 0.5), edge, 1.0);
             if exp_p > 0.02 {
@@ -1292,16 +1292,16 @@ pub fn draw_shell(
         }
         _ => {
             let ear = (r * 0.45).clamp(8.0, 14.0);
-            d2d.draw_top_edge_notch(x, y, w, h, r, ear, bg(BG_TOP), bg(BG_BOTTOM), edge);
+            d2d.draw_top_edge_island(x, y, w, h, r, ear, bg(BG_TOP), bg(BG_BOTTOM), edge);
             let outline = (x, y, w, h, r, ear);
             if exp_p > 0.02 {
                 // Aurora: tab-tinted light pooling bottom-left, a violet wash top-right.
-                d2d.glow_in_notch(
+                d2d.glow_in_edge(
                     outline,
                     (x + w * 0.14, y + h * 1.02, w * 0.62, h * 1.0),
                     with_alpha(tint, 0.30 * exp_p),
                 );
-                d2d.glow_in_notch(
+                d2d.glow_in_edge(
                     outline,
                     (x + w * 0.94, y + h * 0.0, w * 0.46, h * 0.75),
                     with_alpha(mix(tint, VIOLET, 0.65), 0.15 * exp_p),
@@ -1310,7 +1310,7 @@ pub fn draw_shell(
                 // Breathes slowly unless Windows animations are off.
                 let still = crate::state::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed);
                 let breath = if still { 1.0 } else { 0.8 + 0.2 * (data.anim_t * 1.5).sin() };
-                d2d.glow_in_notch(
+                d2d.glow_in_edge(
                     outline,
                     (x + 26.0, y + h * 0.5, w * 0.55, h * 1.6),
                     with_alpha(data.accent(), 0.24 * breath),
@@ -1321,7 +1321,7 @@ pub fn draw_shell(
 
     d2d.push_clip(x, y, w, h);
     match sm.state {
-        NotchState::Peek => {
+        IslandState::Peek => {
             let target_h = if sm.peek.as_ref().map(|p| p.kind.is_hud()).unwrap_or(false) {
                 ch + 8.0
             } else {
@@ -1399,18 +1399,18 @@ pub fn draw_shell(
             }
         }
     }
-    if hits.tip_on && sm.state == NotchState::Expanded {
+    if hits.tip_on && sm.state == IslandState::Expanded {
         draw_tooltip(d2d, sm, hits, Rect::new(x, y, w, h));
     }
-    if sm.state == NotchState::Expanded {
+    if sm.state == IslandState::Expanded {
         draw_nav(d2d, hits);
     }
     d2d.pop_clip();
 
     // Muted / deafened badge just left of the island (not while the panel is open).
     if voice_badge_visible(cfg, data.discord)
-        && sm.state != NotchState::Expanded
-        && sm.state != NotchState::Hidden
+        && sm.state != IslandState::Expanded
+        && sm.state != IslandState::Hidden
     {
         let (bx, by) = (x - 21.0, y + cfg.collapsed_height * 0.5);
         d2d.fill_circle(bx, by, 13.0, rgba(14, 16, 26, 0.96));
@@ -1423,7 +1423,7 @@ pub fn draw_shell(
     }
 
     // Who is talking in the call, right of the island.
-    if sm.state != NotchState::Expanded && sm.state != NotchState::Hidden {
+    if sm.state != IslandState::Expanded && sm.state != IslandState::Hidden {
         draw_speakers(d2d, cfg, data.discord, x + w, y + cfg.collapsed_height * 0.5);
     }
 }
@@ -1459,7 +1459,7 @@ fn tooltip(act: UiAction) -> Option<&'static str> {
 }
 
 /// The bubble naming the icon under a resting pointer; kept inside the panel.
-fn draw_tooltip(d2d: &D2dRenderer, sm: &NotchStateMachine, hits: &UiHitMap, panel: Rect) {
+fn draw_tooltip(d2d: &D2dRenderer, sm: &IslandStateMachine, hits: &UiHitMap, panel: Rect) {
     let Some((mx, my)) = hits.mouse else { return };
     let Some(text) = hits.hit_test(mx, my).and_then(tooltip) else {
         return;
@@ -1600,7 +1600,7 @@ fn draw_speakers(d2d: &D2dRenderer, cfg: &AppConfig, dc: &DiscordVoiceState, x_r
 
 fn draw_collapsed(
     d2d: &D2dRenderer,
-    sm: &NotchStateMachine,
+    sm: &IslandStateMachine,
     cfg: &AppConfig,
     data: &ShellData<'_>,
     x: f32,
@@ -1970,7 +1970,7 @@ fn draw_mascot_eyes(d2d: &D2dRenderer, cx: f32, cy: f32, mood: MascotMood, look_
 
 fn draw_peek(
     d2d: &D2dRenderer,
-    sm: &NotchStateMachine,
+    sm: &IslandStateMachine,
     data: &ShellData<'_>,
     x: f32,
     y: f32,
@@ -2253,13 +2253,13 @@ fn draw_peek(
 // Expanded panel
 // ============================================================================
 
-fn tint_for_header(sm: &NotchStateMachine, data: &ShellData<'_>) -> D2D1_COLOR_F {
+fn tint_for_header(sm: &IslandStateMachine, data: &ShellData<'_>) -> D2D1_COLOR_F {
     panel_tint(sm, data)
 }
 
 fn draw_expanded(
     d2d: &D2dRenderer,
-    sm: &NotchStateMachine,
+    sm: &IslandStateMachine,
     cfg: &AppConfig,
     data: &ShellData<'_>,
     x: f32,

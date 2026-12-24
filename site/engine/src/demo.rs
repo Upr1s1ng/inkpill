@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::config::{AppConfig, NotchStyle};
+use crate::config::{AppConfig, IslandStyle};
 use crate::covers;
 use crate::modules::activity::{Activity, ActivityKind, LiveInfo};
 use crate::modules::audio::AppAudioSession;
@@ -29,7 +29,7 @@ use crate::modules::timer::{live_timer, TimerState};
 use crate::modules::updater::UpdateState;
 use crate::modules::water::WaterTracker;
 use crate::os::d2d::{Bitmap, D2dRenderer};
-use crate::state::{ExpandedTab, FocusMode, NotchState, NotchStateMachine, PeekKind};
+use crate::state::{ExpandedTab, FocusMode, IslandState, IslandStateMachine, PeekKind};
 use crate::ui::shell::{self, draw_shell, expanded_height_for, lyric_ticker_active, NavItem, ShellData, UiAction, UiHitMap};
 use crate::ui::theme::rgba;
 
@@ -132,7 +132,7 @@ const NAV: u8 = 9;
 pub struct Island {
     d2d: D2dRenderer,
     cfg: AppConfig,
-    sm: NotchStateMachine,
+    sm: IslandStateMachine,
     hits: UiHitMap,
     started: Instant,
     song: usize,
@@ -211,7 +211,7 @@ impl Island {
         let mut water = WaterTracker::load();
         water.state.goal_ml = 2000;
         water.state.taken_ml = 1250;
-        let sm = NotchStateMachine::new(&cfg);
+        let sm = IslandStateMachine::new(&cfg);
         let now = Instant::now();
         let mut s = Self {
             d2d: D2dRenderer::new(),
@@ -288,7 +288,7 @@ impl Island {
                 .iter()
                 .map(|(n, s)| ShelfItem { path: n.to_string(), name: n.to_string(), size_label: s.to_string() })
                 .collect(),
-            clips: ["https://github.com/Upr1s1ng/islet", "Table for four, 7 pm", "#7A2B20"].iter().map(|t| ClipEntry::text(t)).collect(),
+            clips: ["https://github.com/Upr1s1ng/inkpill", "Table for four, 7 pm", "#7A2B20"].iter().map(|t| ClipEntry::text(t)).collect(),
             text: Default::default(),
             focused: None,
             master_vol: 0.62,
@@ -430,7 +430,7 @@ impl Island {
         let t = t0.elapsed().as_secs_f32();
         if t > SECS {
             self.live.download = None;
-            if self.sm.state != NotchState::Peek {
+            if self.sm.state != IslandState::Peek {
                 if t < SECS + 0.5 {
                     let cfg = self.cfg.clone();
                     self.sm.show_peek(PeekKind::Download, "Download complete", "holiday-video.mp4", &cfg);
@@ -511,7 +511,7 @@ impl Island {
         let cfg = self.cfg.clone();
         self.sm.set_live_width(w, &cfg);
         self.sm.set_live_tall(tall, &cfg);
-        if self.sm.state == NotchState::Collapsed && (to - from).abs() > 1.5 && (to - self.sm.live_width.unwrap_or(0.0)).abs() < 0.5 {
+        if self.sm.state == IslandState::Collapsed && (to - from).abs() > 1.5 && (to - self.sm.live_width.unwrap_or(0.0)).abs() < 0.5 {
             let lines = &self.lyrics.synced;
             let kind = if line_changed {
                 match self.ticker_idx {
@@ -539,9 +539,9 @@ impl Island {
         };
         let p = p.clamp(0.0, 1.0);
         let still = crate::state::REDUCED_MOTION.load(Relaxed);
-        let e = if ends || still || self.sm.state != NotchState::Collapsed { 1.0 } else { 1.0 - (1.0 - p).powi(3) };
+        let e = if ends || still || self.sm.state != IslandState::Collapsed { 1.0 } else { 1.0 - (1.0 - p).powi(3) };
         if e >= 1.0 {
-            if self.sm.state == NotchState::Collapsed {
+            if self.sm.state == IslandState::Collapsed {
                 self.sm.width.value = self.sm.width.target;
             }
             self.glide = None;
@@ -680,7 +680,7 @@ impl Island {
         let cfg = self.cfg.clone();
         match act {
             ToggleExpand => {
-                if self.sm.state == NotchState::Expanded {
+                if self.sm.state == IslandState::Expanded {
                     self.close();
                 } else {
                     self.sm.toggle_expand(&cfg);
@@ -876,7 +876,7 @@ impl Island {
             }
             _ => {}
         }
-        if self.sm.state != NotchState::Expanded {
+        if self.sm.state != IslandState::Expanded {
             if k == 4 {
                 self.act(UiAction::ToggleExpand);
                 self.focus(Some(NAV));
@@ -911,7 +911,7 @@ impl Island {
                 if let Some((r, k, id)) = self.hits.slider_at(x, y) {
                     self.drag = Some((k, id));
                     self.apply_slider(k, id, (x - r.x) / r.w.max(1.0), false);
-                } else if matches!(self.sm.state, NotchState::Collapsed | NotchState::Peek) {
+                } else if matches!(self.sm.state, IslandState::Collapsed | IslandState::Peek) {
                     self.press = Some(Press { x, y, scrub: None, done: false });
                 }
             }
@@ -959,12 +959,12 @@ impl Island {
             }
             let (dx, dy) = (x - p.x, y - p.y);
             match self.sm.state {
-                NotchState::Peek if dy < -12.0 => {
+                IslandState::Peek if dy < -12.0 => {
                     p.done = true;
                     let cfg = self.cfg.clone();
                     return self.sm.dismiss_peek(&cfg);
                 }
-                NotchState::Collapsed => {
+                IslandState::Collapsed => {
                     self.sm.restart_hover_dwell();
                     if p.scrub.is_none() && dx.abs() > 10.0 && self.media.has_track() {
                         p.scrub = Some((self.media.live_position_secs() / self.media.duration_secs) as f32);
@@ -1000,7 +1000,7 @@ impl Island {
     /// Returns whether the island used the scroll (else the page takes it).
     pub fn wheel(&mut self, up: bool) -> bool {
         self.dirty = true;
-        if matches!(self.sm.state, NotchState::Collapsed | NotchState::Peek) {
+        if matches!(self.sm.state, IslandState::Collapsed | IslandState::Peek) {
             return false;
         }
         let over = |r: Option<shell::Rect>| r.is_some_and(|r| self.hits.hovered(r));
@@ -1050,7 +1050,7 @@ impl Island {
         self.sm.update_mascot_idle(&cfg, playing || counting || self.live.main().is_some());
         let out = self.sm.tick(&cfg);
         self.apply_glide();
-        if !self.hits.tip_on && self.hits.mouse.is_some() && self.sm.state == NotchState::Expanded && self.rested.elapsed().as_millis() > 450 {
+        if !self.hits.tip_on && self.hits.mouse.is_some() && self.sm.state == IslandState::Expanded && self.rested.elapsed().as_millis() > 450 {
             self.hits.tip_on = true;
             self.dirty = true;
         }
@@ -1061,7 +1061,7 @@ impl Island {
             return 0;
         }
         match self.sm.state {
-            NotchState::Expanded => match self.sm.active_tab {
+            IslandState::Expanded => match self.sm.active_tab {
                 ExpandedTab::Media | ExpandedTab::Today if playing => 16,
                 ExpandedTab::Water => 16,
                 ExpandedTab::Timer if self.stopwatch.running => 33,
@@ -1081,7 +1081,7 @@ impl Island {
         }
         let filtered = self.tasks.filtered(self.task_filter);
         let open = self.tasks.open_count();
-        let home = self.sm.state == NotchState::Expanded && self.sm.active_tab == ExpandedTab::Today && !self.text[0].is_empty();
+        let home = self.sm.state == IslandState::Expanded && self.sm.active_tab == ExpandedTab::Today && !self.text[0].is_empty();
         let cmd = if home { command::parse(&self.text[0], &self.shortcuts) } else { None };
         let (r, g, b) = self.accent();
         let data = ShellData {
@@ -1144,11 +1144,11 @@ impl Island {
 
     /// 1 a hand cursor, 2 a text box has the keyboard, 4 needs drawing, 8 open, 16 playing.
     pub fn flags(&self) -> u32 {
-        let click = self.hits.over_interactive() || (self.sm.state != NotchState::Expanded && self.hits.mouse.is_some());
+        let click = self.hits.over_interactive() || (self.sm.state != IslandState::Expanded && self.hits.mouse.is_some());
         u32::from(click)
             | u32::from(self.focused.is_some_and(|n| n < 3)) << 1
             | u32::from(self.dirty) << 2
-            | u32::from(self.sm.state == NotchState::Expanded) << 3
+            | u32::from(self.sm.state == IslandState::Expanded) << 3
             | u32::from(self.media.is_playing) << 4
     }
 

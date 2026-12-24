@@ -1,5 +1,5 @@
 {
-  "name": "islet-site",
+  "name": "inkpill-site",
   "private": true,
   "type": "module",
   "engines": {
@@ -9,7 +9,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "engine": "cargo build --release --target wasm32-wasip1 --manifest-path engine/Cargo.toml && node -e \"fs.copyFileSync('engine/target/wasm32-wasip1/release/islet_web.wasm','src/engine/islet.wasm')\""
+    "engine": "node engine/build.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/commissioner": "^5.3.1",

@@ -1,8 +1,8 @@
-//! In-app updater: checks the latest GitHub release, downloads `notch.exe`, verifies it against
+//! In-app updater: checks the latest GitHub release, downloads `inkpill.exe`, verifies it against
 //! the release's `SHA256SUMS.txt`, swaps it in place and relaunches.
 //!
 //! A running exe can be renamed on Windows but not overwritten, so the current exe becomes
-//! `notch.old.exe` (deleted on the next start) and the new file is copied to the original path.
+//! `inkpill.old.exe` (deleted on the next start) and the new file is copied to the original path.
 //! Network and hashing go through the built-in `curl.exe` / `certutil.exe` (hidden windows).
 
 use std::os::windows::process::CommandExt;
@@ -19,7 +19,7 @@ use crate::config::app_data_dir;
 use crate::json_mini::{self, JsonVal};
 use crate::modules::lyrics::winhttp_get;
 
-const REPO: &str = "Upr1s1ng/islet";
+const REPO: &str = "Upr1s1ng/inkpill";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const NO_WINDOW: u32 = 0x0800_0000;
 const AUTO_EVERY: Duration = Duration::from_secs(12 * 3600);
@@ -192,16 +192,14 @@ fn fetch_latest() -> Result<Option<(String, String, String)>, String> {
                 continue;
             }
             match name {
-                "islet.exe" => exe = url.to_string(),
-                // Releases up to v0.1.3 only had this name; keep it as the fallback.
-                "notch.exe" if exe.is_empty() => exe = url.to_string(),
+                "inkpill.exe" => exe = url.to_string(),
                 "SHA256SUMS.txt" => sums = url.to_string(),
                 _ => {}
             }
         }
     }
     if exe.is_empty() || sums.is_empty() {
-        return Err("Release has no islet.exe".into());
+        return Err("Release has no inkpill.exe".into());
     }
     Ok(Some((tag.trim_start_matches(['v', 'V']).to_string(), exe, sums)))
 }
@@ -228,7 +226,7 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
 
 fn curl(url: &str, out: &Path) -> Result<(), String> {
     let status = Command::new("curl.exe")
-        .args(["-fsSL", "--proto", "=https", "--max-time", "180", "--max-filesize", "100000000", "-A", "IsletUpdater", "-o"])
+        .args(["-fsSL", "--proto", "=https", "--max-time", "180", "--max-filesize", "100000000", "-A", "InkpillUpdater", "-o"])
         .arg(out)
         .arg(url)
         .creation_flags(NO_WINDOW)
@@ -243,12 +241,12 @@ fn sha256_of(path: &Path) -> Result<String, String> {
     text.lines().nth(1).map(|l| l.replace(' ', "").to_lowercase()).filter(|h| h.len() == 64).ok_or_else(|| "Couldn't hash download".into())
 }
 
-/// Expected hash for the release exe (`islet.exe`, or `notch.exe` in older releases) from a `sha256sum`-style file (`<hash>  <name>`).
+/// Expected hash for the release exe from a `sha256sum`-style file (`<hash>  <name>`).
 fn expected_hash(sums: &str) -> Option<String> {
     sums.lines().find_map(|l| {
         let mut it = l.split_whitespace();
         let (h, n) = (it.next()?, it.next()?);
-        (matches!(n.trim_start_matches('*'), "islet.exe" | "notch.exe")).then(|| h.trim_start_matches('\u{feff}').to_lowercase())
+        (n.trim_start_matches('*') == "inkpill.exe").then(|| h.trim_start_matches('\u{feff}').to_lowercase())
     })
 }
 
@@ -270,12 +268,12 @@ fn remove_leftovers() {
 }
 
 fn download_and_swap(exe_url: &str, sums_url: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|_| "Can't locate Islet".to_string())?;
+    let exe = std::env::current_exe().map_err(|_| "Can't locate Inkpill".to_string())?;
     if exe.to_string_lossy().contains("WindowsApps") {
         return Err("Store installs update via the Store".into());
     }
     let dir = update_dir();
-    let (new, sums) = (dir.join("islet-new.exe"), dir.join("SHA256SUMS.txt"));
+    let (new, sums) = (dir.join("inkpill-new.exe"), dir.join("SHA256SUMS.txt"));
     curl(sums_url, &sums)?;
     curl(exe_url, &new)?;
     let want = expected_hash(&std::fs::read_to_string(&sums).map_err(|_| "No checksum file".to_string())?).ok_or("Checksum missing")?;
@@ -287,7 +285,7 @@ fn download_and_swap(exe_url: &str, sums_url: &str) -> Result<(), String> {
         let _ = std::fs::remove_file(&new);
         return Err("Download is not a valid program".into());
     }
-    // Swap: running exe -> notch.old.exe, new file into the original path.
+    // Swap: running exe -> inkpill.old.exe, new file into the original path.
     let old = old_exe_path(&exe);
     let _ = std::fs::remove_file(&old);
     std::fs::rename(&exe, &old).map_err(|e| format!("Can't replace exe: {e}"))?;
@@ -303,7 +301,7 @@ fn download_and_swap(exe_url: &str, sums_url: &str) -> Result<(), String> {
         .raw_arg(format!("ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"", exe.display()))
         .creation_flags(NO_WINDOW)
         .spawn()
-        .map_err(|_| "Updated, but couldn't restart. Launch Islet again.".to_string())?;
+        .map_err(|_| "Updated, but couldn't restart. Launch Inkpill again.".to_string())?;
     Ok(())
 }
 
@@ -316,7 +314,7 @@ fn notes_of(md: &str) -> Vec<&str> {
     md.split("\n## ").nth(1).unwrap_or("").lines().skip(1).filter_map(|l| l.trim().strip_prefix("- ")).take(8).collect()
 }
 
-pub const WELCOME: &str = "Welcome to Islet";
+pub const WELCOME: &str = "Welcome to Inkpill";
 
 /// What to tell the user at start-up: `prev` is the version recorded on the last run.
 pub fn whats_new(prev: Option<&str>, current: &str) -> Option<(String, String)> {
@@ -353,7 +351,7 @@ mod tests {
 
     #[test]
     fn whats_new_cases() {
-        assert_eq!(whats_new(None, "0.1.36").unwrap().0, "Welcome to Islet");
+        assert_eq!(whats_new(None, "0.1.36").unwrap().0, "Welcome to Inkpill");
         assert_eq!(whats_new(Some("0.1.35\n"), "0.1.36").unwrap().0, "Updated to v0.1.36");
         assert!(whats_new(Some("0.1.36"), "0.1.36").is_none());
         assert!(whats_new(Some("0.2.0"), "0.1.36").is_none());
@@ -371,7 +369,7 @@ mod tests {
 
     #[test]
     fn asset_urls_are_pinned_to_github() {
-        assert!(trusted_asset_url("https://github.com/Upr1s1ng/islet/releases/download/v1/islet.exe"));
+        assert!(trusted_asset_url("https://github.com/Upr1s1ng/inkpill/releases/download/v1/inkpill.exe"));
         assert!(trusted_asset_url("https://objects.githubusercontent.com/x"));
         assert!(!trusted_asset_url("http://github.com/x"));
         assert!(!trusted_asset_url("https://github.com@evil.com/x"));
@@ -381,7 +379,7 @@ mod tests {
 
     #[test]
     fn sums_parse() {
-        let s = "\u{feff}ABC123  notch.exe\r\ndef  Notch_x64.msix\r\n";
+        let s = "\u{feff}ABC123  inkpill.exe\r\ndef  Inkpill_x64.msix\r\n";
         assert_eq!(expected_hash(s).as_deref(), Some("abc123"));
         assert_eq!(expected_hash("def  other.zip"), None);
     }

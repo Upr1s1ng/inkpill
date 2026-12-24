@@ -4,10 +4,10 @@ const set = (root: ParentNode, sel: string, text: string) => {
   const e = root.querySelector(sel);
   if (e) e.textContent = text;
 };
-const FILE = 'https://github.com/Upr1s1ng/islet/releases/download/';
+const FILE = 'https://github.com/Upr1s1ng/inkpill/releases/download/';
 
 try {
-  const r = await fetch('https://api.github.com/repos/Upr1s1ng/islet/releases/latest', {
+  const r = await fetch('https://api.github.com/repos/Upr1s1ng/inkpill/releases/latest', {
     headers: { accept: 'application/vnd.github+json' },
     referrerPolicy: 'no-referrer',
   });

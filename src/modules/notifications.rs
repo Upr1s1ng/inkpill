@@ -117,7 +117,7 @@ impl ToastFeed {
         let denied = Arc::new(AtomicBool::new(false));
         let (on2, denied2, raw) = (on.clone(), denied.clone(), hwnd.0 as isize);
         let handle = std::thread::Builder::new()
-            .name("islet-toasts".into())
+            .name("inkpill-toasts".into())
             .spawn(move || {
                 let mut listener: Option<UserNotificationListener> = None;
                 let mut seen: Option<HashSet<u32>> = None;

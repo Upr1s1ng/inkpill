@@ -5,12 +5,12 @@ import { render } from '../lib/markdown';
 import { release, mb, day } from '../lib/release';
 
 const info: Record<string, { h: string; p: string; b: string }> = {
-  'islet.exe': { h: 'Islet', p: 'One file. Download it, run it, and it sits at the top of your screen. It keeps itself up to date, and nothing installs without your click.', b: 'Download islet.exe' },
-  'islet-portable-x64.zip': { h: 'Portable zip', p: 'Extract it anywhere. Settings stay in a data folder beside the program. An optional install.ps1 adds a Start menu shortcut.', b: 'Download the zip' },
+  'inkpill.exe': { h: 'Inkpill', p: 'One file. Download it, run it, and it sits at the top of your screen. It keeps itself up to date, and nothing installs without your click.', b: 'Download inkpill.exe' },
+  'inkpill-portable-x64.zip': { h: 'Portable zip', p: 'Extract it anywhere. Settings stay in a data folder beside the program. An optional install.ps1 adds a Start menu shortcut.', b: 'Download the zip' },
 };
 const build = await render(buildMd, 1);
 ---
-<Page title="Download" heading="Download Islet" description={`Download Islet ${release.version} for Windows 10 and 11: a single exe or a portable zip, with file sizes, SHA-256 checksums and what to do about SmartScreen.`}>
+<Page title="Download" heading="Download Inkpill" description={`Download Inkpill ${release.version} for Windows 10 and 11: a single exe or a portable zip, with file sizes, SHA-256 checksums and what to do about SmartScreen.`}>
   <p slot="top">Version <span data-version>{release.version}</span><span data-date>{release.date && `, released ${day(release.date)}`}</span>. For Windows 10 and 11, 64-bit.</p>
   <div class="band d1"><div class="wrap">
     <div class="files">
@@ -34,15 +34,15 @@ const build = await render(buildMd, 1);
 
   <section class="band"><div class="wrap two">
     <div class="stackv"><h2>Windows will probably warn you</h2>
-      <p>Islet isn’t signed with a paid certificate, so Windows doesn’t know who made it. SmartScreen may say “Windows protected your PC”.</p>
+      <p>Inkpill isn’t signed with a paid certificate, so Windows doesn’t know who made it. SmartScreen may say “Windows protected your PC”.</p>
       <p>If you’re happy to go on, choose <b>More info</b>, then <b>Run anyway</b>.</p>
-      <p>If <b>Smart App Control</b> is on, Windows blocks every unsigned program, and that message won’t offer a way past. You can build Islet yourself or turn that feature off. Turning it off removes a real protection for every app, so only do it if you accept that.</p>
+      <p>If <b>Smart App Control</b> is on, Windows blocks every unsigned program, and that message won’t offer a way past. You can build Inkpill yourself or turn that feature off. Turning it off removes a real protection for every app, so only do it if you accept that.</p>
       <p>Signing through the SignPath Foundation is planned. The <a href="/code-signing/">code signing policy</a> has the details.</p></div>
     <div class="stackv"><h2>Check the file first</h2>
       <p>Compare this with the SHA-256 above:</p>
-      <div class="code" style="width:100%"><pre tabindex="0"><code>Get-FileHash .\islet.exe</code></pre><button class="copy" type="button">Copy</button></div>
+      <div class="code" style="width:100%"><pre tabindex="0"><code>Get-FileHash .\inkpill.exe</code></pre><button class="copy" type="button">Copy</button></div>
       <p>Or prove that the file was built by this repository’s own GitHub workflow, using the GitHub CLI:</p>
-      <div class="code" style="width:100%"><pre tabindex="0"><code>gh attestation verify islet.exe --owner Upr1s1ng</code></pre><button class="copy" type="button">Copy</button></div></div>
+      <div class="code" style="width:100%"><pre tabindex="0"><code>gh attestation verify inkpill.exe --owner Upr1s1ng</code></pre><button class="copy" type="button">Copy</button></div></div>
   </div></section>
 
   <section class="band d2" id="requirements"><div class="wrap two">
@@ -53,11 +53,11 @@ const build = await render(buildMd, 1);
         <li><b>For Discord control</b><span>The Discord desktop app and a free developer app of your own. <a href="/docs/discord/">Guide</a></span></li>
       </ul></div>
     <div class="stackv"><h2>Updates and leaving</h2>
-      <p>Islet checks GitHub for a new release every 12 hours unless you turn Auto-check off. An update is checked against the release’s SHA-256 list before it replaces the old file.</p>
-      <p>To close Islet, right-click the island or the tray icon and choose Quit.</p></div>
+      <p>Inkpill checks GitHub for a new release every 12 hours unless you turn Auto-check off. An update is checked against the release’s SHA-256 list before it replaces the old file.</p>
+      <p>To close Inkpill, right-click the island or the tray icon and choose Quit.</p></div>
   </div></section>
 
   <section class="band d3" id="build"><div class="wrap"><div class="prose"><h2>Build from source</h2><Fragment set:html={build} />
-    <p>No Rust installed? <a href={`${REPO}/blob/main/build-local.cmd`}>build-local.cmd</a> fetches a private toolchain into its own folder and builds <code>islet.exe</code> beside it. Smart App Control can still block those tools.</p></div></div></section>
+    <p>No Rust installed? <a href={`${REPO}/blob/main/build-local.cmd`}>build-local.cmd</a> fetches a private toolchain into its own folder and builds <code>inkpill.exe</code> beside it. Smart App Control can still block those tools.</p></div></div></section>
   <script>import '../scripts/release';</script>
 </Page>

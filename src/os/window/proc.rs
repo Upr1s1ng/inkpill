@@ -95,7 +95,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_DRAG_ENTER => {
-            if w.sm.state != NotchState::Hidden {
+            if w.sm.state != IslandState::Hidden {
                 w.drag_active = true;
                 w.select_tab(ExpandedTab::Shelf);
                 let cfg = w.cfg.clone();
@@ -166,7 +166,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_NCHITTEST => {
-            if w.sm.state == NotchState::Hidden {
+            if w.sm.state == IslandState::Hidden {
                 LRESULT(HTTRANSPARENT as isize)
             } else {
                 LRESULT(HTCLIENT as isize)
@@ -229,7 +229,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             if w.drag_press(px, py) {
                 return LRESULT(0);
             }
-            if w.sm.state == NotchState::Expanded && prev != w.hits.mouse {
+            if w.sm.state == IslandState::Expanded && prev != w.hits.mouse {
                 w.hits.tip_on = false;
                 SetTimer(Some(hwnd), TIMER_TIP_ID, TIP_DELAY_MS, None);
             }
@@ -279,9 +279,9 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             w.tick();
             // Hover buttons on the resting island need the repaint too.
-            let live_bar = w.cfg.open_click && w.sm.state == NotchState::Collapsed;
+            let live_bar = w.cfg.open_click && w.sm.state == IslandState::Collapsed;
             if prev != w.hits.mouse
-                && (matches!(w.sm.state, NotchState::Expanded | NotchState::Peek) || live_bar || w.drag.is_some())
+                && (matches!(w.sm.state, IslandState::Expanded | IslandState::Peek) || live_bar || w.drag.is_some())
             {
                 w.paint();
             }
@@ -356,7 +356,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            if w.sm.state == NotchState::Peek {
+            if w.sm.state == IslandState::Peek {
                 w.dismiss_peek();
             } else {
                 w.show_tray_menu();
@@ -372,7 +372,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             LRESULT(0)
         }
-        WM_MOUSEWHEEL if matches!(w.sm.state, NotchState::Collapsed | NotchState::Peek) => {
+        WM_MOUSEWHEEL if matches!(w.sm.state, IslandState::Collapsed | IslandState::Peek) => {
             // Scroll over the island = volume, like a hardware knob.
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
             let v = (w.master_vol + delta * 0.02).clamp(0.0, 1.0);
@@ -389,7 +389,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             w.paint();
             LRESULT(0)
         }
-        WM_MOUSEWHEEL if w.sm.state == NotchState::Expanded => {
+        WM_MOUSEWHEEL if w.sm.state == IslandState::Expanded => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
             let mut pt = POINT {
                 x: (lparam.0 & 0xFFFF) as i16 as i32,
@@ -490,7 +490,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             w.clipboard.capture_if_safe(hwnd);
             w.clip_retries = 0;
             w.on_clipboard_image();
-            if w.sm.state == NotchState::Expanded && w.sm.active_tab == ExpandedTab::Shelf {
+            if w.sm.state == IslandState::Expanded && w.sm.active_tab == ExpandedTab::Shelf {
                 w.paint();
             }
             LRESULT(0)
@@ -556,7 +556,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 TIMER_ASIDE_ID => w.aside_tick(),
                 TIMER_TIP_ID => {
                     let _ = KillTimer(Some(hwnd), TIMER_TIP_ID);
-                    if w.sm.state == NotchState::Expanded && w.hits.mouse.is_some() {
+                    if w.sm.state == IslandState::Expanded && w.hits.mouse.is_some() {
                         w.hits.tip_on = true;
                         w.paint();
                     }
@@ -588,7 +588,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                         w.sm.toggle_manual_hide(&cfg);
                     }
                     w.handle_action(UiAction::ToggleExpand);
-                    if w.sm.state == NotchState::Expanded {
+                    if w.sm.state == IslandState::Expanded {
                         w.sm.arm_auto_collapse(Duration::from_secs(4));
                     }
                 }

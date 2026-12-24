@@ -5,7 +5,7 @@ import { render } from '../lib/markdown';
 import { release, day } from '../lib/release';
 const log = await Promise.all(versions.map(async (v) => ({ ...v, html: await render(v.md, 1), date: release.dates[v.version] })));
 ---
-<Page title="Changelog" description="What changed in each version of Islet, newest first, with an RSS feed.">
+<Page title="Changelog" description="What changed in each version of Inkpill, newest first, with an RSS feed.">
   <p slot="top">Newest first. <a href="/rss.xml">Follow with RSS</a></p>
   <div class="band d1"><div class="wrap">
     <div class="log">
