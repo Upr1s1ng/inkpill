@@ -2,10 +2,12 @@
 import Base from '../layouts/Base.astro';
 import Nav from '../components/Nav.astro';
 import Sea from '../components/Sea.astro';
+import { seas, UPRIGHT, uprightSizes } from '../lib/seas';
 import { REPO } from '../lib/repo';
 import { release, mb } from '../lib/release';
 import { SITE_URL } from '../../site.config.mjs';
 
+const heroSizes = 'max(100vw, 160vh)';
 const exe = release.assets[0];
 const resting = [
   ['music', 'Music', 'The title, or the words as they’re sung.'],
@@ -27,15 +29,21 @@ const data = [
   { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Islet', operatingSystem: 'Windows 10, Windows 11', applicationCategory: 'UtilitiesApplication', softwareVersion: release.version, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, license: 'https://opensource.org/license/mit', downloadUrl: `${REPO}/releases/latest`, ...(SITE_URL && { url: SITE_URL }) },
 ];
 ---
-<Base home title="Islet: a small black island for the top of your Windows screen" description="Music with lyrics, volume, timers, tasks and quick sums at the top of your screen. Free and open source, for Windows 10 and 11. Try it on the page." data={data}>
+<Base home title="Islet: a small island for the top of your Windows screen" description="Music with lyrics, volume, timers, tasks and quick sums at the top of your screen. Free and open source, for Windows 10 and 11. Try it on the page." data={data}>
+  <Fragment slot="head">
+    {seas.map(({ theme, wide, tall }) => <>
+      <link rel="preload" as="image" type="image/avif" media={`(prefers-color-scheme: ${theme}) and ${UPRIGHT}`} imagesrcset={tall} imagesizes={uprightSizes} fetchpriority="high" />
+      <link rel="preload" as="image" type="image/avif" media={`(prefers-color-scheme: ${theme}) and (not ${UPRIGHT})`} imagesrcset={wide} imagesizes={heroSizes} fetchpriority="high" />
+    </>)}
+  </Fragment>
   <section class="hero">
-    <Sea upright eager sizes="max(100vw, 160vh)" class="sea" />
+    <Sea upright sizes={heroSizes} class="sea" />
     <Nav />
     <div class="isle" data-scene="music" id="hero"></div>
     <div class="say">
       <div>
         <h1>That’s it, up there.</h1>
-        <p>Islet is a small black island for the top of your Windows screen. It shows what’s playing and what just happened, and opens when you point at it. The one above is real: it’s the app’s own code, running in this page.</p>
+        <p>Islet is a small island for the top of your Windows screen. It shows what’s playing and what just happened, and opens when you point at it. The one above is real: it’s the app’s own code, running in this page.</p>
       </div>
       <div class="get">
         <a class="btn" href="/download/">Download for Windows</a>
@@ -68,6 +76,7 @@ const data = [
     <h2>Good to know</h2>
     <dl>
       <div><dt>It’s free</dt><dd>The <a href={REPO}>source is on GitHub</a> under the MIT licence. There’s no account, no telemetry and nothing to buy. The <a href="/privacy/">privacy page</a> lists every request it makes.</dd></div>
+      <div><dt>It does light and dark</dt><dd>It’s dark to begin with. Settings can make it light, or have it follow Windows. The switch at the top of this page changes the islands here too.</dd></div>
       <div><dt>It’s one small file</dt><dd>{exe.size ? mb(exe.size) : 'A couple of megabytes'}, with no installer. It’s written in Rust with no browser hidden inside, so it sits at about 70 MB of memory.</dd></div>
       <div><dt>It keeps out of games</dt><dd>It hides when one goes fullscreen, and never takes the keyboard from it. Anywhere else, if it’s covering a tab or a button, click anyway: it fades and the click goes through.</dd></div>
       <div><dt>Windows will warn you</dt><dd>The file isn’t signed with a paid certificate, so you’ll probably see a blue SmartScreen window the first time. <a href="/download/">Here’s what to do</a>, and how to check the file is the real one.</dd></div>

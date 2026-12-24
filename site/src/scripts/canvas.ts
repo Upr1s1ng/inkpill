@@ -248,6 +248,7 @@ export interface Engine {
   label(i: number): number;
   fonts_ready(i: number): void;
   reduced_motion(on: number): void;
+  light(on: number): void;
 }
 
 async function start(): Promise<Engine> {

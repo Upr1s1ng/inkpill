@@ -31,8 +31,10 @@ const abs = (p: string) => new URL(p, Astro.site).href;
       <meta property="og:image:alt" content="A small rock in a calm grey sea, and the words: That’s it, up there. Islet for Windows." />
     </>}
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content={home ? '#93a7b6' : '#eef1f2'} />
+    <meta name="theme-color" content={home ? '#93a7b6' : '#d6dfe4'} />
+    <script is:inline src="/theme.js"></script>
     <link rel="preload" href={font} as="font" type="font/woff2" crossorigin />
+    <slot name="head" />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -56,5 +58,6 @@ const abs = (p: string) => new URL(p, Astro.site).href;
         <div class="legal"><p>Islet is an independent project. It is not affiliated with, endorsed by or sponsored by Apple, Microsoft, Spotify or Discord. Their names are trademarks of their owners and are used only to describe compatibility.</p></div>
       </div>
     </footer>
+    <script>import '../scripts/theme';</script>
   </body>
 </html>

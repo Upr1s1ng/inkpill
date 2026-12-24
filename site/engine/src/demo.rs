@@ -1274,6 +1274,12 @@ pub extern "C" fn fonts_ready(i: usize) {
     with(i, Island::fonts_ready)
 }
 
+/// The app's own light theme, for the whole page at once.
+#[no_mangle]
+pub extern "C" fn light(on: u32) {
+    crate::state::LIGHT_THEME.store(on != 0, Relaxed);
+}
+
 #[no_mangle]
 pub extern "C" fn reduced_motion(on: u32) {
     crate::state::REDUCED_MOTION.store(on != 0, Relaxed);

@@ -1,8 +1,9 @@
 """Paints the home page's background: a long exposure of a grey sea with one small rock in it.
 
-    python assets/sea.py [width] [height] [out.png]
+    python assets/sea.py [width] [height] [out.png] [night]
 
 Nothing here is a photograph. The rock is a height field lit from the left, the rest is noise.
+At night it is the same place under a moon that is just out of the picture, with one lamp on the rock.
 """
 import sys
 import numpy as np
@@ -11,6 +12,7 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 
 W, H = (int(sys.argv[1]), int(sys.argv[2])) if len(sys.argv) > 2 else (2880, 1800)
 OUT = sys.argv[3] if len(sys.argv) > 3 else "sea.png"
+NIGHT = "night" in sys.argv[4:]
 rng = np.random.default_rng(11)
 TALL = H > W  # a phone: the rock sits higher, clear of the words
 HORIZON = 0.43 if TALL else 0.600
@@ -40,7 +42,8 @@ def ramp(t, stops):
     return np.stack([np.interp(t, p, c[:, k]) for k in range(3)], -1).astype(np.float32)
 
 
-def rgb(h):
+def rgb(day, night=None):
+    h = night if NIGHT and night else day
     return [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
 
 
@@ -51,13 +54,13 @@ aspect = W / H
 
 # --- sky: high thin cloud, brighter low on the left where the sun would be ---
 s = v[:hy] / HORIZON
-sky = ramp(s, [(0, rgb("8ea3b4")), (0.45, rgb("b3c1cb")), (0.8, rgb("d3d8d9")), (1, rgb("dfe0dd"))])[:, None, :].repeat(W, 1)
+sky = ramp(s, [(0, rgb("8ea3b4", "152230")), (0.45, rgb("b3c1cb", "182632")), (0.8, rgb("d3d8d9", "22323f")), (1, rgb("dfe0dd", "31454f"))])[:, None, :].repeat(W, 1)
 cl = fbm(W, hy, 3.2, 7, 6, 3, 0.52)
 cl = gaussian_filter(cl, (2, 26))
 band = fbm(W, hy, 1.6, 13, 5, 8, 0.5)
 dens = np.clip((0.62 * cl + 0.38 * band - 0.34) * 1.9, 0, 1)
-shade = np.array(rgb("7f93a5"), np.float32)
-light = np.array(rgb("f0ece4"), np.float32)
+shade = np.array(rgb("7f93a5", "0e1822"), np.float32)
+light = np.array(rgb("f0ece4", "2c3d4b"), np.float32)
 fade = (1 - s)[:, None] ** 0.5
 k = (dens * fade)[..., None]
 sky = sky * (1 - 0.42 * k) + shade * 0.42 * k
@@ -65,14 +68,14 @@ k = (np.clip(1 - dens * 1.6, 0, 1) * fade)[..., None]
 sky = sky * (1 - 0.24 * k) + light * 0.24 * k
 X, Y = np.meshgrid(u, v[:hy])
 sun = np.exp(-(((X - 0.30) / 0.42) ** 2 + ((Y - HORIZON) / 0.24) ** 2))[..., None]
-sky = sky + (np.array(rgb("fbf3e6")) - sky) * 0.60 * sun
+sky = sky + (np.array(rgb("fbf3e6", "6f8893")) - sky) * (0.62 if NIGHT else 0.60) * sun
 
 # --- sea: the sky upside down, smeared by a minute of waves ---
 n = H - hy
 t = np.linspace(0, 1, n, dtype=np.float32)
 row = np.clip(hy - 1 - (t ** 0.8 * hy * 0.92).astype(int), 0, hy - 1)
 sea = gaussian_filter(sky, (30, 60, 0))[row]
-tint = ramp(t, [(0, rgb("ced5d7")), (0.12, rgb("a9b9c2")), (0.5, rgb("7e95a4")), (1, rgb("556f80"))])[:, None, :]
+tint = ramp(t, [(0, rgb("ced5d7", "2b3d49")), (0.12, rgb("a9b9c2", "16232d")), (0.5, rgb("7e95a4", "0c151d")), (1, rgb("556f80", "060a0f"))])[:, None, :]
 sea = sea * 0.34 + tint * 0.66
 # Perspective: streaks get longer and taller towards us.
 z = 1 / (t + 0.035)
@@ -86,16 +89,16 @@ zz = z[:, None].repeat(W, 1)
 a = map_coordinates(tex, [(zz * 46) % nz, (xx * 60) % nx], order=1, mode="wrap")
 b = map_coordinates(tex2, [(zz * 46) % nz, (xx * 46) % nx], order=1, mode="wrap")
 near = np.clip(t * 1.5, 0, 1)[:, None]
-st = (a * 0.010 + b * 0.019) * (0.22 + 0.78 * near)
+st = (a * 0.010 + b * 0.019) * (0.45 if NIGHT else 1) * (0.22 + 0.78 * near)
 sea += st[..., None]
 gl = np.exp(-((u[None, :] - 0.30) / (0.17 + 0.42 * t[:, None])) ** 2) * np.exp(-t[:, None] * 2.6)
-sea += (np.array(rgb("fdf4e6")) - sea) * (0.52 * gl * (0.93 + 0.55 * st / 0.02 * 0.1))[..., None]
+sea += (np.array(rgb("fdf4e6", "8aa3ad")) - sea) * (0.52 * gl * (0.93 + 0.55 * st / 0.02 * 0.1))[..., None]
 img = np.concatenate([sky, sea], 0).astype(np.float32)
 
 # A haze where the two meet.
 d = np.abs(np.arange(H) - hy) / H
 hz = np.exp(-(d / 0.022) ** 2)[:, None, None]
-img += (np.array(rgb("dfe1df")) - img) * 0.80 * hz
+img += (np.array(rgb("dfe1df", "4d6570")) - img) * 0.80 * hz
 
 # --- the rock ---
 N = 1500 if W > 2000 else 900
@@ -160,15 +163,15 @@ L /= np.linalg.norm(L)
 dif = np.clip(nn @ L, 0, 1)
 up = np.clip(nn[..., 1], 0, 1)
 wet = np.clip(1 - hh / 0.075, 0, 1)
-stone = np.array(rgb("3a3d40"))[None, None] * (0.62 + 0.75 * al[..., None])
-moss = np.array(rgb("4c4f3c"))[None, None]
+stone = np.array(rgb("3a3d40", "20262b"))[None, None] * (0.62 + 0.75 * al[..., None])
+moss = np.array(rgb("4c4f3c", "232a26"))[None, None]
 mk = (np.clip((up - 0.60) * 2.6, 0, 1) * np.clip((hh - 0.17) * 6, 0, 1) * np.clip(al * 2.3 - 0.65, 0, 1))[..., None]
 stone = stone * (1 - mk) + moss * mk
-col = stone * (np.array([1.0, 0.95, 0.87]) * dif[..., None] * 2.1 + np.array([0.52, 0.60, 0.68]) * (0.26 + 0.55 * up[..., None])) * oc[..., None]
+col = stone * (np.array([0.72, 0.90, 1.0] if NIGHT else [1.0, 0.95, 0.87]) * dif[..., None] * (1.7 if NIGHT else 2.1) + np.array([0.30, 0.40, 0.48] if NIGHT else [0.52, 0.60, 0.68]) * (0.26 + 0.55 * up[..., None])) * oc[..., None]
 col *= (1 - 0.55 * wet)[..., None]
 # Sea mist: thickest at the waterline.
 mist = (0.12 + 0.80 * np.exp(-hh / 0.020))[..., None]
-col = col * (1 - mist) + np.array(rgb("c9d1d4")) * mist
+col = col * (1 - mist) + np.array(rgb("c9d1d4", "2e424d")) * mist
 mask = gaussian_filter(hit.astype(np.float32), 0.7)[..., None]
 
 patch = img[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1]
@@ -186,7 +189,7 @@ dark = gaussian_filter(dark, (rh * 0.03, RW * 0.020))
 wob = map_coordinates(tex2, [(yy * 0.9).repeat(len(xs), 1) % nz, (xs[None, :] * 0.16).repeat(rh, 0) % nx], order=1, mode="wrap")
 dark = np.clip(dark * (0.60 + 0.055 * wob), 0, 0.72)[..., None]
 under = img[base_y:base_y + rh, xs[0]:xs[-1] + 1]
-under[:] = under * (1 - dark) + np.array(rgb("4a5862")) * dark
+under[:] = under * (1 - dark) + np.array(rgb("4a5862", "05080c")) * dark
 patch[:] = patch * (1 - mask) + col * mask
 # Mist lying on the water round its foot.
 my, mx = np.mgrid[0:H, xs[0] - RW // 4:min(W, xs[-1] + RW // 4)].astype(np.float32)
@@ -194,13 +197,28 @@ fog = fbm(mx.shape[1], 300, 6, 2, 5, 44)
 fogy = np.clip((np.arange(H) - base_y + 150), 0, 299).astype(int)
 fg = fog[fogy] * np.exp(-((my - base_y - H * 0.003) / (H * 0.011)) ** 2) * np.exp(-((mx - cxp) / (RW * 0.92)) ** 4)
 sl = img[:, xs[0] - RW // 4:min(W, xs[-1] + RW // 4)]
-sl += (np.array(rgb("d8dddd")) - sl) * np.clip(fg * 1.5, 0, 0.9)[..., None]
+sl += (np.array(rgb("d8dddd", "3d535e")) - sl) * np.clip(fg * 1.5, 0, 0.9)[..., None]
+
+if NIGHT:
+    # One lamp, two thirds of the way down the rock's right shoulder, and its smear on the water.
+    lx = cxp + RW * 0.20
+    c = int(lx) - xs[0]
+    ly = ys[0] + top[c] + RW * 0.055
+    ey, ex = np.mgrid[0:H, 0:W].astype(np.float32)
+    r2 = ((ex - lx) ** 2 + (ey - ly) ** 2) / RW ** 2
+    lamp = np.array([1.0, 0.70, 0.36], np.float32)
+    img += lamp * (1.5 * np.exp(-r2 / 0.000022) + 0.42 * np.exp(-r2 / 0.0011) + 0.10 * np.exp(-r2 / 0.018))[..., None]
+    fall = np.clip((ey - base_y) / RW, 0, None)
+    wide = 0.010 + 0.05 * fall
+    path = np.exp(-(((ex - lx) / RW) / wide) ** 2) * np.exp(-fall / 0.17) * (ey > base_y)
+    row = map_coordinates(tex2, [(np.arange(H) * 0.9) % nz, np.full(H, 40.0)], order=1, mode="wrap")
+    img += lamp * (0.30 * path * np.clip(0.7 + 0.35 * row, 0.1, 1.5)[:, None])[..., None]
 
 # --- lens and film ---
 vx, vy = np.meshgrid(u - 0.5, v - 0.5)
-img *= (1 - 0.16 * (vx ** 2 * 1.5 + vy ** 2 * 1.5))[..., None]
+img *= (1 - (0.3 if NIGHT else 0.16) * (vx ** 2 * 1.5 + vy ** 2 * 1.5))[..., None]
 soft = np.stack([gaussian_filter(img[..., k], H * 0.012) for k in range(3)], -1)
 img = img * 0.90 + soft * 0.10
 grain = gaussian_filter(rng.standard_normal((H, W)).astype(np.float32), 0.8)
-img += (grain / grain.std() * 0.005)[..., None]
+img += (grain / grain.std() * (0.0042 if NIGHT else 0.005))[..., None]
 Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)).save(OUT)

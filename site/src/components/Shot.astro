@@ -1,6 +1,6 @@
 ---
 import { Image } from 'astro:assets';
-import { shots, frame } from '../lib/shots';
+import { shots, light, frame } from '../lib/shots';
 interface Props { name: string; alt: string; eager?: boolean; sizes?: string }
 const { name, alt, eager = false, sizes = '(max-width: 1000px) 94vw, 62vw' } = Astro.props;
 const img = shots[name];
@@ -9,5 +9,5 @@ const { whole, style } = frame(name);
 const widths = [...new Set([480, 760, img.width].filter((x) => x <= img.width))];
 ---
 <div class:list={['shot', whole ? 'win' : 'cut hang']} style={style}><div class={whole ? undefined : 'in'}>
-  <Image src={img} alt={alt} widths={widths} sizes={sizes} format="webp" quality={86} loading={eager ? 'eager' : 'lazy'} />
+  {[[light[name], 'on-light'], [img, 'on-dark']].map(([src, on]) => <Image src={src} class={on} alt={alt} widths={widths} sizes={sizes} format="webp" quality={86} loading="lazy" fetchpriority={eager ? 'high' : undefined} />)}
 </div></div>

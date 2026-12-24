@@ -6,9 +6,15 @@ const files = {
   ...import.meta.glob<ImageMetadata>('../shots/*.png', { eager: true, import: 'default' }),
 };
 
-export const shots: Record<string, ImageMetadata> = Object.fromEntries(
-  Object.entries(files).map(([path, img]) => [path.split('/').pop()!.replace('.png', ''), img]),
+const named = (f: Record<string, ImageMetadata>): Record<string, ImageMetadata> => Object.fromEntries(
+  Object.entries(f).map(([path, img]) => [path.split('/').pop()!.replace('.png', ''), img]),
 );
+export const shots = named(files);
+/** The same frames in the app's light theme, cut to the same size (assets/light_shots.py). */
+export const light = named(import.meta.glob<ImageMetadata>('../shots/light/*.png', { eager: true, import: 'default' }));
+for (const [name, img] of Object.entries(shots)) {
+  if (light[name]?.width !== img.width || light[name].height !== img.height) throw new Error(`src/shots/light/${name}.png is missing or not the size of the dark one. Run assets/light_shots.py.`);
+}
 
 // `--snapshot` frames have a margin around the island. These are its edges in pixels: left, right, bottom, corner.
 const SMALL: Record<string, [number, number, number, number]> = {

@@ -20,11 +20,12 @@ Site changes need no app version bump or release tag.
 | `src/scripts/canvas.ts` | Draws the engine's shapes and text on a canvas |
 | `src/scripts/isle.ts` | One island: pointer, touch, keyboard, typing, pausing off screen |
 | `src/scripts/home.ts` | The home page's buttons |
-| `assets/sea.py` | Paints the sea. `src/assets/sea.jpg` is 2880 by 1800, `sea-tall.jpg` 1170 by 2535 |
-| `src/styles/site.css` | Grey sea, black ink. The only other black thing on a page is an island, hanging from the top edge of whatever it's on |
+| `assets/sea.py` | Paints the sea, by day or with `night`. `src/assets/sea.jpg` and `sea-night.jpg` are 2880 by 1800, the `-tall` ones 1170 by 2535 |
+| `src/styles/site.css` | Grey sea, one ink, by day and by night (`light-dark()`). An island hangs from the top edge of whatever it's on |
+| `src/scripts/theme.ts`, `public/theme.js` | The light and dark switch. The page follows the system until someone picks the other one, and the islands follow the page |
 | `src/lib/markdown.ts`, `src/lib/repo.ts` | Turn the repository's Markdown into pages |
 | `src/lib/release.ts`, `src/scripts/release.ts` | Latest release, at build time and in the browser |
-| `src/shots/` | Extra frames from `islet.exe --snapshot`, beside `docs/screenshots`. `src/lib/shots.ts` crops each one to the island |
+| `src/shots/` | Extra frames from `islet.exe --snapshot`, beside `docs/screenshots`. `src/lib/shots.ts` crops each one to the island. `light/` has every frame in the app's light theme, cut by `assets/light_shots.py`: run it again when a screenshot changes, or the build stops |
 | `public/_headers` | Security headers. Scripts and requests to new hosts must be allowed here |
 | `og.html` | Source of `public/og.png`, the picture shown when the site is shared |
 

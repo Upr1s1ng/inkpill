@@ -1,16 +1,12 @@
 ---
-// The painted sea (assets/sea.py), cut twice: wide, and tall for phones held upright.
-import { getImage } from 'astro:assets';
-import wide from '../assets/sea.jpg';
-import tall from '../assets/sea-tall.jpg';
-interface Props { upright?: boolean; eager?: boolean; sizes: string; class?: string }
-const { upright = false, eager = false, sizes, class: name } = Astro.props;
-const a = await getImage({ src: wide, widths: [1000, 1600, 2200, 2880], format: 'avif', quality: 62 });
-const b = await getImage({ src: tall, widths: [600, 900, 1170], format: 'avif', quality: 60 });
-const jpg = await getImage({ src: wide, width: 1600, format: 'jpg', quality: 80 });
+import { seas, UPRIGHT, uprightSizes } from '../lib/seas';
+interface Props { upright?: boolean; sizes: string; class?: string }
+const { upright = false, sizes, class: name } = Astro.props;
 ---
-<picture>
-  {upright && <source media="(max-aspect-ratio: 1/1)" type="image/avif" srcset={b.srcSet.attribute} sizes="max(100vw, 47vh)" />}
-  <source type="image/avif" srcset={a.srcSet.attribute} sizes={sizes} />
-  <img src={jpg.src} width={jpg.attributes.width} height={jpg.attributes.height} alt="" class={name} loading={eager ? 'eager' : 'lazy'} fetchpriority={eager ? 'high' : undefined} decoding="async" />
-</picture>
+{seas.map(({ theme, wide, tall, jpg }) => (
+  <picture class={`on-${theme}`}>
+    {upright && <source media={UPRIGHT} type="image/avif" srcset={tall} sizes={uprightSizes} />}
+    <source type="image/avif" srcset={wide} sizes={sizes} />
+    <img src={jpg.src} width={jpg.attributes.width} height={jpg.attributes.height} alt="" class={name} loading="lazy" />
+  </picture>
+))}

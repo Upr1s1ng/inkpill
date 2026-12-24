@@ -1,5 +1,6 @@
 // Puts working islands on the page: every `<div class="isle" data-scene="…">` gets one.
 import { load, paint, type Engine } from './canvas';
+import { theme } from './theme';
 
 /** Width of the app's own window in its units; the island sits in the middle of it. */
 const FULL = 668;
@@ -180,6 +181,11 @@ export async function islands(root: ParentNode = document): Promise<Map<HTMLElem
   const motion = () => x.reduced_motion(calm.matches ? 1 : 0);
   motion();
   calm.addEventListener('change', motion);
+  x.light(theme() === 'light' ? 1 : 0);
+  document.addEventListener('theme', () => {
+    x.light(theme() === 'light' ? 1 : 0);
+    all.forEach((s) => s.wake(true));
+  });
   const made = new Map<HTMLElement, Isle>();
   root.querySelectorAll<HTMLElement>('.isle').forEach((h) => made.set(h, new Isle(x, h)));
   document.fonts.ready.then(() => made.forEach((s) => s.fonts()));

@@ -7,7 +7,11 @@ const here = (u: string) => (path.startsWith(u) ? 'page' : undefined);
 <header>
   <nav class="top" aria-label="Main">
     <a class="logo" href="/">Islet</a>
+    <div class="tools">
     <ul>{links.map(([t, u]) => <li><a href={u} aria-current={here(u)}>{t}</a></li>)}</ul>
+    <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Dark mode" title="Light or dark" data-switch><i></i>
+      <svg viewBox="0 0 58 44" aria-hidden="true"><path class="night" d="M47 25a6 6 0 1 1-5-9 5 5 0 0 0 5 9Z" /><g class="day"><circle cx="15" cy="22" r="3" /><path d="M15 15.5v1M15 27.5v1M8.5 22h1M20.5 22h1M10.4 17.4l.7.7M18.9 25.9l.7.7M10.4 26.6l.7-.7M18.9 18.1l.7-.7" /></g></svg></button>
     <details class="menu"><summary>Menu</summary><ul>{links.map(([t, u]) => <li><a href={u}>{t}</a></li>)}</ul></details>
+    </div>
   </nav>
 </header>
