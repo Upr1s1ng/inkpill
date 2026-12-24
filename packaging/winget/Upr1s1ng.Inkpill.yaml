@@ -19,6 +19,6 @@ Installers:
       - RelativeFilePath: inkpill.exe
         PortableCommandAlias: inkpill
     InstallerUrl: https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.81/inkpill-portable-x64.zip
-    InstallerSha256: REPLACE_WITH_SHA256_FROM_SHA256SUMS
+    InstallerSha256: 761eaab009cbbbe2f063dc976596ea6cffb6dc5bf26fe9fb2385645fc154e5d8
 ManifestType: singleton
 ManifestVersion: 1.6.0
