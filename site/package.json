@@ -8,11 +8,11 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "engine": "cargo build --release --target wasm32-wasip1 --manifest-path engine/Cargo.toml && node -e \"fs.copyFileSync('engine/target/wasm32-wasip1/release/islet_web.wasm','src/engine/islet.wasm')\""
   },
   "devDependencies": {
-    "@fontsource-variable/anybody": "^5.3.1",
-    "@fontsource-variable/schibsted-grotesk": "^5.3.1",
+    "@fontsource-variable/commissioner": "^5.3.1",
     "astro": "^7.5.3",
     "marked": "^18.4.4",
     "sharp": "^0.35.6"

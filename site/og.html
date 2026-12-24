@@ -2,14 +2,9 @@
 <!-- Source of public/og.png. To redraw it, from site/ after npm ci:
      msedge --headless --hide-scrollbars --allow-file-access-from-files --window-size=1200,630 --screenshot=%CD%\public\og.png %CD%\og.html -->
 <style>
-@font-face{font-family:A;src:url(node_modules/@fontsource-variable/anybody/files/anybody-latin-standard-normal.woff2);font-weight:100 900;font-stretch:50% 150%}
-@font-face{font-family:S;src:url(node_modules/@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2);font-weight:400 900}
-body{margin:0;width:1200px;height:630px;overflow:hidden;background:#ff86a8;color:#000;font:600 31px S}
-#i{position:absolute;left:330px;top:0;width:540px;height:74px;border-radius:0 0 37px 37px;background:#000;color:#fff;display:flex;align-items:center;justify-content:center;font-size:27px}
-#i::before,#i::after{content:'';position:absolute;top:0;width:20px;height:20px}
-#i::before{right:100%;background:radial-gradient(circle at 0 100%,#0000 19.5px,#000 20px)}#i::after{left:100%;background:radial-gradient(circle at 100% 100%,#0000 19.5px,#000 20px)}
-#i u{color:#8a8a8a;text-decoration:none}
-h1{position:absolute;left:52px;top:166px;margin:0;font-family:A;font-weight:900;line-height:.9;white-space:nowrap}
-h1 span{display:block}p{position:absolute;left:56px;bottom:44px;margin:0}
-</style><div id="i"><span>Every light’s a <u>story waiting</u></span></div>
-<h1><span style="font-size:73px;font-stretch:110%">The top of your screen</span><span style="font-size:129px;font-stretch:62%">was just sitting there.</span></h1><p>Islet. A small black island for Windows 10 and 11. Free.</p>
+@font-face{font-family:C;src:url(node_modules/@fontsource-variable/commissioner/files/commissioner-latin-flar-normal.woff2);font-weight:100 900}
+body{margin:0;width:1200px;height:630px;overflow:hidden;background:url(src/assets/sea.jpg) 0 60%/cover;color:#0c1115;font:500 30px C}
+#i{position:absolute;left:304px;top:0;width:592px;height:43px;border-radius:0 0 20px 20px;background:url(../docs/screenshots/collapsed-lyrics.png) -42px 0;scale:1.25;transform-origin:50% 0}
+h1{position:absolute;left:56px;bottom:98px;margin:0;font-size:92px;font-weight:600;font-variation-settings:'FLAR' 100;letter-spacing:-.03em;line-height:1;white-space:nowrap}
+p{position:absolute;left:60px;bottom:40px;margin:0}
+</style><div id="i"></div><h1>That’s it, up there.</h1><p>Islet, a small black island for Windows 10 and 11. Free.</p>

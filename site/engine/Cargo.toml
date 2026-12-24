@@ -1,0 +1,29 @@
+# The app's own interface code, compiled for the website. See ../README.md.
+[package]
+name = "islet-web"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+windows = { path = "windows" }
+
+[build-dependencies]
+quote = "1"
+syn = { version = "2", features = ["full"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+debug = false
+incremental = false
+
+[workspace]

@@ -1,6 +1,6 @@
 ---
 import Base from './Base.astro';
-interface Props { c?: string; title: string; heading?: string; lead?: string; description: string; noindex?: boolean; data?: object }
+interface Props { title: string; heading?: string; lead?: string; description: string; noindex?: boolean; data?: object }
 const { title, heading = title, lead, ...rest } = Astro.props;
 ---
 <Base title={title} {...rest}>

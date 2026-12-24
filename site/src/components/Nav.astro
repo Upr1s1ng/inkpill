@@ -1,0 +1,13 @@
+---
+import { REPO } from '../../site.config.mjs';
+const path = Astro.url.pathname;
+const links = [['Features', '/features/'], ['Docs', '/docs/'], ['GitHub', REPO], ['Download', '/download/']];
+const here = (u: string) => (path.startsWith(u) ? 'page' : undefined);
+---
+<header>
+  <nav class="top" aria-label="Main">
+    <a class="logo" href="/">Islet</a>
+    <ul>{links.map(([t, u]) => <li><a href={u} aria-current={here(u)}>{t}</a></li>)}</ul>
+    <details class="menu"><summary>Menu</summary><ul>{links.map(([t, u]) => <li><a href={u}>{t}</a></li>)}</ul></details>
+  </nav>
+</header>

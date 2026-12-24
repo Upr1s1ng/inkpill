@@ -435,11 +435,11 @@ pub(super) fn draw_discord_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect,
 }
 
 thread_local! {
-    pub(super) static AVATAR_BMPS: std::cell::RefCell<std::collections::HashMap<String, (u32, ID2D1Bitmap)>> = Default::default();
+    pub(super) static AVATAR_BMPS: std::cell::RefCell<std::collections::HashMap<String, (u32, Bitmap)>> = Default::default();
 }
 
 /// Device bitmap of a voice user's avatar (None while it is still downloading).
-pub(super) fn avatar_bitmap(d2d: &D2dRenderer, u: &crate::modules::discord::VoiceUser) -> Option<ID2D1Bitmap> {
+pub(super) fn avatar_bitmap(d2d: &D2dRenderer, u: &crate::modules::discord::VoiceUser) -> Option<Bitmap> {
     let key = crate::modules::discord::avatar_key(u);
     let gen = d2d.generation.get();
     if let Some(b) = AVATAR_BMPS.with(|m| {

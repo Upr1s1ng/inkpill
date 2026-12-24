@@ -10,7 +10,7 @@ const info: Record<string, { h: string; p: string; b: string }> = {
 };
 const build = await render(buildMd, 1);
 ---
-<Page c="leaf" title="Download" heading="Download Islet" description={`Download Islet ${release.version} for Windows 10 and 11: a single exe or a portable zip, with file sizes, SHA-256 checksums and what to do about SmartScreen.`}>
+<Page title="Download" heading="Download Islet" description={`Download Islet ${release.version} for Windows 10 and 11: a single exe or a portable zip, with file sizes, SHA-256 checksums and what to do about SmartScreen.`}>
   <p slot="top">Version <span data-version>{release.version}</span><span data-date>{release.date && `, released ${day(release.date)}`}</span>. For Windows 10 and 11, 64-bit.</p>
   <div class="band d1"><div class="wrap">
     <div class="files">
@@ -32,7 +32,7 @@ const build = await render(buildMd, 1);
     <p style="margin-top:8px"><a href={`${REPO}/releases/latest`}>All files and older versions on GitHub Releases</a></p>
   </div></div>
 
-  <section class="band land"><div class="wrap two">
+  <section class="band"><div class="wrap two">
     <div class="stackv"><h2>Windows will probably warn you</h2>
       <p>Islet isn’t signed with a paid certificate, so Windows doesn’t know who made it. SmartScreen may say “Windows protected your PC”.</p>
       <p>If you’re happy to go on, choose <b>More info</b>, then <b>Run anyway</b>.</p>

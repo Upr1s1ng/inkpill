@@ -15,17 +15,29 @@ Site changes need no app version bump or release tag.
 | Path | What |
 | --- | --- |
 | `site.config.mjs` | The domain (`SITE_URL`) and repository address |
-| `src/scripts/island.ts` | The live island; uses the same spring values as `src/state.rs` |
-| `src/scripts/home.ts` | The home page: records, lyrics, command bar, alerts, water, tour |
-| `src/scripts/songs.ts`, `player.ts` | Three made-up songs and the small synthesiser that plays them (no audio files) |
-| `src/scripts/command.ts` | The part of the command bar that works on the page |
-| `src/components/Sleeves.astro` | The record sleeves |
-| `src/styles/site.css` | One black ink on flat colours. Black shapes hang from a top edge: square top, round bottom |
+| `engine/` | The app's own interface code (`../src/ui` and friends) compiled to WebAssembly, so the islands on the page are the real thing. `src/demo.rs` feeds it made-up songs and sample data |
+| `src/engine/islet.wasm` | The built engine. Committed, because Cloudflare's build has no Rust |
+| `src/scripts/canvas.ts` | Draws the engine's shapes and text on a canvas |
+| `src/scripts/isle.ts` | One island: pointer, touch, keyboard, typing, pausing off screen |
+| `src/scripts/home.ts` | The home page's buttons |
+| `assets/sea.py` | Paints the sea. `src/assets/sea.jpg` is 2880 by 1800, `sea-tall.jpg` 1170 by 2535 |
+| `src/styles/site.css` | Grey sea, black ink. The only other black thing on a page is an island, hanging from the top edge of whatever it's on |
 | `src/lib/markdown.ts`, `src/lib/repo.ts` | Turn the repository's Markdown into pages |
 | `src/lib/release.ts`, `src/scripts/release.ts` | Latest release, at build time and in the browser |
 | `src/shots/` | Extra frames from `islet.exe --snapshot`, beside `docs/screenshots`. `src/lib/shots.ts` crops each one to the island |
 | `public/_headers` | Security headers. Scripts and requests to new hosts must be allowed here |
-| `og.html` | Source of `public/og.png` |
+| `og.html` | Source of `public/og.png`, the picture shown when the site is shared |
+
+## When the app's interface changes
+
+Rebuild the engine so the site matches, then commit `src/engine/islet.wasm`:
+
+```powershell
+rustup target add wasm32-wasip1
+npm run engine
+```
+
+`engine/build.rs` copies the app's source and leaves out the parts that need Windows. If the app starts using something the engine doesn't know, the build stops and names it.
 
 ## Deploy to Cloudflare
 

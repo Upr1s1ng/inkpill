@@ -1,99 +1,84 @@
 ---
 import Base from '../layouts/Base.astro';
-import Shot from '../components/Shot.astro';
+import Nav from '../components/Nav.astro';
+import Sea from '../components/Sea.astro';
 import { REPO } from '../lib/repo';
 import { release, mb } from '../lib/release';
-import { songs, spoken } from '../scripts/songs';
 import { SITE_URL } from '../../site.config.mjs';
 
 const exe = release.assets[0];
-const tries = ['15% of 80', '5 km to mi', 't 5m tea', 'roll 2d6', '#ff8800', '255 to hex'];
-const size = exe.size ? mb(exe.size) : 'one small file';
+const resting = [
+  ['music', 'Music', 'The title, or the words as they’re sung.'],
+  ['timer', 'A timer', 'Tea, laundry, twenty-five minutes of work.'],
+  ['download', 'A download', 'How far along, how fast, and then it’s gone.'],
+];
+const alerts = [['charging', 'Plug in the charger'], ['headphones', 'Connect headphones'], ['message', 'Get a message'], ['volume', 'Turn the volume'], ['offline', 'Lose the internet']];
 const tabs = [
-  ['home', 'Home', 'Search, what’s playing, your week and your apps. You choose the cards.', 'The Home tab: a search box, a music player, a week strip, and gauges for tasks, water and focus'],
-  ['music', 'Music', 'Seek, skip, and turn down the player without turning down the PC.', 'The Music tab with cover art, controls and lyrics'],
-  ['tasks', 'Tasks', 'Write “Gym 7pm” and it knows what you mean.', 'The Tasks tab with two open tasks and one done'],
-  ['focus', 'Focus', 'A Pomodoro, quick timers, and a stopwatch with laps.', 'The Focus tab with a tea timer at 4:12'],
-  ['shelf', 'Shelf', 'Drag files up here, and drag them out where you need them.', 'The Shelf tab with two files and three clipboard entries'],
-  ['controls', 'Controls', 'Volume for every app, and brightness for most monitors.', 'The Controls tab with volume, brightness and a slider for each app'],
-  ['discord', 'Discord', 'Mute, deafen, leave, and quieten that one friend.', 'The Discord tab with four people in a call'],
-  ['settings', 'Settings', 'Turn off anything on this page.', 'The Settings window on the General page'],
+  ['home', 'Home', 'Your day on one card. The box at the top does sums and starts timers as well as searching.'],
+  ['music', 'Music', 'Seek, skip, and turn the player down without turning down everything else. Click a line of the song to jump to it.'],
+  ['tasks', 'Tasks', 'Write “Gym 7pm” and it knows to remind you at seven.'],
+  ['focus', 'Focus', 'Work in rounds, start a quick timer, or run a stopwatch with laps.'],
+  ['water', 'Water', 'One click per glass, and a nudge if you’ve forgotten.'],
+  ['shelf', 'Shelf', 'Drag files up here and take them out again somewhere else. What you copied is kept alongside.'],
+  ['controls', 'Controls', 'A slider for every app that’s making noise, and one for the screen.'],
+  ['discord', 'Discord', 'Mute, leave, or turn one friend down. It takes a few minutes to link first.'],
 ];
 const data = [
   { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Islet', operatingSystem: 'Windows 10, Windows 11', applicationCategory: 'UtilitiesApplication', softwareVersion: release.version, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, license: 'https://opensource.org/license/mit', downloadUrl: `${REPO}/releases/latest`, ...(SITE_URL && { url: SITE_URL }) },
 ];
 ---
-<Base home title="Islet: a dynamic island for Windows 10 and 11" description="Now playing with karaoke lyrics, volume, timers, tasks and a command bar at the top of your screen. Free, open source and written in pure Rust." data={data}>
+<Base home title="Islet: a small black island for the top of your Windows screen" description="Music with lyrics, volume, timers, tasks and quick sums at the top of your screen. Free and open source, for Windows 10 and 11. Try it on the page." data={data}>
   <section class="hero">
-    <h1>
-      <span class="d" style="font-size:6.65cqw;font-stretch:110%">The top of your screen</span> <span class="d" style="font-size:11.75cqw;font-stretch:62%">was just sitting there.</span>
-      <span class="m" style="font-size:15.1cqw;font-stretch:110%">The top of</span> <span class="m" style="font-size:16.6cqw;font-stretch:80%">your screen</span> <span class="m" style="font-size:16.4cqw;font-stretch:120%">was just</span> <span class="m" style="font-size:22cqw;font-stretch:55%">sitting there.</span>
-    </h1>
-    <div class="low">
-      <div class="say">
-        <p>Islet puts a small black island up there. It shows the song and its words, the volume, your timers and whatever just happened. Point at it and it opens.</p>
-        <div class="btns"><a class="btn" href="/download/">Download for Windows</a><a class="link" href={REPO}>Read the source</a></div>
-        <p class="small">Free. Windows 10 and 11. Version {release.version}, {size}.</p>
+    <Sea upright eager sizes="max(100vw, 160vh)" class="sea" />
+    <Nav />
+    <div class="isle" data-scene="music" id="hero"></div>
+    <div class="say">
+      <div>
+        <h1>That’s it, up there.</h1>
+        <p>Islet is a small black island for the top of your Windows screen. It shows what’s playing and what just happened, and opens when you point at it. The one above is real: it’s the app’s own code, running in this page.</p>
       </div>
-      <div class="crate">
-        <p>Three songs that don’t exist. Put one on.</p>
-        {songs.map((s, i) => <button class="rec" type="button" data-song={s.id} aria-pressed={i === 0 ? 'true' : 'false'} aria-label={`Play ${s.title} by ${s.artist}`}><i class="disc" style={`--l:${['#ff8a1f', '#ff5a36', '#0b9a5b'][i]}`}></i><svg aria-hidden="true"><use href={`#sl-${s.id}`} /></svg></button>)}
+      <div class="get">
+        <a class="btn" href="/download/">Download for Windows</a>
+        <p>Free, version {release.version}{exe.size && `, ${mb(exe.size)}`}.<br />For Windows 10 and 11.</p>
       </div>
     </div>
   </section>
 
-  <section class="scr words"><div class="wrap">
-    <ol id="verse">{songs[0].lines.map((l) => <li><button type="button">{spoken(l)}</button></li>)}</ol>
-    <div class="under">
-      <h2>It knows the words</h2>
-      <div><p class="lead">Each word lights up as it’s sung: on the island, in the Music tab, or across the whole screen like this. Click a line to jump to it. That works in the app too.</p><button class="link" type="button" data-sound aria-pressed="false">Turn the sound on</button></div>
+  <section class="rest"><div class="wrap">
+    <h2>Small until you need it</h2>
+    <ul>
+      {resting.map(([s, t, p]) => <li class="edge"><div class="words"><h3>{t}</h3><p>{p}</p></div><div class="isle" data-scene={s} data-still></div></li>)}
+      <li class="edge"><div class="words"><h3>Something that just happened</h3><p>It tells you once, then gets out of the way.</p>
+        <div class="pick" id="alerts">{alerts.map(([n, t]) => <button type="button" data-alert={n}>{t}</button>)}</div></div>
+        <div class="isle" data-scene="idle" data-still id="peek"></div></li>
+    </ul>
+  </div></section>
+
+  <section class="tour"><div class="wrap">
+    <h2 class="head">Point at it and it opens</h2>
+    <div class="desk"><Sea sizes="(max-width: 1700px) 100vw, 1560px" />
+      <div class="isle" data-scene="music" data-tab="home" id="tour"></div></div>
+    <div class="about">
+      <div class="pick" id="tabs">{tabs.map(([id, t], i) => <button type="button" data-tab={id} aria-pressed={i === 0 ? 'true' : 'false'}>{t}</button>)}</div>
+      <div role="status">{tabs.map(([id, , p], i) => <p data-pane={id} hidden={i > 0}>{p}{id === 'home' && <> Try <button class="try" type="button" data-ask="5 km to mi">5 km to mi</button>, <button class="try" type="button" data-ask="15% of 80">15% of 80</button> or <button class="try" type="button" data-ask="roll 2d6">roll 2d6</button>.</>}</p>)}</div>
     </div>
   </div></section>
 
-  <section class="scr type"><div class="wrap">
-    <form class="bar hang" autocomplete="off">
-      <input id="cmd" type="text" value="1250 * 1.15 + 3" aria-label="Command bar" placeholder="Type something" spellcheck="false" autocapitalize="off" enterkeyhint="go" />
-      <div id="cmd-out" role="status"><i hidden></i><b>1,440.5</b><span>Enter to copy</span></div>
-    </form>
-    <div class="pair">
-      <h2>Ask it something small</h2>
-      <div class="stackv"><p class="lead">Ctrl+Alt+Space opens this from anywhere. It does sums, units, money, timers, dice, and opens your apps.</p>
-        <p class="tries">Try {tries.map((t, i) => <><button type="button" data-type={t}>{t}</button>{i < tries.length - 2 ? ', ' : i === tries.length - 2 ? ' or ' : '.'}</>)}</p></div>
-    </div>
+  <section class="know"><div class="wrap">
+    <h2>Good to know</h2>
+    <dl>
+      <div><dt>It’s free</dt><dd>The <a href={REPO}>source is on GitHub</a> under the MIT licence. There’s no account, no telemetry and nothing to buy. The <a href="/privacy/">privacy page</a> lists every request it makes.</dd></div>
+      <div><dt>It’s one small file</dt><dd>{exe.size ? mb(exe.size) : 'A couple of megabytes'}, with no installer. It’s written in Rust with no browser hidden inside, so it sits at about 70 MB of memory.</dd></div>
+      <div><dt>It keeps out of games</dt><dd>It hides when one goes fullscreen, and never takes the keyboard from it. Anywhere else, if it’s covering a tab or a button, click anyway: it fades and the click goes through.</dd></div>
+      <div><dt>Windows will warn you</dt><dd>The file isn’t signed with a paid certificate, so you’ll probably see a blue SmartScreen window the first time. <a href="/download/">Here’s what to do</a>, and how to check the file is the real one.</dd></div>
+      <div><dt>An AI wrote most of it</dt><dd>Claude wrote most of the code, for a person who picks the features, checks the work and runs it every day. <a href="/about/">More about that</a>.</dd></div>
+    </dl>
   </div></section>
 
-  <section class="scr tell"><div class="wrap">
-    <h2>It speaks up when you <button type="button" data-peek="Charging" data-sub="82%" data-c="#3ecf8e">plug in the charger</button>, <button type="button" data-peek="Image copied" data-sub="1920 × 1080" data-c="#ff86a8">copy a picture</button>, <button type="button" data-peek="Download finished" data-sub="holiday-photos.zip" data-c="#ffc21a">finish a download</button>, <button type="button" data-peek="Headphones" data-sub="Connected" data-c="#b9a4ff">connect your headphones</button> or <button type="button" data-peek="Dinner at 7?" data-sub="Alex: I booked the usual table" data-c="#6cc6ff">get a message</button>. Then it goes quiet again.</h2>
-    <p class="lead">Press any of those and watch the top of the page. Or press Caps Lock. It noticed, didn’t it?</p>
-  </div></section>
-
-  <section class="scr water"><div id="tide" aria-hidden="true"></div><div class="wrap pair">
-    <div class="stackv"><h2>Drink something</h2><p class="lead">Log a glass in one click, and get a nudge on the island if you forget. <b id="ml" role="status">0.75 of 2.5 litres</b></p></div>
-    <div class="pours"><button class="btn" type="button" data-ml="150">A sip</button><button class="btn" type="button" data-ml="250">A glass</button><button class="btn" type="button" data-ml="500">A bottle</button></div>
-  </div></section>
-
-  <section class="scr tour"><div class="wrap">
-    <div class="left"><h2>Open it up</h2>
-      <ul class="tabs">{tabs.map(([id, t], i) => <li><button type="button" data-tab={id} aria-pressed={i === 0 ? 'true' : 'false'}>{t}</button></li>)}</ul>
-    </div>
-    <div>{tabs.map(([id, , p, alt], i) => <div class="pane" data-pane={id} hidden={i > 0}><Shot name={id} alt={alt} /><p class="lead">{p}</p></div>)}
-      <p style="margin-top:14px"><a href="/features/"><b>See every feature</b></a></p></div>
-  </div></section>
-
-  <section class="scr print"><div class="wrap">
-    <h2>The small print, in large print</h2>
-    <div class="fine">
-      <p>Islet is free, and the <a href={REPO}>source is on GitHub</a> under the MIT licence. It’s one file{exe.size && ` of ${mb(exe.size)}`}, with no installer. It uses about 70 MB of memory, because it’s written in Rust and there’s no browser hiding inside.</p>
-      <p>There’s no account and no telemetry. The <a href="/privacy/">privacy page</a> lists every request the app can make, and what it sends.</p>
-      <p>It hides when a game goes fullscreen and never takes your keyboard. If it’s covering a tab or a button, click anyway. The island fades and the click goes through.</p>
-      <p>Windows will probably warn you the first time, because the file isn’t signed with a paid certificate. <a href="/download/">Here’s what to do</a>, and how to check that the file is the real one.</p>
-      <p>Lyrics, alerts and timers work straight away. Controlling <a href="/docs/spotify/">Spotify</a> or <a href="/docs/discord/">Discord</a> themselves takes about five minutes to set up, and Spotify wants you to have Premium.</p>
-      <p>Most of the code was written by Claude, an AI, for a person who picks the features, checks the work and runs it every day. <a href="/about/">More about that</a>.</p>
-    </div>
-  </div></section>
-
-  <section class="scr get">
-    <a class="giant hang" href="/download/"><b>Get Islet</b><span>Version {release.version} for Windows 10 and 11, 64-bit. Free.</span></a>
+  <section class="last">
+    <Sea sizes="100vw" />
+    <h2>Put one on your screen</h2>
+    <a class="btn" href="/download/">Download for Windows</a>
   </section>
   <script>import '../scripts/home';</script>
 </Base>

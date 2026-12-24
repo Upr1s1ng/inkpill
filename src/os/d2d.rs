@@ -79,6 +79,10 @@ fn pick_family(dwrite: &IDWriteFactory, prefs: &[&'static str]) -> &'static str 
     prefs.last().copied().unwrap_or("Segoe UI")
 }
 
+/// What the UI code calls these; the website's renderer (site/engine) has its own.
+pub type Bitmap = ID2D1Bitmap;
+pub type TextFormat = IDWriteTextFormat;
+
 pub struct D2dRenderer {
     pub factory: ID2D1Factory,
     pub dwrite: IDWriteFactory,

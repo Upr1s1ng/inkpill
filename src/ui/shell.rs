@@ -1,7 +1,6 @@
 //! Island rendering: collapsed live activities, peeks/HUDs and the expanded panel.
 
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 use crate::config::{AppConfig, Flag, NotchStyle, Pick};
 use crate::modules::activity::{Activity, ActivityKind, LiveInfo};
@@ -21,7 +20,7 @@ use crate::modules::system_events::PowerInfo;
 use crate::modules::tasks::{TaskFilter, TaskItem};
 use crate::modules::timer::{live_timer, TimerState};
 use crate::modules::water::WaterState;
-use crate::os::d2d::D2dRenderer;
+use crate::os::d2d::{Bitmap, D2dRenderer, TextFormat};
 use crate::state::{ExpandedTab, FocusMode, MascotMood, NotchState, NotchStateMachine, PeekKind};
 use crate::ui::icons::*;
 use crate::ui::theme::*;
@@ -405,9 +404,9 @@ pub struct ShellData<'a> {
     /// Monotonic seconds, drives ambient animation (EQ bars, pulses).
     pub anim_t: f32,
     pub media: &'a MediaSnapshot,
-    pub art: Option<&'a ID2D1Bitmap>,
+    pub art: Option<&'a Bitmap>,
     /// Thumbnail of the last image copied to the clipboard.
-    pub shot: Option<&'a ID2D1Bitmap>,
+    pub shot: Option<&'a Bitmap>,
     pub lyrics: &'a LyricsResult,
     pub show_lyrics: bool,
     /// The Music tab's playlist drawer is open (Spotify only).
@@ -419,7 +418,7 @@ pub struct ShellData<'a> {
     /// (volume, muted) of the app playing the media, if known.
     pub src_vol: Option<(f32, bool)>,
     /// Outgoing cover while the new one fades in (`art_swap` 0..1).
-    pub prev_art: Option<&'a ID2D1Bitmap>,
+    pub prev_art: Option<&'a Bitmap>,
     pub art_swap: f32,
     /// Outgoing title / artist while the new text slides in (`swap` 0..1, 1 = settled).
     pub prev_title: &'a str,
@@ -551,7 +550,7 @@ fn draw_swap_text(
     w: f32,
     h: f32,
     color: D2D1_COLOR_F,
-    fmt: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
+    fmt: &TextFormat,
     align: u8,
 ) {
     if data.swap >= 1.0 || prev.is_empty() {
@@ -1070,24 +1069,7 @@ fn draw_art(d2d: &D2dRenderer, data: &ShellData<'_>, r: Rect, rad: f32) {
         }
     } else {
         let acc = data.accent();
-        if let Ok(g) = d2d.linear_gradient_xy(
-            (r.x, r.y),
-            (r.x + r.w, r.y + r.h),
-            with_alpha(acc, 0.55),
-            with_alpha(VIOLET, 0.35),
-        ) {
-            let rr = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT {
-                rect: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
-                    left: r.x,
-                    top: r.y,
-                    right: r.x + r.w,
-                    bottom: r.y + r.h,
-                },
-                radiusX: rad,
-                radiusY: rad,
-            };
-            unsafe { d2d.target.FillRoundedRectangle(&rr, &g) };
-        }
+        d2d.fill_round_rect_diag(r.x, r.y, r.w, r.h, rad, with_alpha(acc, 0.55), with_alpha(VIOLET, 0.35));
         draw_icon_music(
             d2d,
             r.cx(),
@@ -1292,19 +1274,7 @@ pub fn draw_shell(
     };
     match cfg.style {
         NotchStyle::FloatingPill => {
-            if let Ok(grad) = d2d.linear_gradient(y, y + h, bg(BG_TOP), bg(BG_BOTTOM)) {
-                let rr = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT {
-                    rect: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
-                        left: x,
-                        top: y,
-                        right: x + w,
-                        bottom: y + h,
-                    },
-                    radiusX: r.min(h * 0.5),
-                    radiusY: r.min(h * 0.5),
-                };
-                unsafe { d2d.target.FillRoundedRectangle(&rr, &grad) };
-            }
+            d2d.fill_round_rect_v(x, y, w, h, r.min(h * 0.5), bg(BG_TOP), bg(BG_BOTTOM));
             d2d.draw_round_rect(x, y, w, h, r.min(h * 0.5), edge, 1.0);
             if exp_p > 0.02 {
                 let rad = r.min(h * 0.5);

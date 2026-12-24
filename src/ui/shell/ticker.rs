@@ -7,7 +7,7 @@ use super::*;
 pub fn fit_text(
     d2d: &D2dRenderer,
     text: &str,
-    font: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
+    font: &TextFormat,
     max_w: f32,
 ) -> String {
     if d2d.measure_text(text, font) <= max_w {
@@ -42,7 +42,7 @@ pub fn fit_text(
 pub fn wrap_lyric(
     d2d: &D2dRenderer,
     text: &str,
-    font: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
+    font: &TextFormat,
     max_w: f32,
 ) -> (String, Option<String>) {
     if d2d.measure_text(text, font) <= max_w {
@@ -79,7 +79,7 @@ pub(super) fn sung_px(
     d2d: &D2dRenderer,
     line: &crate::modules::lyrics::LrcLine,
     text: &str,
-    font: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
+    font: &TextFormat,
     t: f64,
     span: f64,
 ) -> f32 {
@@ -107,7 +107,7 @@ fn word_at(words: &[(f64, usize)], len: usize, now: f64, line_end: f64) -> (usiz
 fn karaoke_px(
     d2d: &D2dRenderer,
     text: &str,
-    font: &windows::Win32::Graphics::DirectWrite::IDWriteTextFormat,
+    font: &TextFormat,
     t: f64,
     span: f64,
 ) -> f32 {

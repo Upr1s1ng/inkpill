@@ -4,7 +4,7 @@ use super::*;
 use crate::modules::spotify::SpView;
 
 thread_local! {
-    static COVER_BMPS: std::cell::RefCell<std::collections::HashMap<String, (u32, ID2D1Bitmap)>> = Default::default();
+    static COVER_BMPS: std::cell::RefCell<std::collections::HashMap<String, (u32, Bitmap)>> = Default::default();
 }
 
 /// Lets go of the cached pictures while Direct2D is still loaded (a thread-local outlives it).
@@ -18,7 +18,7 @@ pub(super) fn small_picture(
     d2d: &D2dRenderer,
     key: &str,
     load: impl FnOnce() -> Option<std::sync::Arc<crate::modules::spotify::CoverImg>>,
-) -> Option<ID2D1Bitmap> {
+) -> Option<Bitmap> {
     let gen = d2d.generation.get();
     if let Some(b) = COVER_BMPS.with(|m| {
         m.borrow()

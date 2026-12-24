@@ -4,13 +4,13 @@ import { privacy, REPO } from '../lib/repo';
 import { render } from '../lib/markdown';
 const html = await render(privacy);
 ---
-<Page c="sky" title="Privacy" lead="Every network request the app makes, when it makes it, and what it sends." description="Every network request Islet makes, when, and what is sent. No telemetry, no account, no analytics.">
+<Page title="Privacy" lead="Every network request the app makes, when it makes it, and what it sends." description="Every network request Islet makes, when, and what is sent. No telemetry, no account, no analytics.">
   <div class="band d1"><div class="wrap">
     <div class="prose" style="max-width:none"><h2>The app</h2><Fragment set:html={html} /></div>
   </div></div>
   <div class="band d2"><div class="wrap"><div class="prose">
     <h2>This website</h2>
-    <p>No cookies, trackers or analytics scripts. The two fonts come from this site, not from a font service. It runs on Cloudflare, which handles the connection and so sees your IP address, as any web host does.</p>
+    <p>No cookies, trackers or analytics scripts. The font comes from this site, not from a font service. The islands on the home page run in your browser: nothing you type or click in them is sent anywhere. It runs on Cloudflare, which handles the connection and so sees your IP address, as any web host does.</p>
     <p>The Download page asks <code>api.github.com</code> for the latest release, so GitHub sees that request from your browser. No other page contacts anyone else.</p>
     <p class="small">The app section is built from <a href={`${REPO}/blob/main/PRIVACY.md`}>PRIVACY.md</a>.</p>
   </div></div></div>

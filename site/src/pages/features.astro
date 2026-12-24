@@ -4,7 +4,6 @@ import Shot from '../components/Shot.astro';
 import { commandsMd, shortcutsMd } from '../lib/repo';
 import { render } from '../lib/markdown';
 
-const INKS = ['gold', 'sky', 'pink', 'leaf', 'lilac'];
 const list = [
   { id: 'home', t: 'Home', p: 'The first tab gathers the day: search, now playing, a week strip, gauges and quick launch.', li: ['Add weather and system cards, and put cards in the order you want', 'Hide any card and the layout fills the space'], pics: [['home', 'Home tab with player, week strip and gauges'], ['home-cards', 'Home tab with system and weather cards added']] },
   { id: 'music', t: 'Music', p: 'Album art, seek and volume for whatever is playing.', li: ['Volume for the player on its own, not the whole PC', 'Link Spotify for shuffle, repeat, like, playlists, up next, recent songs and devices', 'Podcasts and long mixes get −15 and +30 second buttons'], pics: [['music', 'Music tab with album art, controls and lyrics'], ['playlists', 'Music tab with the Spotify playlist drawer open']] },
@@ -23,10 +22,10 @@ const list = [
 const commands = await render(commandsMd);
 const shortcuts = await render(shortcutsMd);
 ---
-<Page c="pink" title="Features" lead="Every picture here is drawn by Islet itself, using sample data." description="Every Islet feature with a screenshot: karaoke lyrics, command bar, alerts, timers, tasks, shelf, controls and Discord, plus shortcuts and a command cheat sheet.">
+<Page title="Features" lead="Every picture here is drawn by Islet itself, using sample data." description="Every Islet feature with a screenshot: karaoke lyrics, command bar, alerts, timers, tasks, shelf, controls and Discord, plus shortcuts and a command cheat sheet.">
   <ul class="jump" slot="top">{list.map((f) => <li><a href={`#${f.id}`}>{f.t}</a></li>)}<li><a href="#commands">Commands</a></li><li><a href="#shortcuts">Shortcuts</a></li></ul>
   {list.map((f, i) => (
-    <article class="f" id={f.id} style={`--bg:var(--${INKS[i % INKS.length]})`}><div class="wrap">
+    <article class="f" id={f.id}><div class="wrap edge">
       <div class="stackv"><h2>{f.t}</h2><p>{f.p}</p>{f.li.length > 0 && <ul>{f.li.map((x) => <li>{x}</li>)}</ul>}{f.link && <a href={f.link[0]}><b>{f.link[1]}</b></a>}</div>
       <div class="pics">{f.pics.map(([n, alt]) => <Shot name={n} alt={alt} eager={i === 0 && n === 'home'} />)}</div>
     </div></article>
