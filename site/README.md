@@ -42,18 +42,12 @@ npm run engine
 
 ## Deploy to Cloudflare
 
-Once, in the [Cloudflare dashboard](https://dash.cloudflare.com):
+The site is at <https://inkpill.pages.dev>, a Cloudflare Pages project called `inkpill`. Pushes don't deploy it; run this from `site/`:
 
-1. **Workers & Pages > Create application > GitHub**, then pick `Upr1s1ng/inkpill`.
-2. Fill in:
-   - Project name: `inkpill-site` (must match `wrangler.jsonc`)
-   - Production branch: `main`
-   - Build command: `npm run build`
-   - Deploy command: `npx wrangler deploy`
-   - Root directory: `site`
-   - Build variable: `SITE_URL` = `https://your-domain`
-3. **Save and Deploy**, then check the `workers.dev` address it gives you.
-4. Open the Worker's **Domains** tab, choose **Add Domain** and enter the domain. It must be an active zone in the same Cloudflare account, with no CNAME record on that name. Cloudflare adds the DNS record and certificate.
-5. **Settings > Build > Build watch paths**, include: `site/*`, `README.md`, `CHANGELOG.md`, `PRIVACY.md`, `CONTRIBUTING.md`, `docs/*`, `Cargo.toml`.
+```powershell
+$env:SITE_URL = 'https://inkpill.pages.dev'
+npm run build
+npx wrangler pages deploy dist --project-name inkpill --branch main
+```
 
-Every push to `main` that touches those paths then builds and deploys.
+Wrangler says it ignores `wrangler.jsonc` here. That's expected: that file is for the older Worker, `inkpill-site`.
