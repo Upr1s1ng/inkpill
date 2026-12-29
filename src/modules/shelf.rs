@@ -21,7 +21,7 @@ pub struct FileShelf {
     pub items: Vec<ShelfItem>,
 }
 
-fn fmt_size(bytes: u64) -> String {
+pub fn size_label(bytes: u64) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
@@ -101,7 +101,7 @@ impl FileShelf {
                 "Folder".into()
             } else {
                 fs::metadata(p)
-                    .map(|m| fmt_size(m.len()))
+                    .map(|m| size_label(m.len()))
                     .unwrap_or_else(|_| "File".into())
             };
             self.items.push(ShelfItem {

@@ -6,13 +6,22 @@ use std::sync::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-#[derive(Debug, Clone, PartialEq)]
 pub enum JobDone {
     /// `None` = no answer from the service.
     Translated(Option<String>),
     /// 0xRRGGBB
     Color(u32),
     Radios(crate::modules::quick::Radios),
+    /// The linked calendar was read, or could not be.
+    Calendar,
+    /// Something was done with a file on the shelf.
+    File(crate::modules::file_actions::Outcome),
+    /// Files the Windows index has for this text.
+    Files(String, Vec<crate::modules::finder::FileHit>),
+    /// The page for the phone is up, or why not.
+    Phone(Result<crate::modules::phone::Page, &'static str>),
+    /// Apps or icons for the search list are ready.
+    Icons,
 }
 
 static DONE: Mutex<Vec<JobDone>> = Mutex::new(Vec::new());

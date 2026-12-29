@@ -17,7 +17,7 @@ NAMES = {  # screenshot -> state in the snapshot run
     "home": "tab_home", "music": "tab_music", "controls": "tab_controls", "discord": "tab_discord", "command-bar": "home_cmd_calc",
     "tasks": "tab_tasks", "water": "tab_water", "collapsed-lyrics": "edge_lyrics", "peek-screenshot": "peek_image", "settings": "settings_window_p0",
     "focus": "tab_timer_quickrun", "full-screen-lyrics": "big_lyrics", "home-cards": "home_reordered", "job": "edge_job",
-    "notification": "peek_toast", "playlists": "tab_music_lists", "shelf": "tab_shelf", "volume": "hud_volume",
+    "notification": "peek_toast", "playlists": "tab_music_lists", "shelf": "tab_shelf", "search": "home_cmd_find", "calendar": "home_day", "volume": "hud_volume",
 }
 
 

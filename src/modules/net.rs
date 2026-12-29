@@ -22,7 +22,16 @@ pub fn start() {
     START.get_or_init(Instant::now);
 }
 
+/// A host that is listed as "your calendar": its name can give away a workplace.
+static PRIVATE: Mutex<String> = Mutex::new(String::new());
+
+pub fn keep_private(host: &str) {
+    *PRIVATE.lock().unwrap_or_else(|e| e.into_inner()) = host.to_string();
+}
+
 pub fn record(host: &str, sent: usize, got: usize) {
+    let private = *PRIVATE.lock().unwrap_or_else(|e| e.into_inner()) == host;
+    let host = if private { "your calendar" } else { host };
     let mut g = HOSTS.lock().unwrap_or_else(|e| e.into_inner());
     let u = g.entry(host.to_string()).or_default();
     u.requests += 1;
@@ -58,6 +67,14 @@ fn report(hosts: &BTreeMap<String, Use>, secs: u64) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_calendar_host_is_never_listed() {
+        keep_private("calendar.example.test");
+        record("calendar.example.test", 10, 20);
+        let all = HOSTS.lock().unwrap();
+        assert!(all.contains_key("your calendar") && !all.contains_key("calendar.example.test"));
+    }
 
     #[test]
     fn busiest_host_first_and_rate_after_ten_minutes() {

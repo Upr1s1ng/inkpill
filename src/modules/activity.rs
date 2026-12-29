@@ -14,6 +14,8 @@ pub enum Live {
     Agent,
     Call,
     Timer,
+    /// Something in the calendar is about to start.
+    Meeting,
     Music,
     Job,
     Download,
@@ -29,6 +31,8 @@ pub struct Running {
     pub call: bool,
     /// Seconds left on the running countdown.
     pub timer: Option<f64>,
+    /// Minutes until the next meeting, when it is close.
+    pub meeting: Option<i64>,
     pub music: bool,
     pub job: bool,
     pub download: bool,
@@ -42,6 +46,7 @@ impl Running {
         Self {
             call: live.call.is_some(),
             timer: live_timer(timer, quick).map(|t| t.remaining_secs),
+            meeting: live.meeting.as_ref().map(|m| m.0),
             music: media.is_playing && media.has_track(),
             job: live.job.is_some(),
             download: live.download.is_some(),
@@ -58,8 +63,10 @@ impl Running {
             (Live::Agent, self.agent == Some(Show::Needs)),
             (Live::Call, self.call),
             (Live::Timer, ending),
+            (Live::Meeting, self.meeting.is_some_and(|m| m <= 1)),
             (Live::Music, self.music),
             (Live::Agent, self.agent.is_some_and(|s| s != Show::Needs)),
+            (Live::Meeting, self.meeting.is_some_and(|m| m > 1)),
             (Live::Job, self.job),
             (Live::Download, self.download),
             (Live::Timer, self.timer.is_some() && !ending),
@@ -97,6 +104,7 @@ pub enum ActivityKind {
     /// Progress or status pushed through the live pipe.
     Job,
     Download,
+    Meeting,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +145,21 @@ pub struct LiveInfo {
     pub weather: Option<crate::modules::weather::Report>,
     /// Next meeting and when, for its slot on the closed island.
     pub next_event: Option<(String, String)>,
+    /// Minutes until a meeting that is about to start.
+    pub meeting: Option<(i64, Activity)>,
+    /// What is left of today, and how the linked calendar is doing.
+    pub day: crate::modules::agenda::Day,
+    pub calendar: crate::modules::agenda::LinkStatus,
+    /// The file whose actions are open on the shelf, whether one is running, and how the last went.
+    pub shelf_menu: Option<String>,
+    pub shelf_busy: bool,
+    pub shelf_note: &'static str,
+    /// The page that is up for the phone.
+    pub phone: Option<crate::modules::phone::View>,
+    /// What the search box found.
+    pub finder: crate::modules::finder::List,
+    /// Why the last pasted text was no calendar link.
+    pub calendar_note: &'static str,
     /// Slot being changed in Settings: 0 left, 1 centre, 2 right.
     pub slot_edit: u8,
     pub battery_health: Option<f32>,
@@ -159,6 +182,7 @@ impl LiveInfo {
     pub fn activity(&self, l: Live) -> Option<&Activity> {
         match l {
             Live::Call => self.call.as_ref(),
+            Live::Meeting => self.meeting.as_ref().map(|m| &m.1),
             Live::Job => self.job.as_ref(),
             Live::Download => self.download.as_ref(),
             _ => None,
@@ -207,7 +231,7 @@ mod tests {
 
     #[test]
     fn the_two_most_important_things_show() {
-        let all = Running { call: true, timer: Some(600.0), music: true, job: true, download: true, stopwatch: true, agent: None };
+        let all = Running { call: true, timer: Some(600.0), music: true, job: true, download: true, stopwatch: true, agent: None, meeting: None };
         let two = |r: Running| {
             let s = stage(&r, None);
             (s.main, s.side)
@@ -222,6 +246,10 @@ mod tests {
         let r = Running { job: false, download: false, ..r };
         assert_eq!(two(r), (Some(Live::Timer), Some(Live::Stopwatch)));
         assert_eq!(two(Running { timer: None, ..r }), (Some(Live::Stopwatch), None));
+        // A meeting shows beside the music, and in front of it in the last minute.
+        let r = Running { call: false, meeting: Some(5), ..all };
+        assert_eq!(two(r), (Some(Live::Music), Some(Live::Meeting)));
+        assert_eq!(two(Running { meeting: Some(1), ..r }), (Some(Live::Meeting), Some(Live::Music)));
         // An agent that needs you goes before everything, its other news after music.
         assert_eq!(two(Running { agent: Some(Show::Needs), ..all }), (Some(Live::Agent), Some(Live::Call)));
         assert_eq!(two(Running { agent: Some(Show::Done), call: false, ..all }), (Some(Live::Music), Some(Live::Agent)));

@@ -260,8 +260,8 @@ pub enum PeekKind {
     Notice,
     /// Something worth knowing (settings saved, a new version).
     Info,
-    /// A calendar event is about to start (local-epoch seconds; whether it has a link to join).
-    Meeting { start: i64, link: bool },
+    /// A calendar event is about to start (local-epoch seconds; `Event::join`).
+    Meeting { start: i64, join: u64 },
     /// Sent by a script or another program through the pipe.
     Message,
     /// A mirrored Windows notification (its id in the Action Center).
@@ -682,8 +682,8 @@ impl IslandStateMachine {
             Some(PeekBanner { kind: PeekKind::Message, title, subtitle: sub, started_at: Instant::now(), duration_secs: peek_secs(&PeekKind::Message, cfg) })
         };
         if let Some(mut p) = banner {
-            if let PeekKind::Meeting { start, link } = p.kind {
-                p.subtitle = crate::util::meeting_when(start, crate::util::local_epoch_now(), link);
+            if let PeekKind::Meeting { start, .. } = p.kind {
+                p.subtitle = crate::util::meeting_when(start, crate::util::local_epoch_now());
             }
             self.present(p, cfg);
         }

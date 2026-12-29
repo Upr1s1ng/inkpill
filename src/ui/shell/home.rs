@@ -1,6 +1,7 @@
 //! Home tab: greeting, now playing, week strip, stat rings, quick launch and the command bar.
 
 use super::*;
+use crate::modules::finder::{Hit, Kind};
 
 pub(super) fn greeting() -> &'static str {
     match local_now().wHour {
@@ -71,12 +72,13 @@ pub(super) fn stat_ring(
 }
 
 /// Resting height of each entry of `HOME_CARDS`.
-pub(super) const HOME_CARD_H: [f32; 5] = [86.0, 58.0, 78.0, 58.0, 60.0];
+pub(super) const HOME_CARD_H: [f32; 6] = [86.0, 58.0, 78.0, 58.0, 60.0, 78.0];
 const CARD_WEEK: usize = 0;
 const CARD_RINGS: usize = 1;
 const CARD_WEATHER: usize = 2;
 const CARD_SYSTEM: usize = 3;
 const CARD_LAUNCH: usize = 4;
+const CARD_CALENDAR: usize = 5;
 
 /// Which of the focus rings (tasks, water, focus) are on.
 fn rings_on(cfg: &AppConfig) -> [bool; 3] {
@@ -98,6 +100,7 @@ pub(super) fn home_cards(cfg: &AppConfig) -> Vec<usize> {
         CARD_WEATHER => show(7) && !cfg.weather_city.is_empty(),
         CARD_SYSTEM => show(8),
         CARD_LAUNCH => show(5),
+        CARD_CALENDAR => show(9),
         _ => false,
     };
     cfg.home_order.iter().map(|c| *c as usize).filter(|c| on(*c)).collect()
@@ -151,6 +154,50 @@ fn draw_weather_card(d2d: &D2dRenderer, r: Rect, city: &str, rep: Option<&crate:
     for i in [0, n / 2, n - 1] {
         let label = if i == 0 { "Now".to_string() } else { format!("{:02}", (hour + i) % 24) };
         d2d.draw_text(&label, at(i).0 - 16.0, g.y + g.h + 1.0, 32.0, 14.0, TEXT_MUTED, &d2d.font_tiny, 1);
+    }
+}
+
+/// What is left of today in the calendar, and what comes after it.
+fn draw_calendar_card(d2d: &D2dRenderer, r: Rect, day: &crate::modules::agenda::Day, hits: &mut UiHitMap) {
+    card(d2d, r);
+    let (x, w) = (r.x + 14.0, r.w - 28.0);
+    if !day.known {
+        d2d.draw_text("Today's events, right here", x, r.y, w - 84.0, r.h, TEXT_SECONDARY, &d2d.font_small, 0);
+        button(d2d, hits, Rect::new(r.x + r.w - 88.0, r.cy() - 14.0, 74.0, 28.0), "Connect", Btn::Tinted(AMBER), UiAction::CalendarSetup);
+        return;
+    }
+    const ROW: f32 = 28.0;
+    let fit = ((r.h - 16.0) / ROW).floor().max(1.0) as usize;
+    let shown = day.rows.len().min(fit);
+    let lines = shown + (shown < fit) as usize;
+    let mut y = r.cy() - lines as f32 * ROW * 0.5;
+    for (i, e) in day.rows.iter().take(shown).enumerate() {
+        let col = if e.now { AMBER } else { TEXT_SECONDARY };
+        let time = if e.time.is_empty() { "All day" } else { &e.time };
+        d2d.draw_text(time, x, y, 50.0, ROW, col, &d2d.font_semibold, 0);
+        let more = day.rows.len() - shown;
+        let mut room = w - 54.0;
+        if e.join != 0 {
+            button(d2d, hits, Rect::new(x + w - 50.0, y + 3.0, 50.0, ROW - 6.0), "Join", if e.now { Btn::Tinted(AMBER) } else { Btn::Secondary }, UiAction::JoinEvent(e.join));
+            room -= 58.0;
+        }
+        if more > 0 && i + 1 == shown {
+            d2d.draw_text(&format!("+{more}"), x + 54.0 + room - 28.0, y, 28.0, ROW, TEXT_MUTED, &d2d.font_tiny, 2);
+            room -= 34.0;
+        }
+        let title = fit_text(d2d, &e.title, &d2d.font_small, room);
+        d2d.draw_as_is(&title, x + 54.0, y, room + 2.0, ROW, TEXT_PRIMARY, &d2d.font_small, 0);
+        y += ROW;
+    }
+    if shown < fit {
+        let none = if shown == 0 { "Nothing more today" } else { "" };
+        let text = match &day.later {
+            Some((when, what)) if shown == 0 => format!("{none}  ·  {when}  {what}"),
+            Some((when, what)) => format!("{when}  {what}"),
+            None if shown == 0 => none.to_string(),
+            None => "Nothing after that".to_string(),
+        };
+        d2d.draw_as_is(&fit_text(d2d, &text, &d2d.font_small, w), x, y, w + 2.0, ROW, TEXT_MUTED, &d2d.font_small, 0);
     }
 }
 
@@ -615,6 +662,9 @@ pub(super) fn draw_home_tab(
     if let Some(r) = slot(CARD_WEATHER) {
         draw_weather_card(d2d, r, &cfg.weather_city, data.live.weather.as_ref());
     }
+    if let Some(r) = slot(CARD_CALENDAR) {
+        draw_calendar_card(d2d, r, &data.live.day, hits);
+    }
     if let Some(r) = slot(CARD_SYSTEM) {
         draw_system_card(d2d, r, data);
     }
@@ -706,7 +756,7 @@ pub(super) fn draw_home_tab(
             );
         } else {
             d2d.draw_text(
-                "Nothing scheduled — enjoy the day",
+                if data.live.day.known { "No open tasks" } else { "Nothing scheduled — enjoy the day" },
                 rt.x + 14.0,
                 row_y,
                 rt.w - 28.0,
@@ -903,10 +953,23 @@ pub(super) fn draw_home_tab(
     }
 
     // Command result floats over the cards, drawn last so it also wins hit-testing.
+    let mut y = b.y + 42.0;
+    let list = &data.live.finder;
+    if data.command.is_some() || focused && !list.hits.is_empty() {
+        // The cards step back while there is an answer to read.
+        d2d.fill_round_rect(b.x - 2.0, y - 2.0, b.w + 4.0, b.y + b.h - y + 4.0, 16.0, rgba(8, 9, 14, 0.86));
+    }
     if let Some(cmd) = data.command {
-        draw_command_row(d2d, cmd, Rect::new(b.x, b.y + 42.0, b.w, 44.0), hits);
-    } else if focused && !data.search_text.trim().is_empty() {
-        draw_suggestions(d2d, data.search_text, b.x, b.y + 42.0, b.w, hits);
+        let r = Rect::new(b.x, y, b.w, 44.0);
+        draw_command_row(d2d, cmd, r, hits);
+        if focused && list.sel == 0 && !list.hits.is_empty() {
+            d2d.draw_round_rect(r.x, r.y, r.w, r.h, 14.0, rgba(255, 255, 255, 0.5), 1.4);
+        }
+        y += 48.0;
+    }
+    if focused && !data.search_text.trim().is_empty() && !list.hits.is_empty() {
+        let sel = list.sel.checked_sub(data.command.is_some() as usize);
+        draw_found(d2d, &list.hits, sel, Rect::new(b.x, y, b.w, b.y + b.h - y), hits);
     }
 }
 
@@ -931,37 +994,79 @@ pub(super) fn draw_sparkline(
     }
 }
 
-/// What Enter does with the text so far, and the commands it could become.
-fn draw_suggestions(d2d: &D2dRenderer, text: &str, x: f32, y: f32, w: f32, hits: &mut UiHitMap) {
-    const ROW: f32 = 32.0;
-    let found = crate::modules::command::suggest(text, 4);
-    if found.is_empty() {
-        return;
-    }
-    let r = Rect::new(x, y, w, ROW * (found.len() + 1) as f32 + 8.0);
+/// Height of one search result.
+pub const FIND_ROW: f32 = 32.0;
+
+/// The ranked results under the search box. `sel` is the row Enter opens.
+fn draw_found(d2d: &D2dRenderer, found: &[Hit], sel: Option<usize>, room: Rect, hits: &mut UiHitMap) {
+    let rows = found.len().min(((room.h - 8.0) / FIND_ROW).floor().max(1.0) as usize);
+    // Keeps the chosen row in view while the panel is still growing.
+    let from = sel.map_or(0, |s| (s + 1).saturating_sub(rows));
+    let r = Rect::new(room.x, room.y, room.w, FIND_ROW * rows as f32 + 8.0);
     // Swallows clicks meant for the cards underneath.
     hits.push(r, UiAction::FocusInput(0));
     d2d.fill_round_rect(r.x, r.y, r.w, r.h, 14.0, rgba(18, 20, 30, 0.985));
     d2d.draw_round_rect(r.x, r.y, r.w, r.h, 14.0, rgba(255, 255, 255, 0.12), 1.0);
-    let row = |hits: &mut UiHitMap, i: usize, act: UiAction| {
-        let c = Rect::new(x + 4.0, y + 4.0 + ROW * i as f32, w - 8.0, ROW);
-        if hits.hovered(c) {
-            d2d.fill_round_rect(c.x, c.y, c.w, c.h, 10.0, rgba(255, 255, 255, 0.08));
+    for (n, (i, h)) in found.iter().enumerate().skip(from).take(rows).enumerate() {
+        let c = Rect::new(r.x + 4.0, r.y + 4.0 + FIND_ROW * n as f32, r.w - 8.0, FIND_ROW);
+        let (on, hov) = (sel == Some(i), hits.hovered(c));
+        if on || hov {
+            d2d.fill_round_rect(c.x, c.y, c.w, c.h, 10.0, rgba(255, 255, 255, if on { 0.13 } else { 0.07 }));
         }
-        hits.push(c, act);
-        c
-    };
-    let c = row(hits, 0, UiAction::SubmitSearch);
-    draw_icon_search(d2d, c.x + 18.0, c.cy(), 5.0, SKY);
-    let q = fit_text(d2d, text.trim(), &d2d.font_small, c.w - 220.0);
-    d2d.draw_text(&q, c.x + 38.0, c.y, c.w - 200.0, c.h, TEXT_PRIMARY, &d2d.font_small, 0);
-    d2d.draw_text("Enter searches the web", c.x + c.w - 170.0, c.y, 158.0, c.h, TEXT_MUTED, &d2d.font_tiny, 2);
-    for (n, i) in found.into_iter().enumerate() {
-        let h = &crate::modules::command::HINTS[i];
-        let c = row(hits, n + 1, UiAction::FillSearch(i as u8));
-        d2d.draw_text(h.example, c.x + 38.0, c.y, 210.0, c.h, TEXT_PRIMARY, &d2d.font_small, 0);
-        d2d.draw_text(h.what, c.x + 252.0, c.y, c.w - 264.0, c.h, TEXT_SECONDARY, &d2d.font_small, 0);
+        hits.push(c, UiAction::Found(i as u8));
+        let (ix, iy) = (c.x + 20.0, c.cy());
+        match h.icon().and_then(|k| small_picture(d2d, &k, || crate::modules::lookup::icon(&k))) {
+            Some(b) => d2d.draw_bitmap_rounded(&b, ix - 10.0, iy - 10.0, 20.0, 20.0, 3.0, 1.0),
+            None => match h.kind {
+                Kind::Web => draw_icon_search(d2d, ix, iy, 5.0, SKY),
+                Kind::Setting => draw_icon_gear(d2d, ix, iy, 7.0, TEXT_SECONDARY),
+                Kind::Clip => draw_icon_tasks_list(d2d, ix, iy, 6.5, AMBER),
+                Kind::Command => draw_icon_chevron(d2d, ix, iy, VIOLET),
+                Kind::Folder => draw_icon_shelf_folder(d2d, ix, iy, 7.0, AMBER),
+                Kind::File => draw_icon_shelf_folder(d2d, ix, iy, 7.0, TEXT_SECONDARY),
+                Kind::Window | Kind::App => draw_icon_layers(d2d, ix, iy, 7.0, SKY),
+            },
+        }
+        let folder = matches!(h.kind, Kind::File | Kind::Folder);
+        let label_w = 76.0;
+        let end = c.x + c.w - 10.0 - label_w;
+        let title = fit_text(d2d, &h.title, &d2d.font_small, end - c.x - 38.0);
+        let tw = d2d.measure_text(&title, &d2d.font_small);
+        d2d.draw_as_is(&title, c.x + 38.0, c.y, tw + 4.0, c.h, TEXT_PRIMARY, &d2d.font_small, 0);
+        let left = end - (c.x + 38.0 + tw + 12.0);
+        if !h.detail.is_empty() && left > 40.0 {
+            // The end of a path says more than its start.
+            let detail = if folder { fit_path(d2d, &h.detail, left) } else { fit_text(d2d, crate::i18n::tr(&h.detail), &d2d.font_tiny, left) };
+            d2d.draw_as_is(&detail, c.x + 38.0 + tw + 12.0, c.y + 1.0, left, c.h, TEXT_MUTED, &d2d.font_tiny, 0);
+        }
+        if (on || hov) && folder {
+            let f = Rect::new(c.x + c.w - 32.0, c.y + 3.0, 26.0, c.h - 6.0);
+            draw_icon_shelf_folder(d2d, f.cx(), f.cy(), 5.5, if hits.hovered(f) { TEXT_PRIMARY } else { TEXT_MUTED });
+            hits.push(f, UiAction::FoundFolder(i as u8));
+            d2d.draw_text(if on { "Ctrl+Enter" } else { "" }, end, c.y, label_w - 26.0, c.h, TEXT_MUTED, &d2d.font_tiny, 2);
+        } else {
+            d2d.draw_text(h.kind.label(), end, c.y, label_w, c.h, TEXT_MUTED, &d2d.font_tiny, 2);
+        }
     }
+}
+
+fn draw_icon_chevron(d2d: &D2dRenderer, cx: f32, cy: f32, col: D2D1_COLOR_F) {
+    d2d.draw_line(cx - 5.0, cy - 4.5, cx - 0.5, cy, col, 1.7);
+    d2d.draw_line(cx - 0.5, cy, cx - 5.0, cy + 4.5, col, 1.7);
+    d2d.draw_line(cx + 1.0, cy + 5.0, cx + 6.5, cy + 5.0, col, 1.7);
+}
+
+/// A folder cut from the left: "…\\Projects\\2026".
+fn fit_path(d2d: &D2dRenderer, path: &str, w: f32) -> String {
+    let mut s = path.to_string();
+    while d2d.measure_text(&s, &d2d.font_tiny) > w {
+        let rest = s.trim_start_matches('…').trim_start_matches('\\');
+        match rest.split_once('\\') {
+            Some((_, tail)) => s = format!("…\\{tail}"),
+            None => return String::new(),
+        }
+    }
+    s
 }
 
 /// The inline answer under the search box: "= 1,056", "Start 20 min timer", "Open Notepad".

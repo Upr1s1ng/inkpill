@@ -274,11 +274,23 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     w.shelf_press = None;
                 } else if (px - sx).abs() + (py - sy).abs() > 8.0 {
                     w.shelf_press = None;
-                    if let Some(path) = w.shelf.items.get(i).map(|it| it.path.clone()) {
+                    let file = match i {
+                        UiAction::OpenShelfItem(i) => w.shelf.items.get(i).map(|it| (it.path.clone(), true)),
+                        UiAction::CopyClip(i) => w.clipboard.entries.get(i).map(|e| match &e.image {
+                            Some(p) => (p.path.clone(), true),
+                            None => (e.text.clone(), false),
+                        }),
+                        _ => None,
+                    };
+                    if let Some((what, is_file)) = file {
                         // The drag runs a modal loop that dispatches messages to this
                         // window, so release the borrow first.
                         drop(w);
-                        crate::os::drop::drag_out(hwnd, &[path]);
+                        if is_file {
+                            crate::os::drop::drag_out(hwnd, &[what]);
+                        } else {
+                            crate::os::drop::drag_text(hwnd, &what);
+                        }
                         let _ = PostMessageW(Some(hwnd), WM_ANIM_TICK, WPARAM(1), LPARAM(0));
                         return LRESULT(0);
                     }
@@ -319,8 +331,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 let ratio = ((px - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
                 w.apply_slider(kind, id, ratio, false);
                 w.paint();
-            } else if let Some(UiAction::OpenShelfItem(i)) = w.hits.hit_test(px, py) {
-                w.shelf_press = Some((px, py, i));
+            } else if let Some(a @ (UiAction::OpenShelfItem(_) | UiAction::CopyClip(_))) = w.hits.hit_test(px, py) {
+                w.shelf_press = Some((px, py, a));
             } else if let (Some(UiAction::SelectTab(t)), true) = (
                 w.hits.hit_test(px, py),
                 w.hits.header.map(|r| r.contains(px, py)).unwrap_or(false),
@@ -464,12 +476,17 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 w.set_smart_focus(None);
             } else if wparam.0 == VK_RETURN.0 as usize {
                 match w.focused_input {
-                    Some(0) => w.handle_action(UiAction::SubmitSearch),
+                    Some(0) => w.submit_search(GetKeyState(VK_CONTROL.0 as i32) < 0),
                     Some(1) => w.handle_action(UiAction::AddTask),
                     Some(2) => w.handle_action(UiAction::AddShortcut),
+                    Some(3) => {
+                        if let Some(i) = w.clipboard.entries.iter().position(|e| e.matches(&w.clip_find)) {
+                            w.handle_action(UiAction::CopyClip(i));
+                        }
+                    }
                     _ => w.on_nav_key(wparam.0 as u16),
                 }
-            } else {
+            } else if wparam.0 as u16 != VK_DOWN.0 && wparam.0 as u16 != VK_UP.0 || !w.step_search(wparam.0 as u16 == VK_UP.0) {
                 w.on_nav_key(wparam.0 as u16);
             }
             LRESULT(0)

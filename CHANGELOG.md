@@ -2,6 +2,15 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.87
+
+- Connect your calendar: copy its private iCal link (Google, Outlook, iCloud) and press Paste link in Settings > Integrations. It is stored encrypted and read every 15 minutes
+- Today's events on Home, a countdown on the closed island, and a Join button on the alert for Teams, Zoom, Meet and Webex
+- Search finds installed apps, files, open windows, copied text, settings and commands in one list. Arrow keys choose, Enter opens, Ctrl+Enter shows a file in its folder, and ? at the start goes to the web
+- Clipboard history: click to paste into the window you were in (Shift+click only copies), search it, drag text out, and list programs that are never recorded. Password managers are recognised by their program too
+- Shelf files: zip, copy the path, share, move to the Recycle Bin; resize or convert pictures and copy the text in them. The original is never changed
+- Send to phone (off by default): scan a code and your phone gets the files over your own Wi-Fi. A random address, one device, ten minutes, not encrypted; docs/SEND_TO_PHONE.md has the details
+
 ## 0.1.86
 
 - Notifications show the app's own logo and up to two lines of text

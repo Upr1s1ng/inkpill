@@ -33,7 +33,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_UP, GetKeyState,
     VK_RETURN, VK_SPACE,
 };
 use windows::Win32::UI::Shell::{
@@ -331,7 +331,8 @@ struct WindowInner {
     agenda_announced: crate::modules::agenda::Announced,
     drag: Option<(u8, u32)>,
     /// Button pressed on a shelf row (DIP position, index): moving far enough drags the file out.
-    shelf_press: Option<(f32, f32, usize)>,
+    /// A press on a file or clip that may become a drag.
+    shelf_press: Option<(f32, f32, UiAction)>,
     /// Button held on the resting island (see `input`).
     press: Option<input::Press>,
     /// `sm.peek_seq` last sounded and announced.
@@ -421,6 +422,12 @@ struct WindowInner {
     vol_suppress_until: Instant,
     app_sessions: Vec<AppAudioSession>,
     search_text: String,
+    /// Search box of the clipboard list.
+    clip_find: String,
+    /// The page for the phone, while it is up.
+    phone: Option<crate::modules::phone::Page>,
+    /// Rows of the Settings window for the search, collected at the first frame after it opens.
+    find_rows: Option<Vec<crate::modules::finder::SettingRow>>,
     task_input: String,
     app_input: String,
     task_filter: TaskFilter,
@@ -446,6 +453,7 @@ mod agents;
 mod autohide;
 mod displays;
 mod events;
+mod find;
 mod game_bar;
 mod input;
 mod lyrics_win;
@@ -702,6 +710,9 @@ impl IslandWindow {
             vol_suppress_until: now,
             app_sessions: Vec::new(),
             search_text: String::new(),
+            clip_find: String::new(),
+            phone: None,
+            find_rows: None,
             task_input: String::new(),
             app_input: String::new(),
             task_filter: TaskFilter::Today,
@@ -1320,6 +1331,7 @@ impl WindowInner {
             spotify: &f.spotify,
             update: &f.update,
             search_text: &self.search_text,
+            clip_find: &self.clip_find,
             task_input: &self.task_input,
             app_input: &self.app_input,
             focused_input: self.focused_input,
@@ -1385,8 +1397,13 @@ impl WindowInner {
         let data = self.shell_data(&f, &filtered);
         self.d2d.begin_draw();
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, self.canvas_dip().0, &mut hits);
+        let rows = (self.focused_input == Some(0) && self.find_rows.is_none())
+            .then(|| crate::ui::shell::settings_index(&self.d2d, &self.cfg, &data));
         let result = self.d2d.end_draw();
         drop(data);
+        if rows.is_some() {
+            self.find_rows = rows;
+        }
         drop(filtered);
         let resize = (hits.rest_w - asked).abs() > 0.5;
         self.hits = hits;
@@ -1486,7 +1503,8 @@ impl WindowInner {
             self.media_snap.has_session,
             self.drawer_open(),
             self.lists_open(),
-        );
+        )
+        .max(self.search_height());
         if (self.sm.expanded_h - want_h).abs() > 0.01 {
             let cfg = self.cfg.clone();
             self.sm.set_expanded_height(want_h, &cfg);
@@ -1526,6 +1544,9 @@ impl WindowInner {
             return;
         }
         self.focused_input = input_id;
+        if input_id == Some(0) {
+            self.open_search();
+        }
         if input_id != Some(input::NAV) {
             self.hits.nav = None;
         }
@@ -1568,6 +1589,7 @@ impl WindowInner {
             Some(0) => Some(&mut self.search_text),
             Some(1) => Some(&mut self.task_input),
             Some(2) => Some(&mut self.app_input),
+            Some(3) => Some(&mut self.clip_find),
             _ => None,
         }
     }
@@ -1822,6 +1844,11 @@ impl WindowInner {
             if i > 0 && self.cfg.hidden_tabs & (1 << i) != 0 {
                 return;
             }
+        }
+        if self.sm.active_tab != tab || self.sm.state != IslandState::Expanded {
+            self.clip_find.clear();
+            self.live_info.shelf_menu = None;
+            self.live_info.shelf_note = "";
         }
         if self.sm.active_tab != tab {
             self.scroll = 0;

@@ -13,6 +13,10 @@ Pure Rust on the `windows` crate: Direct2D/DirectWrite drawing, Win32 window, no
 | AI agents | `src/modules/{agents,agent_hook,agent_pipe,agent_setup}.rs`, `src/os/window/agents.rs`, `src/ui/shell/agent_card.rs` | `inkpill.exe --hook` (run by the agent, ends within 200 ms unless a request is on the card), the two-way pipe, the state of each session, editing the agent's settings file, the card |
 | Notifications | `src/modules/{notifications,otp}.rs`, `src/ui/shell/alerts.rs`, `src/os/window/quick.rs` | mirrored toasts and their logos (own thread), the list behind the bell (memory only), finding one-time codes |
 | Quick controls | `src/modules/{quick,audio}.rs`, `src/ui/shell/controls.rs`, `src/os/window/quick.rs` | radios, dark mode, keep awake, microphone mute, default sound devices |
+| Search | `src/modules/{finder,lookup,winlist}.rs`, `src/os/window/find.rs`, `src/ui/shell/home.rs` | ranking (pure), installed apps, the Windows Search index and icons on their own thread |
+| Calendar | `src/modules/{agenda,calendar_link,timezone}.rs` | iCalendar reader (pure), and the private link: encrypted, read every 15 minutes |
+| Clipboard and shelf | `src/modules/{clipboard,shelf,file_actions,zip}.rs`, `src/os/{paste,drop}.rs` | history, pasting into the last window, zip/resize/convert/text of files |
+| Send to phone | `src/modules/{phone,qr}.rs`, `docs/SEND_TO_PHONE.md` | one page for one phone; read the threat model before changing it |
 | Modules | `src/modules/*` | one file per feature: media (SMTC), lyrics, Spotify/Discord, audio, brightness, downloads, devices, privacy, live (named pipe), sysstats, … |
 | Snapshots | `src/snapshot.rs` | `inkpill.exe --snapshot <dir>` renders every UI state offscreen to PNG (used for visual QA and README shots) |
 | Off-screen run | env `INKPILL_OFFSCREEN=1` (with `INKPILL_MULTI=1`) | runs the real app outside the visible desktop, no tray icon, no focus, own pipe `inkpill-test`; drive it with posted window messages |

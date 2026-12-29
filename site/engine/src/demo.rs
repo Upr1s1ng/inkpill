@@ -19,6 +19,7 @@ use crate::modules::clipboard::ClipEntry;
 use crate::modules::command::{self, CmdKind, Command};
 use crate::modules::devices::NetKind;
 use crate::modules::discord::{DiscordVoiceState, RpcStatus, VoiceUser};
+use crate::modules::finder::{App, Do, FileHit, Sources};
 use crate::modules::lyrics::{active_line_index, LrcLine, LyricsResult};
 use crate::modules::media::{accent_color, ArtImage, MediaSnapshot};
 use crate::modules::shelf::ShelfItem;
@@ -170,7 +171,7 @@ pub struct Island {
     shortcuts: Vec<AppShortcut>,
     shelf: Vec<ShelfItem>,
     clips: Vec<ClipEntry>,
-    text: [String; 3],
+    text: [String; 4],
     focused: Option<u8>,
     master_vol: f32,
     master_muted: bool,
@@ -738,7 +739,23 @@ impl Island {
             FillSearch(i) => {
                 self.text[0] = command::HINTS[i as usize].fill.into();
                 self.focus(Some(0));
+                self.search();
             }
+            Found(i) => match self.live.finder.hits.get(i as usize).map(|h| h.act.clone()) {
+                Some(Do::Fill(n)) => return self.act(FillSearch(n)),
+                Some(a) => {
+                    self.text[0].clear();
+                    self.focus(None);
+                    self.only_in_app(match a {
+                        Do::Launch(_) => "Opens the app",
+                        Do::Clip(_) => "Pastes it where you were",
+                        Do::Web => "Searches the web",
+                        _ => "Opens the file",
+                    });
+                }
+                None => {}
+            },
+            FoundFolder(_) => self.only_in_app("Shows it in its folder"),
             SubmitSearch => match command::parse(&self.text[0], &self.shortcuts) {
                 Some(c) => self.run_command(c),
                 None if !self.text[0].trim().is_empty() => {
@@ -843,7 +860,10 @@ impl Island {
             ClearClips => self.clips.retain(|c| c.pinned),
             LaunchShortcut(_) => self.only_in_app("Opens the app"),
             OpenShelfItem(_) | RevealShelfItem(_) => self.only_in_app("Opens the file"),
-            CopyClip(_) => self.only_in_app("Copies it again"),
+            CopyClip(_) => self.only_in_app("Pastes it where you were"),
+            ShelfMenu(i) => self.live.shelf_menu = self.shelf.get(i).map(|s| s.path.clone()),
+            ShelfBack => self.live.shelf_menu = None,
+            ShelfDo(_) | ShelfZipAll => self.only_in_app("Works on your files"),
             LyricSync(_) | MediaCycleSource => {}
             ToggleRadio(wifi) => {
                 let q = &mut self.live.quick;
@@ -903,7 +923,27 @@ impl Island {
         if let Some(t) = self.focused.and_then(|n| self.text.get_mut(n as usize)) {
             *t = s.chars().take(80).collect();
         }
+        if self.focused == Some(0) {
+            self.search();
+        }
         self.dirty = true;
+    }
+
+    /// The list under the search box, out of a few invented things.
+    fn search(&mut self) {
+        let apps = ["Calculator", "Calendar", "Notepad", "Paint", "Photos", "Terminal"].map(|n| App { name: n.into(), id: String::new() });
+        let file = |p: &str, folder| FileHit { path: p.into(), folder };
+        let files = vec![
+            file("C:\\Users\\Alex\\Documents\\Quarterly report.pdf", false),
+            file("C:\\Users\\Alex\\Pictures\\harbour-at-dusk.png", false),
+            file("C:\\Users\\Alex\\Documents\\Notes from Friday.docx", false),
+            file("C:\\Users\\Alex\\Photos 2026", true),
+        ];
+        let q = self.text[0].to_lowercase();
+        let files = files.into_iter().filter(|f| q.len() > 1 && f.path.rsplit('\\').next().is_some_and(|n| n.to_lowercase().contains(q.trim()))).collect();
+        let src = Sources { apps: &apps, clips: self.clips.iter().map(|c| c.text.as_str()).collect(), ..Default::default() };
+        self.live.finder.search(&self.text[0], &src);
+        self.live.finder.files(&self.text[0], files, &src);
     }
 
     /// Opens Home with `s` in the search box.
@@ -917,10 +957,21 @@ impl Island {
     pub fn key(&mut self, k: u32) {
         self.dirty = true;
         match (k, self.focused) {
-            (4, Some(0)) => return self.act(UiAction::SubmitSearch),
+            (0 | 1, Some(0)) => {
+                let above = command::parse(&self.text[0], &self.shortcuts).is_some() as usize;
+                let rows = self.live.finder.hits.len() + above;
+                return self.live.finder.step(rows, k == 1);
+            }
+            (4, Some(0)) => {
+                let above = command::parse(&self.text[0], &self.shortcuts).is_some() as usize;
+                return match self.live.finder.sel.checked_sub(above) {
+                    Some(i) if !self.text[0].trim().is_empty() => self.act(UiAction::Found(i as u8)),
+                    _ => self.act(UiAction::SubmitSearch),
+                };
+            }
             (4, Some(1)) => return self.act(UiAction::AddTask),
             (4, Some(2)) => return self.only_in_app("Pins an app"),
-            (5, Some(0..=2)) => {
+            (5, Some(0..=3)) => {
                 self.text.iter_mut().for_each(String::clear);
                 return self.focus(None);
             }
@@ -1167,6 +1218,7 @@ impl Island {
             search_text: &self.text[0],
             task_input: &self.text[1],
             app_input: &self.text[2],
+            clip_find: &self.text[3],
             focused_input: self.focused,
             task_filter: self.task_filter,
             tasks: &filtered,

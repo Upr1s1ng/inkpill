@@ -33,14 +33,13 @@ pub fn countdown(secs: i64) -> String {
 }
 
 /// Second line of a meeting alert, also when it is shown late.
-pub fn meeting_when(start: i64, now: i64, link: bool) -> String {
+pub fn meeting_when(start: i64, now: i64) -> String {
     let late = (now - start) / 60;
-    let when = match late {
+    match late {
         i64::MIN..=0 => countdown(start - now),
         1..=59 => format!("started {late} min ago"),
         _ => format!("started {} h ago", late / 60),
-    };
-    if link { format!("{when} · type join") } else { when }
+    }
 }
 
 /// Local calendar day as YYYYMMDD.
@@ -357,9 +356,10 @@ pub fn exe_listed(list: &str, exe: &str) -> bool {
 }
 
 /// Lists of program names people edit in Notepad: file in the data folder, and its first lines.
-pub const APP_LISTS: [(&str, &str); 2] = [
+pub const APP_LISTS: [(&str, &str); 3] = [
     ("autohide_apps.txt", "# Inkpill slides out of view while one of these programs is in front.\r\n# One name per line, for example:\r\n# code.exe\r\n"),
     ("games.txt", "# Programs that get Inkpill's thin line when they fill the screen.\r\n# One name per line, for example:\r\n# mygame.exe\r\n"),
+    ("clipboard_never.txt", "# Nothing copied in these programs enters Inkpill's clipboard history.\r\n# Password managers are left out anyway. One name per line, for example:\r\n# bank.exe\r\n"),
 ];
 
 pub fn in_app_list(list: usize, exe: &str) -> bool {

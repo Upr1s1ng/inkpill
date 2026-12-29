@@ -4,7 +4,7 @@ use std::sync::Arc;
 use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
@@ -44,10 +44,18 @@ impl ClipEntry {
         let preview = s.trim().replace('\n', " ").chars().take(46).collect();
         Self { text: s.to_string(), preview, ..Default::default() }
     }
+
+    /// Does it contain every word of `query`? Pictures answer to "image" and their size.
+    pub fn matches(&self, query: &str) -> bool {
+        let hay = if self.image.is_some() { self.preview.to_lowercase() } else { self.text.to_lowercase() };
+        query.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+    }
 }
 
 /// Unpinned entries kept, and how many of them may be pictures.
-const KEEP: usize = 16;
+const KEEP: usize = 50;
+/// Characters kept in unpinned entries; the newest one may be longer.
+const KEEP_CHARS: usize = 1 << 20;
 const KEEP_PICS: usize = 6;
 
 fn pics_dir() -> PathBuf {
@@ -106,14 +114,15 @@ impl ClipboardHistory {
     /// Pinned first, then the newest; forgets what is over the limits.
     fn tidy(&mut self) {
         self.entries.sort_by_key(|e| !e.pinned);
-        let (mut n, mut pics) = (0, 0);
+        let (mut n, mut pics, mut chars) = (0, 0, 0);
         self.entries.retain(|e| {
             if e.pinned {
                 return true;
             }
             n += 1;
             pics += e.image.is_some() as usize;
-            let keep = n <= KEEP && (e.image.is_none() || pics <= KEEP_PICS);
+            chars += e.text.len();
+            let keep = n <= KEEP && (n == 1 || chars <= KEEP_CHARS) && (e.image.is_none() || pics <= KEEP_PICS);
             if !keep {
                 forget(e);
             }
@@ -150,6 +159,15 @@ impl ClipboardHistory {
             let _ = std::fs::create_dir_all(pics_dir());
             let _ = img.save_png(&path);
         });
+    }
+
+    /// Drops a text from the history, for example a secret link that was taken from it.
+    pub fn forget_text(&mut self, text: &str) {
+        let pinned = self.entries.iter().any(|e| e.pinned && e.text == text);
+        self.entries.retain(|e| e.image.is_some() || e.text != text);
+        if pinned {
+            self.save_pins();
+        }
     }
 
     pub fn copy_entry(&self, owner: HWND, e: &ClipEntry) {
@@ -316,9 +334,16 @@ fn set_clipboard(owner: HWND, parts: &[(u32, &[u8])]) {
     }
 }
 
+/// True when the copy came from a password manager or from a program on the user's own list.
+/// Both the clipboard's owner and the window in front are looked at: an app may copy through a
+/// helper process.
 fn is_sensitive_source() -> bool {
     unsafe {
         let fg = GetForegroundWindow();
+        let exes = [GetClipboardOwner().unwrap_or_default(), fg].map(|h| (!h.is_invalid()).then(|| crate::util::window_exe_name(h)).flatten());
+        if exes.iter().flatten().any(|e| is_password_app(e) || crate::util::in_app_list(2, e)) {
+            return true;
+        }
         if fg.is_invalid() {
             return false;
         }
@@ -329,6 +354,17 @@ fn is_sensitive_source() -> bool {
             .iter()
             .any(|k| title.contains(k))
     }
+}
+
+/// Programs whose copies are secrets, by part of their file name.
+fn is_password_app(exe: &str) -> bool {
+    let exe = exe.to_ascii_lowercase();
+    [
+        "keepass", "bitwarden", "1password", "lastpass", "dashlane", "protonpass", "proton pass", "enpass", "keeper",
+        "nordpass", "roboform", "passwordsafe", "pwsafe", "stickypassword", "authy", "winauth", "credentialuibroker",
+    ]
+    .iter()
+    .any(|k| exe.contains(k))
 }
 
 /// Reads plain text from the clipboard (used for Ctrl+V in island inputs).
@@ -358,6 +394,32 @@ pub fn read_clipboard_text(owner: HWND) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn password_managers_are_known_by_their_program() {
+        for exe in ["KeePassXC.exe", "Bitwarden.exe", "1Password.exe", "ProtonPass.exe", "Keeper Password Manager.exe"] {
+            assert!(is_password_app(exe), "{exe}");
+        }
+        for exe in ["chrome.exe", "code.exe", "Notepad.exe", "inkpill.exe"] {
+            assert!(!is_password_app(exe), "{exe}");
+        }
+    }
+
+    #[test]
+    fn search_wants_every_word_and_long_histories_are_trimmed() {
+        let e = ClipEntry::text("Table for four,\n7 pm on Friday");
+        assert!(e.matches("friday TABLE") && e.matches("") && !e.matches("table monday"));
+        let entries = (0..KEEP + 9).map(|i| ClipEntry::text(&i.to_string())).collect();
+        let mut h = ClipboardHistory { entries };
+        h.tidy();
+        assert_eq!((h.entries.len(), h.entries[0].text.as_str()), (KEEP, "0"));
+        let big = "x".repeat(KEEP_CHARS);
+        h.entries = [&*big, "a", &*big].map(ClipEntry::text).to_vec();
+        h.tidy();
+        assert_eq!(h.entries.len(), 1);
+        h.forget_text(&big);
+        assert!(h.entries.is_empty());
+    }
+
     fn pic(n: u64) -> ClipEntry {
         let thumb = Arc::new(CoverImg { w: 1, h: 1, bgra: vec![0; 4] });
         ClipEntry { image: Some(ClipPic { path: format!("no-such-{n}.png"), fp: n, thumb }), ..Default::default() }
@@ -365,10 +427,10 @@ mod tests {
 
     #[test]
     fn pins_stay_on_top_and_outlive_the_limits() {
-        let mut h = ClipboardHistory { entries: (0..20).map(|i| ClipEntry::text(&format!("t{i}"))).collect() };
-        h.entries[19].pinned = true;
+        let mut h = ClipboardHistory { entries: (0..KEEP + 4).map(|i| ClipEntry::text(&format!("t{i}"))).collect() };
+        h.entries[KEEP - 1].pinned = true;
         h.tidy();
-        assert_eq!((h.entries.len(), h.entries[0].text.as_str(), h.entries[1].text.as_str()), (KEEP + 1, "t19", "t0"));
+        assert_eq!((h.entries.len(), h.entries[0].text.as_str(), h.entries[1].text.as_str()), (KEEP + 1, "t49", "t0"));
         h.entries = (0..9).map(pic).collect();
         h.entries[8].pinned = true;
         h.tidy();

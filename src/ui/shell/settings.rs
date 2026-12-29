@@ -53,32 +53,37 @@ fn draw_page(d2d: &D2dRenderer, page: usize, cfg: &AppConfig, data: &ShellData<'
     }
 }
 
-/// Settings matching the search box, each leading to its page. The pages themselves are the
-/// index: they are laid out unseen and report their rows, so the search can never go stale.
-fn draw_search_results(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, body: Rect, hits: &mut UiHitMap) {
-    let mut found = Vec::new();
+/// Every row of every page. The pages themselves are the index: they are laid out unseen and
+/// report their rows, so the search can never go stale. Call it while a frame is being drawn.
+pub fn settings_index(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>) -> Vec<crate::modules::finder::SettingRow> {
+    let mut all = Vec::new();
     for (page, (page_name, _)) in SETTINGS_PAGES.iter().enumerate() {
         ROWS.with(|r| *r.borrow_mut() = Some(Vec::new()));
         d2d.push_clip(0.0, 0.0, 0.0, 0.0);
-        draw_page(d2d, page, cfg, data, Rect::new(body.x, 0.0, body.w, body.h), &mut UiHitMap::default());
+        draw_page(d2d, page, cfg, data, Rect::new(0.0, 0.0, SETTINGS_W - SIDEBAR_W - 68.0, SETTINGS_H), &mut UiHitMap::default());
         d2d.pop_clip();
-        for (t, d, y) in ROWS.with(|r| r.borrow_mut().take()).unwrap_or_default() {
-            if row_matches(&data.live.find, &t, &d) {
-                found.push((page, *page_name, t, d, y));
-            }
+        for (title, desc, y) in ROWS.with(|r| r.borrow_mut().take()).unwrap_or_default() {
+            all.push(crate::modules::finder::SettingRow { page: page as u8, page_name, title, desc, y: (y - 24.0).max(0.0) as u16 });
         }
     }
+    all
+}
+
+/// Settings matching the search box, each leading to its page.
+fn draw_search_results(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, body: Rect, hits: &mut UiHitMap) {
+    let mut found = settings_index(d2d, cfg, data);
+    found.retain(|r| row_matches(&data.live.find, &r.title, &r.desc));
     if found.is_empty() {
         d2d.draw_text("No setting matches", body.x, body.y, body.w, 60.0, TEXT_MUTED, &d2d.font_small, 1);
         return;
     }
-    for (i, (page, page_name, t, d, y)) in found.iter().enumerate() {
+    for (i, row) in found.iter().enumerate() {
         let r = Rect::new(body.x, body.y + i as f32 * 54.0, body.w, 48.0);
         glass(d2d, r, 14.0, if hits.hovered(r) { 1.8 } else { 1.0 });
-        d2d.draw_text(t, r.x + 18.0, r.y + 6.0, r.w - 150.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
-        d2d.draw_text(d, r.x + 18.0, r.y + 25.0, r.w - 150.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
-        d2d.draw_text(page_name, r.x + r.w - 128.0, r.y, 112.0, r.h, TEXT_SECONDARY, &d2d.font_tiny, 2);
-        hits.push(r, UiAction::SettingsGoto(*page as u8, (y - 24.0).max(0.0) as u16));
+        d2d.draw_text(&row.title, r.x + 18.0, r.y + 6.0, r.w - 150.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
+        d2d.draw_text(&row.desc, r.x + 18.0, r.y + 25.0, r.w - 150.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+        d2d.draw_text(row.page_name, r.x + r.w - 128.0, r.y, 112.0, r.h, TEXT_SECONDARY, &d2d.font_tiny, 2);
+        hits.push(r, UiAction::SettingsGoto(row.page, row.y));
     }
 }
 
@@ -891,7 +896,7 @@ pub(super) fn settings_general(
         cfg.hotkey_mods.min(2) as usize,
         |i| UiAction::SetHotkeyMods(i as u8),
     );
-    toggle_card(
+    let h = toggle_card(
         d2d,
         hits,
         b.x,
@@ -902,6 +907,24 @@ pub(super) fn settings_general(
             "Play or pause, mute Discord or the microphone, and start or pause focus",
             cfg.on(Flag::MediaKeys),
             UiAction::ToggleFlag(Flag::MediaKeys),
+        )],
+    );
+    let y = mr.y + mr.h + 10.0 + h + 18.0;
+    section_label(d2d, b.x, y, b.w, "CLIPBOARD HISTORY");
+    let r = Rect::new(b.x, y + 22.0, b.w, 56.0);
+    glass(d2d, r, 18.0, 1.0);
+    app_list_row(d2d, hits, r, "Never record from", "Password managers are always left out. Add your own programs", 2);
+    toggle_card(
+        d2d,
+        hits,
+        b.x,
+        r.y + r.h + 10.0,
+        b.w,
+        &[(
+            "Send to phone",
+            "The shelf can put files on a page on your own Wi-Fi for 10 minutes, unencrypted",
+            cfg.on(Flag::SendToPhone),
+            UiAction::ToggleFlag(Flag::SendToPhone),
         )],
     );
 }
@@ -1359,6 +1382,37 @@ pub(super) fn integration_card(
     }
 }
 
+/// The calendar card. Returns where the next one starts.
+fn settings_calendar(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) -> f32 {
+    use crate::modules::agenda::LinkStatus;
+    const NOTE: &str = "Today's events on Home, a countdown before meetings and a Join button on the alert.";
+    const HOW: &str = "Copy your calendar's private iCal link, then press Paste link. It is stored encrypted on this PC.";
+    let paste = ("Paste link", Btn::Tinted(AMBER), UiAction::CalendarPaste);
+    let linked = vec![("Remove", Btn::Secondary, UiAction::CalendarRemove), ("Read now", Btn::Secondary, UiAction::CalendarRefresh)];
+    let (status, col, hint, buttons) = match data.live.calendar {
+        LinkStatus::Off if !data.live.calendar_note.is_empty() => (data.live.calendar_note.to_string(), ROSE, Some(HOW), vec![paste]),
+        LinkStatus::Off if data.live.day.known => ("Read from calendar.ics".into(), EMERALD, Some(HOW), vec![paste]),
+        LinkStatus::Off => ("Not connected".into(), TEXT_MUTED, Some(HOW), vec![paste]),
+        LinkStatus::Loading => ("Reading…".into(), AMBER, None, linked),
+        LinkStatus::Ok(at) => (format!("Connected, read at {}", crate::util::past_label(at)), EMERALD, Some("Read again every 15 minutes, straight from your calendar's own server."), linked),
+        LinkStatus::Failed(why) => (why.to_string(), ROSE, None, linked),
+    };
+    integration_card(
+        d2d,
+        hits,
+        Rect::new(b.x, b.y, b.w, 118.0),
+        AMBER,
+        "Calendar",
+        &status,
+        col,
+        NOTE,
+        hint,
+        |d, x, y, c| draw_icon_today(d, x, y, 9.0, c),
+        &buttons,
+    );
+    b.y + 118.0 + 14.0
+}
+
 pub(super) fn settings_integrations(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     if let Some(p) = &data.live.agents.preview {
         return settings_agent_preview(d2d, p, b, hits);
@@ -1366,6 +1420,7 @@ pub(super) fn settings_integrations(d2d: &D2dRenderer, cfg: &AppConfig, data: &S
     use crate::modules::discord::RpcStatus;
     use crate::modules::spotify::SpStatus;
     let card_h = 118.0;
+    let b = Rect { y: settings_calendar(d2d, data, b, hits), ..b };
 
     // Spotify
     let short = |e: &str| -> String { e.chars().take(40).collect() };

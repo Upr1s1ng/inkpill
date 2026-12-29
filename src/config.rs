@@ -152,11 +152,13 @@ pub enum Flag {
     HideLine,
     /// A thin click-through line over fullscreen games.
     GameBar,
+    /// The shelf offers to put files on a page for the phone. Opens a port while it is used.
+    SendToPhone,
 }
 
 impl Flag {
     /// (flag, config key, default)
-    pub const ALL: [(Flag, &'static str, bool); 12] = [
+    pub const ALL: [(Flag, &'static str, bool); 13] = [
         (Flag::MirrorToasts, "mirror_toasts", false),
         (Flag::UiSounds, "ui_sounds", false),
         (Flag::LiveSpectrum, "live_spectrum", false),
@@ -169,6 +171,7 @@ impl Flag {
         (Flag::MediaKeys, "media_keys", false),
         (Flag::HideLine, "hide_line", false),
         (Flag::GameBar, "game_bar", false),
+        (Flag::SendToPhone, "send_to_phone", false),
     ];
 }
 
@@ -254,8 +257,8 @@ impl Default for AppConfig {
             lyric_offset_ms: 900,
             hidden_tabs: 0,
             tab_order: (0..TAB_COUNT as u8).collect(),
-            // The system card is opt-in; weather only shows once a city is set.
-            home_hidden: 1 << 8,
+            // The system and calendar cards are opt-in; weather only shows once a city is set.
+            home_hidden: 1 << 8 | HOME_CALENDAR,
             download_alerts: true,
             device_alerts: true,
             quiet_hours: false,
@@ -272,7 +275,7 @@ impl Default for AppConfig {
             picks: [0; Pick::ALL.len()],
             accent_custom: 0x84_76_FF,
             weather_city: String::new(),
-            home_order: (0..HOME_CARDS.len() as u8).collect(),
+            home_order: vec![0, 5, 1, 2, 3, 4],
         }
     }
 }
@@ -359,7 +362,7 @@ impl AppConfig {
                 self.exclude_from_capture = d.exclude_from_capture;
                 self.hotkey_mods = d.hotkey_mods;
                 self.hotkeys = d.hotkeys;
-                &[Flag::MediaKeys]
+                &[Flag::MediaKeys, Flag::SendToPhone]
             }
             1 => {
                 self.slots = d.slots;
@@ -547,6 +550,13 @@ impl AppConfig {
             .and_then(|s| parse_order(s, HOME_CARDS.len()))
         {
             cfg.home_order = v;
+        } else if map.contains_key("home_hidden") {
+            // Saved before v0.1.87, which added the calendar card.
+            cfg.home_hidden |= HOME_CALENDAR;
+            if let Some(mut v) = map.get("home_order").and_then(JsonVal::as_str).and_then(|s| parse_order(s, 5)) {
+                v.insert(1, 5);
+                cfg.home_order = v;
+            }
         }
         if let Some(b) = map.get("download_alerts").and_then(JsonVal::as_bool) {
             cfg.download_alerts = b;
@@ -767,12 +777,14 @@ impl AppConfig {
 }
 
 /// Elements of the Home tab that can be switched off (bit = index into `AppConfig::home_hidden`).
-pub const HOME_ITEMS: [&str; 9] = [
-    "Clock", "Week", "Tasks", "Water", "Focus", "Launch", "Player", "Weather", "System",
+pub const HOME_ITEMS: [&str; 10] = [
+    "Clock", "Week", "Tasks", "Water", "Focus", "Launch", "Player", "Weather", "System", "Calendar",
 ];
+/// Bit of the calendar card; it appears once a calendar is connected.
+pub const HOME_CALENDAR: u16 = 1 << 9;
 
 /// Cards in the right half of Home, in their default order (see `AppConfig::home_order`).
-pub const HOME_CARDS: [&str; 5] = ["Week", "Rings", "Weather", "System", "Launch"];
+pub const HOME_CARDS: [&str; 6] = ["Week", "Rings", "Weather", "System", "Launch", "Calendar"];
 
 #[cfg(test)]
 mod tests {
@@ -837,14 +849,17 @@ mod tests {
     fn flags_and_picks_load_and_clamp() {
         let c = AppConfig::load_from(&tmp(
             "flags",
-            r#"{"mirror_toasts":true,"music_glow":false,"font":99,"home_order":"4,3,2,1,0","accent_custom":16711680}"#,
+            r#"{"mirror_toasts":true,"music_glow":false,"font":99,"home_order":"4,3,2,1,0","home_hidden":0,"accent_custom":16711680}"#,
         ));
         assert!(c.on(Flag::MirrorToasts) && !c.on(Flag::Glow) && c.on(Flag::CallTimer));
         assert_eq!(c.pick(Pick::Font), 3);
-        assert_eq!(c.home_order, [4, 3, 2, 1, 0]);
+        // The calendar card joins an older order, switched off.
+        assert_eq!((c.home_order.as_slice(), c.home_hidden), (&[4u8, 5, 3, 2, 1, 0][..], HOME_CALENDAR));
         assert_eq!(c.accent_custom, 0xFF0000);
         let d = AppConfig::load_from(&tmp("flags2", r#"{"home_order":"0,0,1,2,3"}"#));
-        assert_eq!(d.home_order, [0, 1, 2, 3, 4]);
+        assert_eq!(d.home_order, AppConfig::default().home_order);
+        let e = AppConfig::load_from(&tmp("flags3", r#"{"home_order":"5,4,3,2,1,0","home_hidden":0}"#));
+        assert_eq!((e.home_order[0], e.home_hidden), (5, 0));
     }
 
     #[test]

@@ -62,10 +62,11 @@ dependencies = [
 
 [[package]]
 name = "inkpill"
-version = "0.1.86"
+version = "0.1.87"
 dependencies = [
  "embed-resource",
  "windows",
+ "windows-collections",
  "windows-core",
  "windows-numerics",
 ]

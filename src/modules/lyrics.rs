@@ -15,7 +15,7 @@ use crate::config::app_data_dir;
 use crate::json_mini::{self, JsonVal};
 
 /// Hard cap on any HTTP response body we buffer (a hostile or broken server can't balloon memory).
-const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default)]
 pub struct LrcLine {
@@ -312,6 +312,11 @@ pub(crate) fn winhttp_bytes(host: &str, path_and_query: &str) -> Option<Vec<u8>>
         Ok((200, b)) if !b.is_empty() => Some(b),
         _ => None,
     }
+}
+
+/// GET returning the status and raw bytes.
+pub(crate) fn winhttp_status(host: &str, path_and_query: &str) -> Result<(u32, Vec<u8>), String> {
+    winhttp_raw(host, path_and_query, "GET", None, None)
 }
 
 /// One session for the whole run, so connections are reused instead of opened for every request.

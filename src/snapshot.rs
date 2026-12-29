@@ -289,6 +289,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             ("cmd_stopwatch", "sw"),
             ("cmd_hints", "s"),
             ("cmd_focused", ""),
+            ("cmd_find", "not"),
         ]
         .iter()
         .find(|(n, _)| name.contains(n))
@@ -346,6 +347,40 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             live.download = Some(a);
         }
         live.agents = agents_of(name, &d2d);
+        if name.contains("cmd_find") {
+            use crate::modules::finder::{App, FileHit, SettingRow, Sources};
+            let apps: Vec<App> = ["Notepad", "Notes", "Calculator"].iter().map(|n| App { name: n.to_string(), id: n.to_string() }).collect();
+            let rows = [SettingRow { page: 3, page_name: "Alerts", title: "Windows notifications".into(), desc: String::new(), y: 0 }];
+            let src = Sources { apps: &apps, windows: &[(1, "Release notes - Firefox".into())], settings: &rows, clips: vec!["Notes for Friday: bring the projector"] };
+            live.finder.search(cmd_text.unwrap_or(""), &src);
+            let file = |p: &str, folder| FileHit { path: p.into(), folder };
+            live.finder.files(cmd_text.unwrap_or(""), vec![file("C:\\Users\\Alex\\Documents\\Work\\2026\\Design review\\Meeting notes.docx", false), file("C:\\Users\\Alex\\Notes", true)], &src);
+            live.finder.sel = 2;
+        } else if let Some(t) = cmd_text {
+            live.finder.search(t, &Default::default());
+        }
+        live.day = sample_day(name);
+        live.calendar = match name {
+            "settings_window_p6_failed" => crate::modules::agenda::LinkStatus::Failed("Your calendar's server refused the link"),
+            "settings_window_p6" => crate::modules::agenda::LinkStatus::Ok(crate::util::unix_now()),
+            _ => Default::default(),
+        };
+        if name.contains("_meeting") && !name.starts_with("peek") {
+            let mut a = Activity::new(ActivityKind::Meeting, "Design review".into());
+            (a.detail, a.frac) = ("in 7 min".into(), Some(0.7));
+            live.meeting = Some((7, a));
+        }
+        if name.starts_with("tab_shelf_menu") {
+            live.shelf_menu = Some(if name.ends_with("pic") { "C:\\b.png" } else { "C:\\a.pdf" }.into());
+            live.shelf_note = if name.ends_with("pic") { "Saved beside the original" } else { "" };
+        }
+        if name.starts_with("tab_shelf_phone") {
+            let (opened, sent) = (name.ends_with("open"), 0);
+            live.phone = Some(crate::modules::phone::View { url: "http://192.168.1.23:50123/abcdefghijkmnpqrstuvwxyz23/".into(), files: 2, sent, opened, left: Duration::from_secs(571) });
+        }
+        if name == "tab_shelf_to_phone" {
+            live.shelf_note = "Windows calls this network public.\nAt home? Set it to private in Windows";
+        }
         if name.contains("_event") || name.contains("slots") {
             live.next_event = Some(("Design review with the whole team".into(), "in 25 min".into()));
         }
@@ -389,7 +424,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             search_text: cmd_text.unwrap_or(""),
             task_input: "",
             app_input: "",
-            focused_input: cmd_text.map(|_| 0),
+            clip_find: if name.contains("_clipfind") { "image" } else { "" },
+            focused_input: if name.contains("_clipfind") { Some(3) } else { cmd_text.map(|_| 0) },
             task_filter: TaskFilter::Today,
             tasks: &tasks,
             open_tasks: 2,
@@ -539,7 +575,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_device", PeekKind::AudioDevice(true), "Headphones", "AirPods Pro"),
         ("peek_image", PeekKind::Image, "Image copied", "1920 × 1080 · Save to keep it on the shelf"),
         ("peek_download", PeekKind::Download, "Download complete", "Inkpill_x64.msix"),
-        ("peek_meeting", PeekKind::Meeting { start: 0, link: true }, "Design review", "in 5 min · type join"),
+        ("peek_meeting", PeekKind::Meeting { start: 0, join: 1 }, "Design review", "in 5 min"),
         ("peek_away", PeekKind::Message, "3 while you were away", "1 meeting, 2 notifications"),
         ("peek_timer", PeekKind::Timer, "Focus session done", "Nice work — take a short break"),
         ("peek_usb_in", PeekKind::Usb(true), "USB device connected", "USB GAMING MOUSE"),
@@ -587,6 +623,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("edge_job", 232.0, &none),
         ("edge_fetching", 390.0, &none),
         ("edge_music_job", 300.0, &media),
+        ("edge_meeting", 250.0, &none),
+        ("edge_music_meeting", 300.0, &media),
         ("edge_hover", 300.0, &media),
         ("edge_scrub", 300.0, &media),
     ] {
@@ -607,8 +645,19 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.expand(ExpandedTab::Today, &c2);
         settle(&mut sm);
         render("home_everything_nav", &sm, &c2, &media, &stopped, false);
-        c2.home_order = vec![3, 2, 0, 1, 4];
-        c2.home_hidden = 0b1_1110;
+        c2.home_order = vec![3, 2, 0, 1, 4, 5];
+        c2.home_hidden = 0b10_0001_1110;
+        sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
+        sm.expand(ExpandedTab::Today, &c2);
+        settle(&mut sm);
+        c2.home_hidden = !(1 << 6 | crate::config::HOME_CALENDAR | 1) & 0x3FF;
+        for n in ["home_day", "home_day_empty", "home_day_unset"] {
+            sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
+            sm.expand(ExpandedTab::Today, &c2);
+            settle(&mut sm);
+            render(n, &sm, &c2, &media, &stopped, false);
+        }
+        c2.home_hidden = 0b10_0001_1110;
         sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &c2);
         settle(&mut sm);
@@ -656,6 +705,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         }
         render("settings_window_p3_nav", &sm, &cfg, &media, &stopped, true);
         render("settings_window_p0_keys", &sm, &cfg, &media, &stopped, true);
+        render("settings_window_p6_failed", &sm, &cfg, &media, &stopped, true);
         render("settings_window_find", &sm, &cfg, &media, &stopped, true);
     }
 
@@ -778,7 +828,14 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Shelf, true, true, false);
         sm.expand(ExpandedTab::Shelf, &cfg);
         settle(&mut sm);
-        render("tab_shelf_drag", &sm, &cfg, &media, &stopped, true);
+        for n in ["tab_shelf_drag", "tab_shelf_menu", "tab_shelf_menu_pic", "tab_shelf_clipfind"] {
+            render(n, &sm, &cfg, &media, &stopped, true);
+        }
+        let mut c2 = cfg.clone();
+        c2.set_flag(Flag::SendToPhone, true);
+        for n in ["tab_shelf_to_phone", "tab_shelf_menu_to_phone_pic", "tab_shelf_phone", "tab_shelf_phone_open"] {
+            render(n, &sm, &c2, &media, &stopped, true);
+        }
     }
 
     // Home with the right column mostly switched off.
@@ -805,7 +862,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
 
     // Command bar: each query typed into the Home search box.
-    for name in ["cmd_calc", "cmd_convert", "cmd_timer", "cmd_open", "cmd_stopwatch", "cmd_hints", "cmd_focused"] {
+    for name in ["cmd_calc", "cmd_convert", "cmd_timer", "cmd_open", "cmd_stopwatch", "cmd_hints", "cmd_focused", "cmd_find"] {
         let mut sm = IslandStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &cfg);
@@ -869,4 +926,18 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
     crate::ui::shell::drop_pictures();
     Ok(())
+}
+
+fn sample_day(name: &str) -> crate::modules::agenda::Day {
+    use crate::modules::agenda::{Day, DayEvent};
+    let e = |time: &str, title: &str, join, now| DayEvent { time: time.into(), title: title.into(), join, now };
+    Day {
+        known: !name.ends_with("_unset") && !name.contains("_p6_connect"),
+        rows: if name.ends_with("_empty") {
+            Vec::new()
+        } else {
+            vec![e("10:30", "Design review with the whole team", 1, true), e("14:00", "Dentist", 0, false), e("16:00", "One to one", 2, false)]
+        },
+        later: Some(("Tomorrow 09:00".into(), "Planning".into())),
+    }
 }

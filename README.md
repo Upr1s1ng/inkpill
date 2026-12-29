@@ -47,8 +47,11 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 - **Quick controls:** Wi-Fi, Bluetooth, microphone mute, dark mode, keep the PC awake for a while (a cup on the island shows it), and which speakers and microphone Windows uses.
 - **Live activities:** call timer for meeting apps, browser downloads, and progress sent by your own scripts. Alerts queue up; swipe up or right-click to dismiss. Meetings, notifications, downloads and low battery that arrive while the island is open or hidden are kept and shown together afterwards. Windows' *Do not disturb* is respected.
 - **Keyboard and Narrator:** Tab, arrows, Enter and Esc work in the open island and in Settings; Narrator reads alerts.
+- **Search:** installed apps, files, open windows, copied text, settings and commands in one list. Arrow keys choose, `Enter` opens, `Ctrl+Enter` shows a file in its folder.
+- **Calendar (opt-in):** copy your calendar's private iCal link and press *Paste link* in **Settings > Integrations**. Today's events on Home, a countdown on the closed island, and a *Join* button on the alert.
 - **Tabs:** Home (weather and system cards, in the order you pick; search, now playing, week strip, gauges, quick launch), Music, Tasks (natural times like `Gym 7pm`), Focus (Pomodoro, timer, stopwatch with laps), Water, Shelf & Clipboard (drag files in and out), Controls, Settings.
-- **Shelf & clipboard:** picture previews, missing files marked, pinned clipboard entries that survive a restart, copied pictures.
+- **Clipboard history:** click an entry to paste it into the window you were in, search it, drag text out, pin what should survive a restart, and list programs that are never recorded.
+- **Shelf:** zip files, share them, resize or convert pictures, copy the text in a picture. The original is never changed. With *Send to phone* on (off by default), scan a code to get the files on your phone over your own Wi-Fi ([how it is protected](docs/SEND_TO_PHONE.md)).
 - **Light on memory:** about 35 MB at rest and 40 to 60 MB while open (private memory of v0.1.82 on Windows 11, one 1080p screen at 100%, a song playing). The island is drawn by the processor, which keeps about 100 MB of graphics driver out of memory. **Appearance > Drawing** switches to the graphics card, which uses less processor time while the island is open.
 - **Gaming-safe:** hides over fullscreen apps, never steals focus, clicks outside the island pass through. Optional exclusion from screen capture (OBS, Zoom, Teams).
 
@@ -67,7 +70,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 | `upper/lower/title/slug text`, `count text`, `urlenc/urldec text` | text tools |
 | `epoch 1700000000`, `date +30d`, `days until 2027-01-01` | timestamps and date maths |
 | `win chrome` | window switcher: Enter brings the matching window to the front |
-| `next` / `agenda`, `join` | next event from `%LOCALAPPDATA%\Inkpill\calendar.ics` (or a path in `calendar_path.txt`); `join` opens its Teams/Zoom/Meet link; a peek appears 5 min before. Time zones, repeating events (daily to yearly), skipped dates and all-day events are understood |
+| `next` / `agenda`, `join` | next event from the calendar you connected, or from `%LOCALAPPDATA%\Inkpill\calendar.ics` (or a path in `calendar_path.txt`); `join` opens its Teams/Zoom/Meet link; a peek appears 5 min before. Time zones, repeating events (daily to yearly), skipped dates and all-day events are understood |
 | `weather colombo` | current weather for the city you type (Open-Meteo; only the city name is sent) |
 | `set accent #ff8800`, `set city colombo` | custom accent colour, city for the Home weather card (`set city off` removes it) |
 | `open notepad`, `open github.com` | launches a pinned app, alias, site or path |
@@ -238,6 +241,8 @@ Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widge
 | Switch tabs | Scroll over the tab bar |
 | Play / pause | Middle-click the island |
 | Mute the microphone | `Ctrl+Alt+U`, with *Settings > General > Extra shortcuts* on |
+| Clipboard history | Click pastes an entry, `Shift`+click only copies it, drag takes it out |
+| Search results | Arrow keys and `Enter`; `Ctrl+Enter` shows a file in its folder |
 | Shelf | Drag files over the island; drag them back out |
 | Menu | Right-click the island or tray icon |
 
@@ -271,11 +276,13 @@ Inkpill has no telemetry and no account. It makes these requests, only when the 
 | Update check | `api.github.com`, `github.com` | nothing but the request itself (latest release of this repo) |
 | Currency conversion | `api.frankfurter.dev` | the currency codes you typed |
 | Weather (`weather <city>`, or the Home weather card once you set a city) | `open-meteo.com` | the city you typed |
+| Calendar (off until you paste a link) | the server in your own calendar link | the request for that link, every 15 minutes |
+| Send to phone (off by default) | none: a page on this PC, for one phone in your own network | the files you chose, not encrypted, for at most ten minutes |
 | Discord control | `discord.com` (token exchange), local pipe | your own app's client id/secret |
 | AI agents (off by default) | local pipe, this Windows account only | the step, folder and request of your own agent; nothing leaves the PC |
 | Spotify volume | `accounts.spotify.com`, `api.spotify.com` | your own app's client id, PKCE tokens |
 
-Clipboard history skips password managers, files on the shelf are links (never copied), and the island can be hidden from screen capture.
+File search asks the index Windows keeps on this PC, and text in pictures is read by Windows itself. Clipboard history skips password managers and the programs you list, files on the shelf are links (never copied), and the island can be hidden from screen capture.
 
 ## Code signing policy
 

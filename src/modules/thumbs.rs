@@ -77,7 +77,7 @@ unsafe fn load(path: &str) -> Option<CoverImg> {
     img
 }
 
-unsafe fn pixels(bmp: HBITMAP) -> Option<CoverImg> {
+pub(crate) unsafe fn pixels(bmp: HBITMAP) -> Option<CoverImg> {
     let mut b = BITMAP::default();
     if GetObjectW(HGDIOBJ(bmp.0), std::mem::size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as *mut _)) == 0 {
         return None;

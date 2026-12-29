@@ -2,12 +2,73 @@
 
 use super::*;
 
-pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+/// What can be done with one file, in place of the list.
+fn draw_file_menu(d2d: &D2dRenderer, data: &ShellData<'_>, card: Rect, i: usize, phone: bool, hits: &mut UiHitMap) {
+    let it = &data.shelf[i];
+    let back = Rect::new(card.x + 8.0, card.y + 6.0, 26.0, 26.0);
+    let col = if hits.hovered(back) { TEXT_PRIMARY } else { TEXT_SECONDARY };
+    d2d.draw_line(back.cx() + 2.5, back.cy() - 5.0, back.cx() - 2.5, back.cy(), col, 1.8);
+    d2d.draw_line(back.cx() - 2.5, back.cy(), back.cx() + 2.5, back.cy() + 5.0, col, 1.8);
+    hits.push(back, UiAction::ShelfBack);
+    let name = fit_text(d2d, &it.name, &d2d.font_semibold, card.w - 54.0);
+    d2d.draw_as_is(&name, card.x + 38.0, card.y + 8.0, card.w - 50.0, 22.0, TEXT_PRIMARY, &d2d.font_semibold, 0);
+    let (gap, h) = (6.0, 30.0);
+    let w = (card.w - 24.0 - gap) * 0.5;
+    let mut end = card.y + 40.0;
+    for (n, (label, act)) in crate::modules::file_actions::offered(&it.path, it.size_label == "Folder").into_iter().enumerate() {
+        let r = Rect::new(card.x + 12.0 + (n % 2) as f32 * (w + gap), card.y + 40.0 + (n / 2) as f32 * (h + gap), w, h);
+        button(d2d, hits, r, label, Btn::Secondary, UiAction::ShelfDo(act));
+        end = r.y + r.h;
+    }
+    if phone && it.size_label != "Folder" {
+        let r = Rect::new(card.x + 12.0, end + gap, card.w - 24.0, h);
+        button(d2d, hits, r, "Send to phone", Btn::Tinted(SKY), UiAction::PhoneStart);
+        end = r.y + r.h;
+    }
+    let note = if data.live.shelf_busy { "Working…" } else { data.live.shelf_note };
+    d2d.draw_text(note, card.x + 12.0, end + 6.0, card.w - 24.0, 18.0, TEXT_MUTED, &d2d.font_tiny, 1);
+}
+
+/// The code to scan, how long it lasts, and a way to end it.
+fn draw_phone(d2d: &D2dRenderer, v: &crate::modules::phone::View, card: Rect, hits: &mut UiHitMap) {
+    let secs = v.left.as_secs();
+    d2d.draw_text("Scan with your phone", card.x + 14.0, card.y + 8.0, card.w - 90.0, 20.0, TEXT_PRIMARY, &d2d.font_bold, 0);
+    button(d2d, hits, Rect::new(card.x + card.w - 66.0, card.y + 8.0, 54.0, 22.0), "Stop", Btn::Secondary, UiAction::PhoneStop);
+    let side = (card.h - 38.0 - 44.0).min(card.w - 28.0);
+    let (x, y) = (card.cx() - side * 0.5, card.y + 38.0);
+    // A picture, so that the light theme does not turn dark and light around.
+    if let Some(b) = small_picture(d2d, &v.url, || crate::modules::qr::picture(&v.url).map(std::sync::Arc::new)) {
+        d2d.draw_bitmap_rounded(&b, x, y, side, side, 10.0, 1.0);
+    }
+    let what = match (v.opened, v.sent) {
+        (_, n) if n > 0 => format!("{} {n} / {}", crate::i18n::tr("Sent"), v.files),
+        (true, _) => crate::i18n::tr("Open on your phone").to_string(),
+        _ => crate::i18n::tr("Same Wi-Fi only. The first phone to open it gets it").to_string(),
+    };
+    d2d.draw_as_is(&what, card.x + 10.0, y + side + 5.0, card.w - 20.0, 16.0, if v.opened { EMERALD } else { TEXT_SECONDARY }, &d2d.font_tiny, 1);
+    let left = format!("{} {}:{:02}", crate::i18n::tr("Ends in"), secs / 60, secs % 60);
+    d2d.draw_as_is(&left, card.x + 10.0, y + side + 20.0, card.w - 20.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 1);
+}
+
+pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let gap = 10.0;
     let left = Rect::new(b.x, b.y, (b.w - gap) * 0.5, b.h);
     let right = Rect::new(left.x + left.w + gap, b.y, left.w, b.h);
 
     card(d2d, left);
+    let menu = data.live.shelf_menu.as_ref().and_then(|p| data.shelf.iter().position(|i| i.path == *p));
+    let phone = cfg.on(Flag::SendToPhone);
+    if let (Some(v), false) = (&data.live.phone, data.drag_active) {
+        draw_phone(d2d, v, left, hits);
+    } else if let (Some(i), false) = (menu, data.drag_active) {
+        draw_file_menu(d2d, data, left, i, phone, hits);
+    } else {
+        draw_files(d2d, data, left, phone, hits);
+    }
+    draw_clips(d2d, data, right, hits);
+}
+
+fn draw_files(d2d: &D2dRenderer, data: &ShellData<'_>, left: Rect, phone: bool, hits: &mut UiHitMap) {
     d2d.draw_text(
         "Files",
         left.x + 14.0,
@@ -27,8 +88,19 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
             Btn::Secondary,
             UiAction::ClearShelf,
         );
+        if phone {
+            let x = left.x + left.w - if data.shelf.len() > 1 { 214.0 } else { 140.0 };
+            button(d2d, hits, Rect::new(x, left.y + 8.0, 68.0, 22.0), "To phone", Btn::Secondary, UiAction::PhoneStart);
+        }
+        if data.shelf.len() > 1 {
+            let label = if data.live.shelf_busy { "Working…" } else { "Zip all" };
+            button(d2d, hits, Rect::new(left.x + left.w - 140.0, left.y + 8.0, 68.0, 22.0), label, Btn::Secondary, UiAction::ShelfZipAll);
+        }
     }
-    let lr = Rect::new(left.x + 8.0, left.y + 38.0, left.w - 16.0, left.h - 46.0);
+    let note = if data.shelf.is_empty() { "" } else { data.live.shelf_note };
+    let note_h = if note.contains('\n') { 32.0 } else if note.is_empty() { 0.0 } else { 18.0 };
+    d2d.draw_text(note, left.x + 12.0, left.y + left.h - note_h - 6.0, left.w - 24.0, note_h, TEXT_SECONDARY, &d2d.font_tiny, 1);
+    let lr = Rect::new(left.x + 8.0, left.y + 38.0, left.w - 16.0, left.h - 46.0 - note_h);
     if data.shelf.is_empty() || data.drag_active {
         // Drop zone (lit up while files are being dragged over the island)
         let dz = Rect::new(lr.x + 4.0, lr.y, lr.w - 8.0, lr.h - 4.0);
@@ -122,13 +194,20 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                 &it.name,
                 r.x + 44.0,
                 r.y,
-                r.w - 44.0 - 60.0,
+                r.w - 44.0 - if hov { 82.0 } else { 60.0 },
                 r.h,
                 if info.missing { TEXT_MUTED } else { TEXT_PRIMARY },
                 &d2d.font_small,
                 0,
             );
             if hov {
+                if !info.missing {
+                    let more = Rect::new(r.x + r.w - 78.0, r.y + 2.0, 24.0, r.h - 4.0);
+                    let col = if hits.hovered(more) { TEXT_PRIMARY } else { TEXT_MUTED };
+                    for k in -1..=1 {
+                        d2d.fill_circle(more.cx() + k as f32 * 5.0, more.cy(), 1.6, col);
+                    }
+                }
                 let reveal = Rect::new(r.x + r.w - 52.0, r.y + 2.0, 24.0, r.h - 4.0);
                 draw_icon_shelf_folder(
                     d2d,
@@ -150,6 +229,9 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
                     if hits.hovered(rm) { ROSE } else { TEXT_MUTED },
                 );
                 hits.push(r, UiAction::OpenShelfItem(i));
+                if !info.missing {
+                    hits.push(Rect::new(r.x + r.w - 78.0, r.y + 2.0, 24.0, r.h - 4.0), UiAction::ShelfMenu(i));
+                }
                 hits.push(reveal, UiAction::RevealShelfItem(i));
                 hits.push(rm, UiAction::RemoveShelfItem(i));
             } else {
@@ -181,12 +263,15 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
         }
     }
 
+}
+
+fn draw_clips(d2d: &D2dRenderer, data: &ShellData<'_>, right: Rect, hits: &mut UiHitMap) {
     card(d2d, right);
     d2d.draw_text(
         "Clipboard",
         right.x + 14.0,
         right.y + 8.0,
-        100.0,
+        74.0,
         20.0,
         TEXT_PRIMARY,
         &d2d.font_bold,
@@ -201,6 +286,8 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
             Btn::Secondary,
             UiAction::ClearClips,
         );
+        let find = Rect::new(right.x + 90.0, right.y + 6.0, right.w - 90.0 - 74.0, 26.0);
+        text_input(d2d, hits, find, data.clip_find, "Search", data.focused_input == Some(3), 3, 14.0);
     }
     let cr = Rect::new(
         right.x + 8.0,
@@ -220,7 +307,7 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
             1,
         );
         d2d.draw_text(
-            "Click an entry to copy it again",
+            "Click pastes one, Shift+click only copies it",
             cr.x,
             cr.y + 48.0,
             cr.w,
@@ -234,10 +321,15 @@ pub(super) fn draw_shelf_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
     let row_h = 32.0;
     let rows = (cr.h / row_h).floor().max(1.0) as usize;
     hits.scroll_area = Some(cr);
-    hits.scroll_max = data.clips.len().saturating_sub(rows);
+    let found: Vec<_> = data.clips.iter().enumerate().filter(|(_, c)| c.matches(data.clip_find)).collect();
+    if found.is_empty() {
+        d2d.draw_text("Nothing copied matches", cr.x, cr.y + 30.0, cr.w, 18.0, TEXT_MUTED, &d2d.font_small, 1);
+        return;
+    }
+    hits.scroll_max = found.len().saturating_sub(rows);
     let start = data.scroll.min(hits.scroll_max);
-    for (i, c) in data.clips.iter().enumerate().skip(start).take(rows) {
-        let r = Rect::new(cr.x, cr.y + (i - start) as f32 * row_h, cr.w, row_h - 4.0);
+    for (row, (i, c)) in found.into_iter().skip(start).take(rows).enumerate() {
+        let r = Rect::new(cr.x, cr.y + row as f32 * row_h, cr.w, row_h - 4.0);
         let hov = hits.hovered(r);
         d2d.fill_round_rect(
             r.x,

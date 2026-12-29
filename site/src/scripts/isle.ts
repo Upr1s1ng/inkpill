@@ -128,10 +128,10 @@ export class Isle extends EventTarget {
     const KEYS: Record<string, number> = { ArrowDown: 0, ArrowUp: 1, ArrowRight: 2, ArrowLeft: 3, Enter: 4, ' ': 4, Escape: 5 };
     touch.addEventListener('keydown', (e) => {
       const typing = e.target === input, k = KEYS[e.key];
-      if (k === undefined || e.ctrlKey || e.altKey || e.metaKey || (typing && e.key !== 'Enter' && e.key !== 'Escape')) return;
+      if (k === undefined || e.ctrlKey || e.altKey || e.metaKey || (typing && !['Enter', 'Escape', 'ArrowUp', 'ArrowDown'].includes(e.key))) return;
       e.preventDefault();
       x.key(i, k);
-      if (typing) input.value = '';
+      if (typing) input.value = x.flags(i) & 2 ? this.read(x.typed(i)) : '';
       this.wake(true);
       if (!typing) this.say.textContent = this.read(x.label(i));
       this.dispatchEvent(new Event('use'));

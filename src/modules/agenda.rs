@@ -1,8 +1,8 @@
-//! Calendar agenda from a plain `.ics` file (no account, nothing leaves the machine).
+//! Calendar agenda from a private iCal link (see `calendar_link`), a plain `.ics` file, or both.
 //!
-//! Put an export (Outlook, Google, Apple...) at `%LOCALAPPDATA%\Inkpill\calendar.ics`, or write
-//! another path into `%LOCALAPPDATA%\Inkpill\calendar_path.txt`. Command bar: `next` / `agenda`
-//! shows the next event with a countdown, `join` opens its meeting link.
+//! The file is an export (Outlook, Google, Apple...) at `%LOCALAPPDATA%\Inkpill\calendar.ics`, or
+//! at the path written in `%LOCALAPPDATA%\Inkpill\calendar_path.txt`. Command bar: `next` /
+//! `agenda` shows the next event with a countdown, `join` opens its meeting link.
 //!
 //! Repeating events are expanded in their own time zone, then moved to local time, so they stay
 //! right across daylight-saving changes. A rule this file can't follow (hourly, by week number)
@@ -27,6 +27,63 @@ pub struct Event {
     pub title: String,
     pub link: Option<String>,
     pub all_day: bool,
+}
+
+impl Event {
+    /// Names this event in a click, so that one can't open another event's link.
+    pub fn id(&self) -> u64 {
+        let bytes = self.start.to_le_bytes();
+        bytes
+            .iter()
+            .chain(self.title.as_bytes())
+            .fold(0xcbf2_9ce4_8422_2325, |h, b| {
+                (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3)
+            })
+            | 1
+    }
+
+    /// `id()`, or 0 when there is nothing to join.
+    pub fn join(&self) -> u64 {
+        if self.link.is_some() {
+            self.id()
+        } else {
+            0
+        }
+    }
+}
+
+/// How the linked calendar is doing, for its card in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum LinkStatus {
+    #[default]
+    Off,
+    Loading,
+    /// Read at this time (unix seconds).
+    Ok(u64),
+    /// Didn't work; the events of the last good read stay.
+    Failed(&'static str),
+}
+
+/// One row of the Home card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DayEvent {
+    /// "09:30", or "" for a whole day.
+    pub time: String,
+    pub title: String,
+    /// `Event::join`
+    pub join: u64,
+    /// Under way, or about to start.
+    pub now: bool,
+}
+
+/// What is left of today, for the Home card.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Day {
+    /// There is a calendar at all.
+    pub known: bool,
+    pub rows: Vec<DayEvent>,
+    /// The first event after today: when and what.
+    pub later: Option<(String, String)>,
 }
 
 fn unfold(raw: &str) -> Vec<String> {
@@ -78,10 +135,25 @@ fn find_link(text: &str) -> Option<String> {
         "teams.live.com",
         "webex.com",
     ];
-    let text = text.replace("\\n", " ").replace("\\,", ",");
-    text.split_whitespace()
-        .find(|w| w.starts_with("https://") && HOSTS.iter().any(|h| w.contains(h)))
-        .map(|w| w.trim_end_matches(['>', ')', '"']).to_string())
+    let text = text
+        .replace("\\n", " ")
+        .replace("\\,", ",")
+        .replace("&amp;", "&");
+    let ends = |c: char| c.is_whitespace() || c.is_control() || "<>\"'()[]".contains(c);
+    text.match_indices("https://").find_map(|(at, _)| {
+        let url = text[at..].split(ends).next()?;
+        let host = url[8..]
+            .split(['/', '?', '#', '\\'])
+            .next()?
+            .to_ascii_lowercase();
+        // The host itself or one of its own names; "zoom.us.example.com" is somebody else.
+        let known = HOSTS.iter().any(|h| {
+            host.strip_suffix(h).is_some_and(|sub| {
+                sub.is_empty() || (sub.ends_with('.') && !sub.contains(['@', ':']))
+            })
+        });
+        known.then(|| url.trim_end_matches(['.', ',', ';']).to_string())
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -547,11 +619,43 @@ fn ics_path() -> std::path::PathBuf {
     dir.join("calendar.ics")
 }
 
+type Merged = [Arc<Vec<Event>>; 3];
+
+/// Events of the file and the link together, sorted; None without a calendar.
 fn events() -> Option<Arc<Vec<Event>>> {
-    events_of(
+    static BOTH: Mutex<Option<Merged>> = Mutex::new(None);
+    let file = events_of(
         ics_path(),
         &mut CACHE.lock().unwrap_or_else(|e| e.into_inner()),
-    )
+    );
+    let (a, b) = match (file, crate::modules::calendar_link::events()) {
+        (Some(a), Some(b)) => (a, b),
+        (a, b) => return a.or(b),
+    };
+    let mut kept = BOTH.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some([x, y, both]) = kept.as_ref() {
+        if Arc::ptr_eq(x, &a) && Arc::ptr_eq(y, &b) {
+            return Some(both.clone());
+        }
+    }
+    let both = Arc::new(merge(&a, &b));
+    *kept = Some([a, b, both.clone()]);
+    Some(both)
+}
+
+fn merge(a: &[Event], b: &[Event]) -> Vec<Event> {
+    let mut all = [a, b].concat();
+    all.sort_by(|x, y| (x.start, &x.title).cmp(&(y.start, &y.title)));
+    all.dedup_by(|x, y| x.start == y.start && x.title == y.title);
+    all
+}
+
+/// The events of a calendar that still matter.
+pub fn upcoming(raw: &str, zone: Zone, now: i64) -> Vec<Event> {
+    let mut ev = parse_ics_at(raw, zone, now);
+    ev.retain(|e| e.start > now - 2 * DAY);
+    ev.shrink_to_fit();
+    ev
 }
 
 /// Upcoming events of the calendar at `path`, or None when there is no such file.
@@ -570,10 +674,7 @@ fn events_of(path: std::path::PathBuf, cache: &mut Cache) -> Option<Arc<Vec<Even
         return Some(ev.clone());
     }
     let raw = std::fs::read(&seen.path).ok()?;
-    let mut ev = parse_ics_at(&String::from_utf8_lossy(&raw), Zone::local(), now);
-    ev.retain(|e| e.start > now - 2 * DAY);
-    ev.shrink_to_fit();
-    let ev = Arc::new(ev);
+    let ev = Arc::new(upcoming(&String::from_utf8_lossy(&raw), Zone::local(), now));
     *cache = Some((seen, ev.clone()));
     Some(ev)
 }
@@ -596,6 +697,84 @@ pub fn next_text() -> Option<(String, String)> {
         crate::util::due_label_of(crate::util::unix_now() + secs as u64)
     };
     Some((e.title.clone(), when))
+}
+
+/// Events stay on the card this long after their start (calendars often have no end).
+const STAYS: i64 = 45 * 60;
+
+fn day_of(events: &[Event], now: i64) -> Day {
+    let today = now.div_euclid(DAY);
+    let left = |e: &&Event| e.all_day || e.start > now - STAYS;
+    let rows = events
+        .iter()
+        .filter(|e| e.start.div_euclid(DAY) == today)
+        .filter(left)
+        .map(|e| DayEvent {
+            time: if e.all_day {
+                String::new()
+            } else {
+                hhmm(e.start)
+            },
+            title: e.title.clone(),
+            join: e.join(),
+            now: !e.all_day && e.start - now <= 600,
+        })
+        .collect();
+    let later = events
+        .iter()
+        .find(|e| e.start.div_euclid(DAY) > today)
+        .map(|e| {
+            let days = e.start.div_euclid(DAY) - today;
+            let day = match days {
+                1 => "Tomorrow".to_string(),
+                // Day 0 was a Thursday.
+                2..=6 => crate::util::WEEKDAYS
+                    [(e.start.div_euclid(DAY) + 4).rem_euclid(7) as usize]
+                    .to_string(),
+                n => format!("In {n} days"),
+            };
+            let when = if e.all_day {
+                day
+            } else {
+                format!("{day} {}", hhmm(e.start))
+            };
+            (when, e.title.clone())
+        });
+    Day {
+        known: true,
+        rows,
+        later,
+    }
+}
+
+fn hhmm(t: i64) -> String {
+    let s = t.rem_euclid(DAY);
+    format!("{:02}:{:02}", s / 3600, s / 60 % 60)
+}
+
+pub fn day() -> Day {
+    events().map_or_else(Day::default, |ev| day_of(&ev, local_epoch_now()))
+}
+
+/// A meeting takes the closed island this many seconds before it starts.
+pub const COMING: i64 = 600;
+
+/// Title and seconds left of a meeting that starts within `COMING`.
+pub fn coming() -> Option<(String, i64)> {
+    let events = events()?;
+    let (e, secs) = next_event(&events, local_epoch_now())?;
+    (0..=COMING)
+        .contains(&secs)
+        .then(|| (e.title.clone(), secs))
+}
+
+/// The link behind `Event::join`.
+pub fn link_of(id: u64) -> Option<String> {
+    events()?
+        .iter()
+        .find(|e| e.link.is_some() && e.id() == id)?
+        .link
+        .clone()
 }
 
 fn summary_of(events: &[Event], now: i64) -> (String, Option<String>) {
@@ -626,7 +805,7 @@ pub fn summary() -> (String, Option<String>) {
     match events() {
         Some(ev) => summary_of(&ev, local_epoch_now()),
         None => (
-            "No calendar: put calendar.ics in the Inkpill data folder".into(),
+            "No calendar yet: Settings, Integrations, Calendar".into(),
             None,
         ),
     }
@@ -709,6 +888,79 @@ mod tests {
         let raw =
             "BEGIN:VEVENT\nDTSTART:20261221T090000\nRRULE:FREQ=HOURLY\nSUMMARY:Rent\nEND:VEVENT\n";
         assert_eq!(parse_ics_at(raw, 0, 0).len(), 1);
+    }
+
+    #[test]
+    fn only_links_to_known_meeting_hosts_can_be_joined() {
+        for (text, want) in [
+            (
+                "Join <a href=\"https://meet.google.com/abc-defg\">here</a>",
+                Some("https://meet.google.com/abc-defg"),
+            ),
+            (
+                "https://us02web.zoom.us/j/1?pwd=x&amp;y=2.",
+                Some("https://us02web.zoom.us/j/1?pwd=x&y=2"),
+            ),
+            (
+                "see https://example.com then https://teams.live.com/meet/9",
+                Some("https://teams.live.com/meet/9"),
+            ),
+            ("https://example.com/?u=zoom.us", None),
+            ("https://zoom.us.example.com/j/1", None),
+            ("https://notzoom.us/j/1", None),
+            ("https://me@evil.example\\zoom.us/j/1", None),
+            ("http://zoom.us/j/1", None),
+        ] {
+            assert_eq!(find_link(text).as_deref(), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_day_card_shows_what_is_left_of_today() {
+        let now = at("20261221T100000");
+        let ev = |start: &str, title: &str, all_day, link: Option<&str>| Event {
+            start: at(start),
+            title: title.into(),
+            link: link.map(str::to_string),
+            all_day,
+        };
+        let list = [
+            ev("20261221T000000", "Holiday", true, None),
+            ev("20261221T080000", "Over", false, None),
+            ev(
+                "20261221T093000",
+                "Running",
+                false,
+                Some("https://zoom.us/j/1"),
+            ),
+            ev("20261221T150000", "Later", false, None),
+            ev("20261222T090000", "Next day", false, None),
+        ];
+        let d = day_of(&list, now);
+        let rows: Vec<_> = d
+            .rows
+            .iter()
+            .map(|r| (r.time.as_str(), r.title.as_str(), r.now, r.join != 0))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("", "Holiday", false, false),
+                ("09:30", "Running", true, true),
+                ("15:00", "Later", false, false)
+            ]
+        );
+        assert_eq!(d.later, Some(("Tomorrow 09:00".into(), "Next day".into())));
+        assert_ne!(list[2].id(), list[3].id());
+        // 21 Dec 2026 is a Monday.
+        assert_eq!(
+            day_of(&[ev("20261224T090000", "X", false, None)], now)
+                .later
+                .unwrap()
+                .0,
+            "Thursday 09:00"
+        );
+        assert_eq!(merge(&list, &list).len(), list.len());
     }
 
     fn starts(raw: &str, now: &str) -> Vec<i64> {

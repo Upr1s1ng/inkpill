@@ -284,6 +284,12 @@ pub(super) fn draw_bubble(
                 draw_icon_prompt(d2d, cx, cy, 6.0, agent_color(s.show));
             }
         }
+        Live::Meeting => {
+            if let Some((mins, a)) = &data.live.meeting {
+                draw_activity_ring(d2d, a, data.anim_t, cx, cy, 10.5, 1.8);
+                number(&mins.to_string(), TEXT_PRIMARY);
+            }
+        }
         Live::Job | Live::Download => {
             if let Some(a) = data.live.activity(side) {
                 draw_activity_ring(d2d, a, data.anim_t, cx, cy, 10.5, 1.8);
@@ -722,6 +728,7 @@ fn activity_color(kind: ActivityKind) -> D2D1_COLOR_F {
     match kind {
         ActivityKind::Call | ActivityKind::Download => EMERALD,
         ActivityKind::Job => VIOLET,
+        ActivityKind::Meeting => AMBER,
     }
 }
 

@@ -17,6 +17,11 @@ use Pick::*;
 /// (module, what to take, code that replaces what was left out)
 const MODULES: &[(&str, Pick, &str)] = &[
     ("activity", Except(&[]), ""),
+    (
+        "agenda",
+        Only(&["LinkStatus", "DayEvent", "Day"]),
+        "pub fn summary() -> (String, Option<String>) { (\"Nothing coming up\".into(), None) }",
+    ),
     ("agents", Except(&[]), ""),
     ("audio", Only(&["AppAudioSession", "SoundDevice", "looks_like_headphones"]), ""),
     ("bluetooth", Only(&["BtDevice", "LOW"]), ""),
@@ -35,9 +40,13 @@ const MODULES: &[(&str, Pick, &str)] = &[
         Only(&["LrcLine", "LyricsResult", "parse_stamp", "split_word_stamps", "parse_lrc", "LEAD_MS", "lyric_lead", "set_lyric_lead_ms", "active_line_index", "line_transition_near", "is_long_form"]),
         "",
     ),
+    ("file_actions", Only(&["Action", "is_picture", "offered"]), ""),
+    ("finder", Except(&[]), ""),
     ("media", Only(&["ArtImage", "MediaSnapshot", "accent_color"]), ""),
     ("notifications", Only(&["Toast", "History", "Row", "KEEP"]), "pub fn logo(_: &str) -> Option<Arc<CoverImg>> { None }"),
+    ("phone", Only(&["View"]), ""),
     ("privacy", Only(&["SensorUse"]), ""),
+    ("qr", Except(&[]), ""),
     ("quick", Only(&["SoundView", "AWAKE_MINS", "Awake", "Quick"]), ""),
     ("rates", Except(&["ensure_fresh", "is_currency"]), "pub fn is_currency(_: &str) -> bool { false }"),
     ("romanize", Except(&[]), ""),
@@ -77,7 +86,9 @@ const MODULES: &[(&str, Pick, &str)] = &[
 ];
 
 const EXTRA: &str = "
-    pub mod agenda { pub fn summary() -> (String, Option<String>) { (\"Nothing coming up\".into(), None) } }
+    pub mod lookup {
+        pub fn icon(_: &str) -> Option<std::sync::Arc<super::spotify::CoverImg>> { None }
+    }
     pub mod winlist {
         pub fn list() -> Vec<(isize, String)> { Vec::new() }
         pub fn filter(_: &[(isize, String)], _: &str) -> Option<(isize, String)> { None }
@@ -117,6 +128,9 @@ fn foreign(t: &UseTree) -> bool {
         || s.contains("DeviceEvent")
         || s.contains("screenshot")
         || s.contains("modules::jobs")
+        || s.contains("modules::zip")
+        || s.contains("timezone")
+        || s.contains("std::net")
 }
 
 fn slice(file: &str, pick: &Pick, extra: &str) -> String {

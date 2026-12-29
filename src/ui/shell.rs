@@ -59,7 +59,8 @@ use water::*;
 use shelf::*;
 use controls::*;
 use discord::*;
-pub use settings::{draw_settings_window, SETTINGS_H, SETTINGS_PAGE_COUNT, SETTINGS_W};
+pub use home::FIND_ROW;
+pub use settings::{draw_settings_window, settings_index, SETTINGS_H, SETTINGS_PAGE_COUNT, SETTINGS_W};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -137,7 +138,7 @@ pub enum UiAction {
     /// Saves the clipboard image as a PNG and puts it on the shelf.
     SaveClipImage,
     SnoozeTask,
-    FocusInput(u8), // 0 = search, 1 = task input, 2 = shortcut input
+    FocusInput(u8), // 0 = search, 1 = task input, 2 = shortcut input, 3 = clipboard search
     SubmitSearch,
     DiscordMute,
     DiscordDeafen,
@@ -269,6 +270,25 @@ pub enum UiAction {
     AgentConnect,
     AgentCancel,
     AgentDisconnect(crate::modules::agents::Agent, bool),
+    /// The actions of a file on the shelf, and back to the list.
+    ShelfMenu(usize),
+    ShelfBack,
+    ShelfDo(crate::modules::file_actions::Action),
+    ShelfZipAll,
+    /// Puts the open file, or all of them, on a page for the phone.
+    PhoneStart,
+    PhoneStop,
+    /// A row of the search list, or the folder it is in.
+    Found(u8),
+    FoundFolder(u8),
+    /// Opens the meeting link of a calendar event (`Event::join`).
+    JoinEvent(u64),
+    /// Settings, at the calendar card.
+    CalendarSetup,
+    /// Takes the calendar link from the clipboard.
+    CalendarPaste,
+    CalendarRefresh,
+    CalendarRemove,
 }
 
 /// Something the keyboard can land on.
@@ -507,6 +527,7 @@ pub struct ShellData<'a> {
     pub search_text: &'a str,
     pub task_input: &'a str,
     pub app_input: &'a str,
+    pub clip_find: &'a str,
     pub focused_input: Option<u8>,
     pub task_filter: TaskFilter,
     pub tasks: &'a [&'a TaskItem],
@@ -1326,6 +1347,7 @@ pub fn draw_shell(
             Some(Live::Stopwatch) => AMBER,
             Some(Live::Music) => data.accent(),
             Some(Live::Job) => VIOLET,
+            Some(Live::Meeting) => AMBER,
             Some(Live::Agent) => data.live.agents.summary.as_ref().map_or(AMBER, |s| agent_color(s.show)),
             Some(_) => EMERALD,
             None if data.discord.in_voice() => EMERALD,
@@ -1553,7 +1575,9 @@ fn tooltip(act: UiAction) -> Option<&'static str> {
         UiAction::MediaToggleLyrics => "Lyrics",
         UiAction::MediaCycleSource => "Switch player",
         UiAction::ToggleSourceMute | UiAction::ToggleMasterMute | UiAction::ToggleAppMute(_) => "Mute",
-        UiAction::RevealShelfItem(_) => "Show in folder",
+        UiAction::RevealShelfItem(_) | UiAction::FoundFolder(_) => "Show in folder",
+        UiAction::ShelfMenu(_) => "Zip, convert, share…",
+        UiAction::ShelfBack => "Back",
         UiAction::RemoveShelfItem(_) | UiAction::RemoveClip(_) | UiAction::RemoveShortcut(_) => "Remove",
         UiAction::DeleteTask(_) => "Delete",
         UiAction::TimerReset | UiAction::StopwatchReset => "Reset",
@@ -1922,6 +1946,12 @@ fn draw_peek(
             }
             trailing_w = TOAST_TRAIL;
         }
+        PeekKind::Meeting { join, .. } if *join != 0 => {
+            badge(d2d, lead, AMBER);
+            draw_icon_today(d2d, lead.cx(), lead.cy(), 8.5, lighten(AMBER, 0.35));
+            button(d2d, hits, Rect::new(x + w - 76.0, cy - 14.0, 62.0, 28.0), "Join", Btn::Tinted(AMBER), UiAction::JoinEvent(*join));
+            trailing_w = 86.0;
+        }
         PeekKind::Download => {
             badge(d2d, lead, EMERALD);
             draw_icon_download(d2d, lead.cx(), lead.cy(), 8.5, EMERALD);
@@ -2225,7 +2255,7 @@ fn draw_expanded(
         ExpandedTab::Tasks => draw_tasks_tab(d2d, data, body, hits),
         ExpandedTab::Timer => draw_timer_tab(d2d, data, body, hits),
         ExpandedTab::Water => draw_water_tab(d2d, data, body, hits),
-        ExpandedTab::Shelf => draw_shelf_tab(d2d, data, body, hits),
+        ExpandedTab::Shelf => draw_shelf_tab(d2d, cfg, data, body, hits),
         ExpandedTab::HUD => draw_controls_tab(d2d, data, body, hits),
         ExpandedTab::Discord => draw_discord_tab(d2d, data, body, hits),
         ExpandedTab::Alerts => draw_alerts(d2d, data, body, hits),

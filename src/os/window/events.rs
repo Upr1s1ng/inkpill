@@ -62,6 +62,9 @@ impl WindowInner {
 
     pub(super) fn on_slow_timer(&mut self) {
         self.slow_ticks += 1;
+        if self.phone.is_some() {
+            self.watch_phone();
+        }
         if self.slow_ticks.is_multiple_of(3) && self.tasks.sync_from_md() {
             self.paint();
         }
@@ -94,8 +97,8 @@ impl WindowInner {
         } else if self.game.on || self.cfg.slots.iter().any(|s| s.is_stat()) {
             self.stats.sample_light(self.game.on);
         }
-        if self.cfg.shows(Slot::Event) {
-            self.live_info.next_event = crate::modules::agenda::next_text();
+        if self.slow_ticks.is_multiple_of(5) {
+            self.read_calendar();
         }
         self.poll_volume();
         self.quick_slow();
@@ -111,12 +114,12 @@ impl WindowInner {
         if self.slow_ticks == 1 {
             crate::modules::weather::set_notify(self.hwnd.0 as isize, WM_RATES_READY);
             crate::modules::jobs::set_notify(self.hwnd.0 as isize, WM_JOB);
+            crate::modules::calendar_link::start();
         }
         if self.slow_ticks.is_multiple_of(10) {
             if let Some(e) = crate::modules::agenda::due_soon(&mut self.agenda_announced) {
-                let link = e.link.is_some();
-                let when = crate::util::meeting_when(e.start, crate::util::local_epoch_now(), link);
-                if self.sm.show_peek(PeekKind::Meeting { start: e.start, link }, e.title.clone(), when, &cfg) {
+                let when = crate::util::meeting_when(e.start, crate::util::local_epoch_now());
+                if self.sm.show_peek(PeekKind::Meeting { start: e.start, join: e.join() }, e.title.clone(), when, &cfg) {
                     self.agenda_announced.push((e.start, e.title));
                 }
             }
@@ -425,6 +428,32 @@ impl WindowInner {
         }
     }
 
+    /// Takes over what the calendar says now: slot, countdown, Home card and Settings.
+    pub(super) fn read_calendar(&mut self) {
+        use crate::modules::{agenda, calendar_link};
+        let live = &mut self.live_info;
+        live.calendar = calendar_link::status();
+        live.next_event = if self.cfg.shows(Slot::Event) { agenda::next_text() } else { None };
+        let day = agenda::day();
+        let meeting = agenda::coming().map(|(title, secs)| {
+            let mins = (secs + 59) / 60;
+            let mut a = Activity::new(ActivityKind::Meeting, title);
+            a.detail = crate::util::countdown(secs);
+            a.frac = Some(secs as f32 / agenda::COMING as f32);
+            (mins, a)
+        });
+        let text = |m: &Option<(i64, Activity)>| m.as_ref().map(|m| (m.1.label.clone(), m.1.detail.clone()));
+        let changed = day != live.day || text(&meeting) != text(&live.meeting);
+        (live.day, live.meeting) = (day, meeting);
+        if changed {
+            self.update_live_width();
+            self.tick();
+            if self.visible {
+                self.paint();
+            }
+        }
+    }
+
     /// One heads-up when rain is likely within two hours, then quiet for six.
     fn warn_about_rain(&mut self) {
         let Some(h) = self.live_info.weather.as_ref().and_then(|w| w.rain_in()) else {
@@ -453,6 +482,35 @@ impl WindowInner {
                     continue;
                 }
                 JobDone::Color(c) => ("Colour copied", format!("#{c:06X}")),
+                JobDone::Calendar => {
+                    self.read_calendar();
+                    continue;
+                }
+                JobDone::File(o) => {
+                    self.on_file_done(o);
+                    continue;
+                }
+                JobDone::Files(q, files) => {
+                    self.on_files(&q, files);
+                    continue;
+                }
+                JobDone::Phone(r) => {
+                    self.live_info.shelf_busy = false;
+                    self.live_info.shelf_note = "";
+                    match r {
+                        // Switched off while Windows was still being asked.
+                        Ok(p) if self.cfg.on(Flag::SendToPhone) => self.phone = Some(p),
+                        Ok(_) => {}
+                        Err(why) => self.live_info.shelf_note = why,
+                    }
+                    self.watch_phone();
+                    self.paint();
+                    continue;
+                }
+                JobDone::Icons => {
+                    self.refresh_search();
+                    continue;
+                }
                 JobDone::Radios(r) => {
                     self.on_radios(r);
                     continue;
@@ -465,6 +523,86 @@ impl WindowInner {
         if self.visible {
             self.paint();
         }
+    }
+
+    /// A shelf action ended: say so on the open menu, or as an alert when nobody is looking.
+    /// Keeps what the shelf and the closed island say about the page for the phone up to date.
+    pub(super) fn watch_phone(&mut self) {
+        const LABEL: &str = "Shared with your phone";
+        if !self.cfg.on(Flag::SendToPhone) {
+            self.phone = None;
+        }
+        let now = self.phone.as_ref().and_then(|p| p.view());
+        if now.is_none() {
+            self.phone = None;
+            if self.live_info.phone.take().is_some() {
+                if self.live_info.job.as_ref().is_some_and(|j| j.label == LABEL) {
+                    self.live_info.job = None;
+                }
+                self.update_live_width();
+                self.paint();
+            }
+            return;
+        }
+        if let Some(v) = &now {
+            let mut a = Activity::new(ActivityKind::Job, LABEL.into());
+            a.detail = format!("{}:{:02}", v.left.as_secs() / 60, v.left.as_secs() % 60);
+            a.frac = Some(v.left.as_secs_f32() / crate::modules::phone::LASTS.as_secs_f32());
+            if self.live_info.job.as_ref().is_none_or(|j| j.label == LABEL) {
+                self.live_info.job = Some(a);
+            }
+        }
+        self.live_info.phone = now;
+        self.update_live_width();
+        if self.visible {
+            self.paint();
+        }
+    }
+
+    pub(super) fn stop_phone(&mut self) {
+        self.phone = None;
+        self.watch_phone();
+    }
+
+    fn on_file_done(&mut self, o: crate::modules::file_actions::Outcome) {
+        use crate::modules::file_actions::{self, Outcome};
+        self.live_info.shelf_busy = false;
+        let mut kind = PeekKind::Info;
+        let (note, detail) = match o {
+            Outcome::Made(p) => {
+                self.shelf.add_paths(std::slice::from_ref(&p));
+                self.check_shelf();
+                self.live_info.shelf_menu = None;
+                ("Saved beside the original", p.rsplit('\\').next().unwrap_or("").to_string())
+            }
+            Outcome::Text(t) => {
+                self.clipboard.copy_to_clipboard(self.hwnd, &t);
+                kind = PeekKind::Copied;
+                ("Copied", t)
+            }
+            Outcome::Gone(p) => {
+                self.shelf.remove_path(&p);
+                self.live_info.shelf_menu = None;
+                ("Moved to the Recycle Bin", p.rsplit('\\').next().unwrap_or("").to_string())
+            }
+            Outcome::Share(p) => {
+                if offscreen() {
+                    return;
+                }
+                take_foreground(self.hwnd);
+                match file_actions::share(self.hwnd, &p) {
+                    Ok(()) => return,
+                    Err(_) => ("Windows couldn't open Share", String::new()),
+                }
+            }
+            Outcome::Failed(why) => {
+                kind = PeekKind::Notice;
+                (why, String::new())
+            }
+        };
+        self.live_info.shelf_note = note;
+        let cfg = self.cfg.clone();
+        self.sm.show_peek(kind, note, detail, &cfg);
     }
 
     pub(super) fn on_fetched(&mut self) {
@@ -693,6 +831,13 @@ impl WindowInner {
             }
             _ => return,
         }
+        match self.focused_input {
+            Some(0) => self.search_changed(),
+            Some(3) => self.scroll = 0,
+            _ => {}
+        }
+        // The panel grows for the list of results.
+        self.tick();
         self.paint();
     }
 }

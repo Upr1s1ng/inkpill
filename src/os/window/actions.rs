@@ -3,6 +3,26 @@
 use super::*;
 
 impl WindowInner {
+    /// Pastes the clipboard into the window the user was in, as far as keys can reach it.
+    pub(super) fn paste_back(&mut self, cfg: &AppConfig) {
+        use crate::os::paste::{self, Target};
+        let fg = unsafe { GetForegroundWindow() };
+        let to = if fg == self.hwnd { self.prev_foreground } else { fg };
+        let target = if offscreen() { Target::Nowhere } else { paste::look_at(to) };
+        match target {
+            Target::Nowhere => return,
+            Target::Elevated | Target::Ready => {
+                self.set_smart_focus(None);
+                self.sm.collapse(cfg);
+            }
+        }
+        if target == Target::Ready {
+            paste::into(to);
+        } else {
+            self.sm.show_peek(PeekKind::Copied, "Copied", "That window runs as administrator: press Ctrl+V", cfg);
+        }
+    }
+
     /// Enter on a command-bar result. Shows its confirmation as a peek once the island collapses.
     pub(super) fn run_command(&mut self, cmd: Command) {
         let (kind, title, subtitle): (PeekKind, &str, String) = match cmd.kind {
@@ -160,7 +180,7 @@ impl WindowInner {
                 let place = self.live_info.slot_edit.min(2) as usize;
                 self.cfg.slots[place] = Slot::ALL[k as usize % Slot::ALL.len()].0;
                 self.cfg.save();
-                self.live_info.next_event = crate::modules::agenda::next_text();
+                self.read_calendar();
             }
             UiAction::SwapActivity => {
                 let s = self.stage();
@@ -171,7 +191,7 @@ impl WindowInner {
                 };
             }
             UiAction::EditAppList(i) => {
-                let (file, head) = crate::util::APP_LISTS[i as usize % 2];
+                let (file, head) = crate::util::APP_LISTS[(i as usize).min(2)];
                 let path = crate::config::app_data_dir().join(file);
                 if !path.exists() {
                     let _ = std::fs::write(&path, head);
@@ -272,12 +292,14 @@ impl WindowInner {
                 if let Some(h) = command::HINTS.get(i as usize) {
                     self.search_text = h.fill.into();
                     self.set_smart_focus(Some(0));
+                    self.search_changed();
                 }
             }
             UiAction::PromptCity | UiAction::PromptAccent => {
                 self.select_tab(ExpandedTab::Today);
                 self.search_text = if act == UiAction::PromptCity { "set city " } else { "set accent #" }.into();
                 self.set_smart_focus(Some(0));
+                self.search_changed();
             }
             UiAction::RaiseHomeCard(card) => {
                 if let Some(i) = self.cfg.home_order.iter().position(|c| *c == card).filter(|i| *i > 0) {
@@ -299,6 +321,7 @@ impl WindowInner {
                     Flag::TranslateLyrics => self.last_track_key.clear(),
                     Flag::HideLine => self.sm.apply_targets(&self.cfg),
                     Flag::GameBar => self.check_fullscreen(),
+                    Flag::SendToPhone => self.stop_phone(),
                     _ => {}
                 }
             }
@@ -316,6 +339,44 @@ impl WindowInner {
             UiAction::ToastOpen(id) | UiAction::ToastMute(id) | UiAction::ToastForget(id) => self.on_toast_click(act, id),
             UiAction::ToastsClear => self.live_info.toasts.clear(),
             UiAction::CopyCode(id) => self.copy_code(id),
+            UiAction::Found(i) => self.open_found(i, &cfg),
+            UiAction::FoundFolder(i) => self.show_found_folder(i, &cfg),
+            UiAction::JoinEvent(id) => {
+                if let Some(link) = crate::modules::agenda::link_of(id) {
+                    command::launch(&link);
+                    self.sm.collapse(&cfg);
+                }
+            }
+            UiAction::CalendarSetup => {
+                self.settings_page = 6;
+                self.settings_scroll = 0;
+                self.open_settings_window();
+            }
+            UiAction::CalendarPaste => {
+                let text = read_clipboard_text(self.hwnd).unwrap_or_default();
+                if crate::modules::calendar_link::connect(&text) {
+                    self.live_info.calendar_note = "";
+                    // The link opens the whole calendar: nobody should find it in the history.
+                    self.clipboard.forget_text(&text);
+                    self.cfg.home_hidden &= !crate::config::HOME_CALENDAR;
+                    self.cfg.save();
+                } else {
+                    self.live_info.calendar_note = "The clipboard holds no calendar link";
+                }
+                self.read_calendar();
+            }
+            UiAction::CalendarRefresh => {
+                crate::modules::calendar_link::refresh();
+                self.read_calendar();
+            }
+            UiAction::CalendarRemove => {
+                crate::modules::calendar_link::remove();
+                self.read_calendar();
+                if !self.live_info.day.known {
+                    self.cfg.home_hidden |= crate::config::HOME_CALENDAR;
+                    self.cfg.save();
+                }
+            }
             UiAction::WindowsAlerts => {
                 command::launch("ms-settings:notifications");
             }
@@ -711,10 +772,44 @@ impl WindowInner {
                     self.shelf.remove_path(&it.path);
                 }
             }
+            UiAction::ShelfMenu(idx) => {
+                self.live_info.shelf_menu = self.shelf.items.get(idx).map(|i| i.path.clone());
+                self.live_info.shelf_note = "";
+            }
+            UiAction::ShelfBack => self.live_info.shelf_menu = None,
+            UiAction::ShelfDo(what) => {
+                if let (Some(path), false) = (self.live_info.shelf_menu.clone(), self.live_info.shelf_busy) {
+                    self.live_info.shelf_busy = true;
+                    crate::modules::file_actions::start(what, vec![path]);
+                }
+            }
+            UiAction::PhoneStart => {
+                if self.cfg.on(Flag::SendToPhone) && !self.live_info.shelf_busy {
+                    self.live_info.shelf_busy = true;
+                    let paths: Vec<String> = match &self.live_info.shelf_menu {
+                        Some(p) => vec![p.clone()],
+                        None => self.shelf.items.iter().map(|i| i.path.clone()).collect(),
+                    };
+                    std::thread::spawn(move || {
+                        crate::modules::jobs::finish(crate::modules::jobs::JobDone::Phone(crate::modules::phone::start(&paths)));
+                    });
+                }
+            }
+            UiAction::PhoneStop => self.stop_phone(),
+            UiAction::ShelfZipAll => {
+                if !self.live_info.shelf_busy {
+                    self.live_info.shelf_busy = true;
+                    let paths = self.shelf.items.iter().map(|i| i.path.clone()).filter(|p| std::path::Path::new(p).exists()).collect();
+                    crate::modules::file_actions::start(crate::modules::file_actions::Action::Zip, paths);
+                }
+            }
             UiAction::ClearShelf => self.shelf.clear(),
             UiAction::CopyClip(idx) => {
                 if let Some(c) = self.clipboard.entries.get(idx).cloned() {
                     self.clipboard.copy_entry(self.hwnd, &c);
+                    if !crate::os::paste::shift_down() {
+                        self.paste_back(&cfg);
+                    }
                 }
             }
             UiAction::RemoveClip(idx) => self.clipboard.remove(idx),
