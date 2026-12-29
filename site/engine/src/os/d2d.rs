@@ -310,6 +310,11 @@ impl D2dRenderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_as_is(&self, s: &str, x: f32, y: f32, w: f32, h: f32, color: D2D1_COLOR_F, fmt: &TextFormat, align: u8) {
+        self.draw_text(s, x, y, w, h, color, fmt, align);
+    }
+
     pub fn measure_text(&self, s: &str, fmt: &TextFormat) -> f32 {
         let s = crate::i18n::tr(s);
         if s.is_empty() {

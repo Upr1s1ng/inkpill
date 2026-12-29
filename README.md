@@ -34,7 +34,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 </table>
 
 - **Collapsed island** shows what matters: the song title or the **current lyric line** (the island resizes to fit each line, in sync with the slide), timer countdowns, clock, battery, privacy dots when a mic or camera is in use.
-- **Your slots:** at rest the island has a left, a centre and a right slot. Pick each one in **Settings > Closed island**: clock, date, battery, device battery, weather, next event, next task, processor, memory, network, water, focus, eyes or nothing.
+- **Your slots:** at rest the island has a left, a centre and a right slot. Pick each one in **Settings > Closed island**: clock, date, battery, device battery, weather, next event, next task, processor, memory, network, water, focus, AI limit, eyes or nothing.
 - **Two things at once:** the more important one takes the island, the other sits in a small bubble beside it. Click the bubble to swap them.
 - **Auto-hide:** always, over maximised windows, or over apps you list. Point at the top edge to bring the island back; alerts still slide in.
 - **Several displays:** pick one, or let the island follow the pointer.
@@ -42,6 +42,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 - **Live lyrics** are fetched from [lrclib](https://lrclib.net) with fallbacks (fuzzy matching, then NetEase Music) and cached locally. Lyrics are opt-in (button on the Music tab) and the choice is remembered. A karaoke edge lights each word as it's sung. *Full screen* fills the display with them, and *Translate lyrics* (Settings > Music & Focus) adds your language under each line.
 - **Peeks and HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, audio device switched, finished downloads (with *Open*), copied screenshots (with *Save*), USB / Bluetooth / Wi-Fi / VPN changes, water and task reminders.
 - **Bluetooth batteries:** the level in the connect alert, a list in Controls, and one warning at 20%. Devices that don't report a level show none.
+- **AI agents (opt-in):** a dot while Claude Code or Codex works, a clear note when it needs you, is done or has failed, and a card to allow or deny what it asks for.
 - **Notifications (opt-in):** Windows notifications on the island, with *Open* and per-app mute.
 - **Live activities:** call timer for meeting apps, browser downloads, and progress sent by your own scripts. Alerts queue up; swipe up or right-click to dismiss. Meetings, notifications, downloads and low battery that arrive while the island is open or hidden are kept and shown together afterwards. Windows' *Do not disturb* is respected.
 - **Keyboard and Narrator:** Tab, arrows, Enter and Esc work in the open island and in Settings; Narrator reads alerts.
@@ -88,12 +89,13 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 
 ## Optional setup
 
-Inkpill works fully out of the box. Two features need a free developer app **of your own**, because Discord and Spotify only allow remote control through an app you own (a shared one would hit their per-app limits). Each guide below takes about five minutes, is done once, and keeps everything on your PC.
+Inkpill works fully out of the box. Discord and Spotify need a free developer app **of your own**, because Discord and Spotify only allow remote control through an app you own (a shared one would hit their per-app limits). Each guide below takes about five minutes, is done once, and keeps everything on your PC.
 
 | I want... | Guide | You need |
 | --- | --- | --- |
 | Mute / deafen / leave, see who is in the call, per-person volume | [Link Discord](#link-discord) | Discord **desktop** app |
 | Spotify's real in-app volume, shuffle, repeat, like, playlists | [Link Spotify](#link-spotify) | Spotify **Premium** |
+| See when Claude Code or Codex needs you, and answer from the island | [Connect an AI agent](#connect-an-ai-agent) | Claude Code or Codex on this PC, one click |
 
 > **Before you start:** open Inkpill's Settings window (click the gear icon, or right-click the tray icon > *Settings*) and go to the **Integrations** page. The *Connect* buttons are there.
 
@@ -196,6 +198,18 @@ Your secret and token stay in `%LOCALAPPDATA%\Inkpill` (the token is encrypted w
 
 </details>
 
+### Connect an AI agent
+
+1. **Settings > Integrations > Claude Code (or Codex) > Connect.** Inkpill shows the exact lines it will add to that program's settings file and where it saves a copy of the file. Nothing is written until you press **Add it**.
+2. Codex only: type `/hooks` in Codex once and trust the new entries.
+3. Sessions you start from now on show on the island.
+
+When an agent asks for permission, a card shows the whole command or file; scroll if it is long. **Allow** and **Deny** count for that one request, and rules in the agent's own settings still win. If you don't answer within 8 seconds (adjustable), put the card away, or Inkpill isn't running, the agent asks in its own window as always. With several requests, they come one after the other.
+
+**Claude Code limits** (same page) shows how much of the 5-hour and 7-day limits is used. It stands in front of your status line, which goes on working. Claude Code only gives these numbers to subscribers, after the first answer.
+
+**Disconnect** takes out only what Inkpill added.
+
 ### Games
 
 By default Inkpill hides itself while a fullscreen app (a game, a video, a presentation) is in front and returns when you switch away, so it never gets in the way of alt-tabbing. Turn that off with **Settings > Hide in fullscreen apps** if you want it over borderless-window games. Inkpill never takes keyboard focus either way.
@@ -256,6 +270,7 @@ Inkpill has no telemetry and no account. It makes these requests, only when the 
 | Currency conversion | `api.frankfurter.dev` | the currency codes you typed |
 | Weather (`weather <city>`, or the Home weather card once you set a city) | `open-meteo.com` | the city you typed |
 | Discord control | `discord.com` (token exchange), local pipe | your own app's client id/secret |
+| AI agents (off by default) | local pipe, this Windows account only | the step, folder and request of your own agent; nothing leaves the PC |
 | Spotify volume | `accounts.spotify.com`, `api.spotify.com` | your own app's client id, PKCE tokens |
 
 Clipboard history skips password managers, files on the shelf are links (never copied), and the island can be hidden from screen capture.

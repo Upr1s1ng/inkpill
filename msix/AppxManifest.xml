@@ -8,7 +8,7 @@
   <Identity
     Name="Inkpill.App"
     Publisher="CN=InkpillDeveloper"
-    Version="0.1.84.0"
+    Version="0.1.85.0"
     ProcessorArchitecture="x64" />
 
   <Properties>

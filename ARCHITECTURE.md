@@ -10,6 +10,7 @@ Pure Rust on the `windows` crate: Direct2D/DirectWrite drawing, Win32 window, no
 | State | `src/state.rs` | `IslandState` machine (Hidden/Collapsed/Peek/Expanded), `SpringValue` physics, `PeekKind`, `show_peek` |
 | Closed island | `src/modules/slots.rs`, `src/modules/activity.rs` (`stage`), `src/ui/shell/collapsed.rs`, `src/os/window/{width,autohide,game_bar,displays}.rs` | what its three slots show, which activity takes the island and which the bubble, auto-hide, the line over games, following the pointer |
 | Config | `src/config.rs`, `src/json_mini.rs` | tiny JSON reader/writer, `%LOCALAPPDATA%\Inkpill\config.json` |
+| AI agents | `src/modules/{agents,agent_hook,agent_pipe,agent_setup}.rs`, `src/os/window/agents.rs`, `src/ui/shell/agent_card.rs` | `inkpill.exe --hook` (run by the agent, ends within 200 ms unless a request is on the card), the two-way pipe, the state of each session, editing the agent's settings file, the card |
 | Modules | `src/modules/*` | one file per feature: media (SMTC), lyrics, Spotify/Discord, audio, brightness, downloads, devices, privacy, live (named pipe), sysstats, … |
 | Snapshots | `src/snapshot.rs` | `inkpill.exe --snapshot <dir>` renders every UI state offscreen to PNG (used for visual QA and README shots) |
 | Off-screen run | env `INKPILL_OFFSCREEN=1` (with `INKPILL_MULTI=1`) | runs the real app outside the visible desktop, no tray icon, no focus, own pipe `inkpill-test`; drive it with posted window messages |

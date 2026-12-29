@@ -100,6 +100,7 @@ impl WindowInner {
         self.poll_volume();
         let cfg = self.cfg.clone();
         self.check_fullscreen();
+        self.agents_slow();
         self.game_bar_tick();
         self.follow_taskbar();
         if self.slow_ticks.is_multiple_of(5) {
@@ -287,6 +288,7 @@ impl WindowInner {
         self.follow_pointer();
         self.auto_hide();
         self.game_bar_talkers();
+        self.agents_fast();
         // Keep the Music tab's app-volume slider in step with Spotify's own volume.
         let mut src_changed = false;
         if self.sm.state == IslandState::Expanded

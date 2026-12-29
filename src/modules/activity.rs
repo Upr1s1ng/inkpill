@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use crate::modules::agents::{AgentsView, Show};
 use crate::modules::media::MediaSnapshot;
 use crate::modules::stopwatch::Stopwatch;
 use crate::modules::timer::{live_timer, TimerState};
@@ -9,6 +10,8 @@ use crate::modules::timer::{live_timer, TimerState};
 /// What can take the closed island.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Live {
+    /// AI agents (see `agents`).
+    Agent,
     Call,
     Timer,
     Music,
@@ -30,6 +33,8 @@ pub struct Running {
     pub job: bool,
     pub download: bool,
     pub stopwatch: bool,
+    /// What the agents have to say, unless it is only worth a dot.
+    pub agent: Option<Show>,
 }
 
 impl Running {
@@ -41,6 +46,7 @@ impl Running {
             job: live.job.is_some(),
             download: live.download.is_some(),
             stopwatch: sw.running,
+            agent: live.agents.summary.as_ref().filter(|s| s.loud).map(|s| s.show),
         }
     }
 
@@ -48,9 +54,12 @@ impl Running {
     fn ranked(&self) -> impl Iterator<Item = Live> {
         let ending = self.timer.is_some_and(|s| s <= ENDING);
         [
+            // Somebody waits for the user.
+            (Live::Agent, self.agent == Some(Show::Needs)),
             (Live::Call, self.call),
             (Live::Timer, ending),
             (Live::Music, self.music),
+            (Live::Agent, self.agent.is_some_and(|s| s != Show::Needs)),
             (Live::Job, self.job),
             (Live::Download, self.download),
             (Live::Timer, self.timer.is_some() && !ending),
@@ -132,6 +141,7 @@ pub struct LiveInfo {
     /// Shortcut being recorded in Settings, and why the last try was refused.
     pub key_rec: Option<u8>,
     pub key_note: &'static str,
+    pub agents: AgentsView,
     /// Text in the Settings search box.
     pub find: String,
     /// Last lines of the log (About page).
@@ -193,7 +203,7 @@ mod tests {
 
     #[test]
     fn the_two_most_important_things_show() {
-        let all = Running { call: true, timer: Some(600.0), music: true, job: true, download: true, stopwatch: true };
+        let all = Running { call: true, timer: Some(600.0), music: true, job: true, download: true, stopwatch: true, agent: None };
         let two = |r: Running| {
             let s = stage(&r, None);
             (s.main, s.side)
@@ -208,6 +218,9 @@ mod tests {
         let r = Running { job: false, download: false, ..r };
         assert_eq!(two(r), (Some(Live::Timer), Some(Live::Stopwatch)));
         assert_eq!(two(Running { timer: None, ..r }), (Some(Live::Stopwatch), None));
+        // An agent that needs you goes before everything, its other news after music.
+        assert_eq!(two(Running { agent: Some(Show::Needs), ..all }), (Some(Live::Agent), Some(Live::Call)));
+        assert_eq!(two(Running { agent: Some(Show::Done), call: false, ..all }), (Some(Live::Music), Some(Live::Agent)));
     }
 
     #[test]

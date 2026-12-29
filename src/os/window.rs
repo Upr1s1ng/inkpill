@@ -223,6 +223,9 @@ static MISSED_TOASTS: AtomicBool = AtomicBool::new(false);
 /// A background job finished (see `jobs`); wparam 1 = only a repaint is needed.
 const WM_JOB: u32 = WM_APP + 15;
 static MISSED_JOB: AtomicBool = AtomicBool::new(false);
+/// News from the hooks of an AI agent (see `agents`).
+const WM_AGENTS: u32 = WM_APP + 16;
+static MISSED_AGENTS: AtomicBool = AtomicBool::new(false);
 /// The display layout changed while the window state was borrowed.
 static MISSED_LAYOUT: AtomicBool = AtomicBool::new(false);
 static MISSED_TASKBAR: AtomicBool = AtomicBool::new(false);
@@ -283,6 +286,7 @@ struct WindowInner {
     /// Nothing is drawn because auto-hide put the island away.
     stowed: bool,
     game: game_bar::GameBar,
+    agents: agents::Agents,
     /// The user's click on the bubble (see `activity::stage`).
     swap_live: Option<(Live, Live)>,
     last_badge: bool,
@@ -435,6 +439,7 @@ enum GlideKind {
 }
 
 mod actions;
+mod agents;
 mod autohide;
 mod displays;
 mod events;
@@ -586,6 +591,7 @@ impl IslandWindow {
             tuck: Default::default(),
             stowed: false,
             game: Default::default(),
+            agents: Default::default(),
             swap_live: None,
             last_badge: false,
             last_slots: 0,
@@ -709,6 +715,7 @@ impl IslandWindow {
             let mut w = inner.borrow_mut();
             w.add_tray_icon();
             w.relayout();
+            w.start_agents();
             // Respect a fullscreen app that is already running at launch.
             w.check_fullscreen();
             w.paint();
@@ -921,7 +928,7 @@ impl WindowInner {
                         .sm
                         .peek
                         .as_ref()
-                        .map(|p| p.kind == PeekKind::Media)
+                        .map(|p| matches!(p.kind, PeekKind::Media | PeekKind::Ask(_)))
                         .unwrap_or(false),
                     IslandState::Expanded => match self.sm.active_tab {
                         ExpandedTab::Media | ExpandedTab::Today => {
@@ -949,6 +956,9 @@ impl WindowInner {
                     )))
         {
             16
+        } else if self.sm.asking().is_some() {
+            // Only the time left moves.
+            100
         } else if self.sm.state == IslandState::Collapsed
             && !ticker
         {

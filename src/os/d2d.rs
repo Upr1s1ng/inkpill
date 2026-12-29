@@ -1056,7 +1056,12 @@ impl D2dRenderer {
         fmt: &IDWriteTextFormat,
         align: u8,
     ) {
-        let text = crate::i18n::tr(text);
+        self.draw_as_is(crate::i18n::tr(text), x, y, w, h, color, fmt, align);
+    }
+
+    /// Text that is not ours to translate, word for word.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_as_is(&self, text: &str, x: f32, y: f32, w: f32, h: f32, color: D2D1_COLOR_F, fmt: &IDWriteTextFormat, align: u8) {
         if text.is_empty() || w <= 1.0 {
             return;
         }

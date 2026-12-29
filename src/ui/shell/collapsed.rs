@@ -25,8 +25,13 @@ pub(super) fn draw_collapsed(
     hits: &mut UiHitMap,
 ) {
     let cy = y + h * 0.5;
-    hits.push(Rect::new(x, y, w, h), UiAction::ToggleExpand);
     let main = data.stage.main;
+    let click = if main == Some(Live::Agent) {
+        UiAction::AgentOpen
+    } else {
+        UiAction::ToggleExpand
+    };
+    hits.push(Rect::new(x, y, w, h), click);
     let media_view = data.media.has_track() && matches!(main, None | Some(Live::Music));
 
     // Dragging along the bar scrubs the song.
@@ -106,6 +111,11 @@ pub(super) fn draw_collapsed(
             draw_counter(d2d, "Stopwatch", &format_clock(el), AMBER, x, y, w, h);
         }
         Some(Live::Music) => draw_music(d2d, cfg, data, x, y, w, h),
+        Some(Live::Agent) => {
+            if let Some(s) = &data.live.agents.summary {
+                draw_agent_live(d2d, s, x, y, w, h);
+            }
+        }
         Some(l) => {
             if let Some(a) = data.live.activity(l) {
                 draw_activity(d2d, a, data.anim_t, x, y, w, h);
@@ -269,6 +279,11 @@ pub(super) fn draw_bubble(
             number(&format!("{}", el.as_secs() / 60), TEXT_PRIMARY);
         }
         Live::Call => draw_icon_mic(d2d, cx, cy, 6.5, EMERALD, false),
+        Live::Agent => {
+            if let Some(s) = &data.live.agents.summary {
+                draw_icon_prompt(d2d, cx, cy, 6.0, agent_color(s.show));
+            }
+        }
         Live::Job | Live::Download => {
             if let Some(a) = data.live.activity(side) {
                 draw_activity_ring(d2d, a, data.anim_t, cx, cy, 10.5, 1.8);
@@ -561,6 +576,21 @@ fn draw_slot(
             }
             11.0 + vw
         }
+        Slot::AiLimit => {
+            let l = data.live.agents.limits;
+            let Some((pct, _)) = l.five_hour.or(l.seven_day) else {
+                return 0.0;
+            };
+            let col = match pct {
+                p if p >= 90.0 => ROSE,
+                p if p >= 75.0 => AMBER,
+                _ => VIOLET,
+            };
+            if at.is_some() {
+                ring(d2d, x + 7.0, cy, 6.0, pct / 100.0, col, 1.8);
+            }
+            icon_text(19.0, &format!("{pct:.0}%"), TEXT_SECONDARY)
+        }
         Slot::Water => {
             if at.is_some() {
                 draw_icon_water(d2d, x + 6.0, cy, 6.0, WATER_CYAN);
@@ -616,6 +646,9 @@ pub(super) fn slot_note(cfg: &AppConfig, data: &ShellData<'_>, s: Slot) -> Optio
         Slot::Event if data.live.next_event.is_none() => {
             "Needs calendar.ics in the data folder (About page)"
         }
+        Slot::AiLimit if data.live.agents.limits == Default::default() => {
+            "Turn on Claude Code limits under Integrations"
+        }
         Slot::Task if data.next_task.is_none() => "Shows once a task has a time",
         _ => return None,
     })
@@ -647,6 +680,10 @@ pub fn draw_game_bar(d2d: &D2dRenderer, data: &ShellData<'_>, canvas_w: f32) -> 
             format!("{name} {:.0}%", v * 100.0),
             if v >= 0.95 { ROSE } else { TEXT_SECONDARY },
         ));
+    }
+    if let Some(s) = data.live.agents.summary.as_ref().filter(|_| data.live.agents.needs_you()) {
+        let t = format!("{} {}", fit_text(d2d, &s.label, f, 120.0), s.detail);
+        parts.push((t, AMBER));
     }
     let talking = talkers(data.discord);
     if !talking.is_empty() {

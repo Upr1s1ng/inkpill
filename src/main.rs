@@ -52,8 +52,17 @@ fn install_panic_hook() {
 }
 
 fn main() {
-    install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
+    // Run by an AI agent at every step, so before anything that takes time.
+    match args.get(1).map(String::as_str) {
+        Some("--hook") => {
+            let agent = args.get(2).and_then(|a| modules::agents::Agent::from_key(a));
+            modules::agent_hook::run(agent.unwrap_or_default())
+        }
+        Some("--statusline") => modules::agent_hook::status_line(args.get(2).map(String::as_str)),
+        _ => {}
+    }
+    install_panic_hook();
     let plain_start = !args.iter().any(|a| a == "--snapshot") && !modules::live::is_cli(&args);
     if plain_start && legacy::take_over(std::env::var_os("INKPILL_MULTI").is_some()) {
         return;

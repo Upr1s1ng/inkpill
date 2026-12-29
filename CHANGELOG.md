@@ -2,6 +2,13 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.85
+
+- Claude Code and Codex on the island (off until you press Connect in Settings > Integrations): a quiet dot while they work, a clear note when one needs you, is done or has failed. Click it to go to its window
+- Allow or deny what an agent asks for, with the whole command or file in view. If you don't answer in time, it asks in its own window as usual
+- Connecting shows every line that will be added, saves a copy of the file first, and Disconnect takes out only those lines
+- Optional: how much of Claude Code's 5-hour and 7-day limits is used, in Settings or in a slot of the closed island
+
 ## 0.1.84
 
 - Choose what the closed island shows on the left, in the centre and on the right: clock, date, battery, device battery, weather, next event, next task, processor, memory, network, water, focus or eyes (Settings > Closed island)

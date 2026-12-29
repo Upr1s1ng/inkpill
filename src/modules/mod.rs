@@ -1,5 +1,9 @@
 
 pub mod agenda;
+pub mod agent_hook;
+pub mod agent_pipe;
+pub mod agent_setup;
+pub mod agents;
 pub mod audio;
 pub mod romanize;
 pub mod bluetooth;

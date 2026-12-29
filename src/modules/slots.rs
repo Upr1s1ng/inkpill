@@ -17,6 +17,7 @@ pub enum Slot {
     Net,
     Water,
     Focus,
+    AiLimit,
 }
 
 pub type Slots = [Slot; 3];
@@ -25,7 +26,7 @@ pub const PLACES: [&str; 3] = ["Left", "Centre", "Right"];
 
 impl Slot {
     /// (slot, name in config.json, label in Settings)
-    pub const ALL: [(Slot, &'static str, &'static str); 14] = [
+    pub const ALL: [(Slot, &'static str, &'static str); 15] = [
         (Slot::Clock, "clock", "Clock"),
         (Slot::Date, "date", "Date"),
         (Slot::Battery, "battery", "Battery"),
@@ -38,6 +39,7 @@ impl Slot {
         (Slot::Cpu, "cpu", "Processor"),
         (Slot::Ram, "ram", "Memory"),
         (Slot::Net, "net", "Network"),
+        (Slot::AiLimit, "ailimit", "AI limit"),
         (Slot::Eyes, "eyes", "Eyes"),
         (Slot::Nothing, "nothing", "Nothing"),
     ];

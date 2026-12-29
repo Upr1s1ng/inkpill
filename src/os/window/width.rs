@@ -52,6 +52,7 @@ impl WindowInner {
     }
 
     pub(super) fn update_live_width(&mut self) {
+        self.sm.slow_hover = self.agent_calls();
         // The minimal bar shows no text, so nothing may widen it: the lyric glide used to write
         // straight to the width and stretch the bar along with every line.
         if self.cfg.style == IslandStyle::Minimal {
@@ -81,6 +82,8 @@ impl WindowInner {
             let dw = if a.detail.is_empty() { 44.0 } else { self.d2d.measure_text(&a.detail, &self.d2d.font_semibold) };
             // Whole steps, so a changing number does not make the island tremble.
             Some(((tw + dw + 82.0) / 12.0).ceil().mul_add(12.0, 0.0).clamp(220.0, 400.0))
+        } else if let (Some(Live::Agent), Some(s)) = (stage.main, &self.live_info.agents.summary) {
+            Some(crate::ui::shell::agent_live_width(&self.d2d, s).min(max_w))
         } else if stage.main == Some(Live::Music) {
             // The island hugs whatever it shows: the sung lyric line, else the title, and
             // springs to the new width whenever that text changes.
@@ -121,8 +124,10 @@ impl WindowInner {
         };
         // Room for the privacy dots.
         let dots = self.sensors.mic as u8 + self.sensors.camera as u8;
-        let w = if dots > 0 {
-            Some(w.unwrap_or(self.cfg.collapsed_width) + 6.0 + 9.0 * dots as f32)
+        let agent = crate::ui::shell::agent_dot_w(&self.live_info, &stage);
+        let w = if dots > 0 || agent > 0.0 {
+            let privacy = if dots > 0 { 6.0 + 9.0 * dots as f32 } else { 0.0 };
+            Some(w.unwrap_or(self.cfg.collapsed_width) + privacy + agent)
         } else {
             w
         };

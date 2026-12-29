@@ -9,6 +9,7 @@ Inkpill runs locally and has no telemetry, accounts or analytics. It makes only 
 | `api.frankfurter.dev` | You type a currency conversion in the command bar | Currency codes only (cached 12 h) |
 | `geocoding-api.open-meteo.com`, `api.open-meteo.com` | You type `weather <city>`, or set a city for the Home weather card (then refreshed in the background) | The city name and the coordinates it resolves to |
 | local pipe `\\.\pipe\inkpill` | Other programs push peeks (`--notify`, `--progress`, `--status`, `--clear`) | Inbound only, local user, no remote clients |
+| local pipe `\\.\pipe\inkpill-agents-<your account>` | Only while Claude Code or Codex is connected (off by default) | See below. Only programs of your Windows account can open it; nothing leaves the PC |
 | `api.github.com`, `github.com` | Update check (every 12 h, can be turned off) and update download | Nothing personal; asset hash is verified |
 | `api.spotify.com`, `accounts.spotify.com` | Only if you link Spotify | OAuth (PKCE) tokens, playback commands |
 | Discord (local pipe `discord-ipc-N`) | Only if you link Discord | Local RPC to your own Discord client; nothing leaves the PC except Discord's own OAuth exchange |
@@ -19,6 +20,8 @@ If you turn on *Bars follow the sound*, Inkpill measures the loudness of what th
 Settings > About shows how much data went to each host since Inkpill started.
 
 If you turn on notification mirroring, Inkpill reads Windows notifications locally to show them. Their text is not saved or sent anywhere.
+
+If you connect Claude Code or Codex (Settings > Integrations), Inkpill adds hooks to that program's own settings file, after showing you every line and saving a copy. The program then starts `inkpill.exe --hook` at each step and hands it what it hands every hook, which can include your prompts, commands and file contents. Inkpill passes on only the kind of step, the name of the tool and of the project folder, the session's number and which window it runs in, and for a permission request what is being asked, to the island on the same PC. None of it is saved or sent anywhere. *Claude Code limits* reads the percentages Claude Code gives its status line. Inkpill never reads or uses the sign-in of either program.
 
 Auto-hide by app and the thin line over games look at the name of the program in front, and at Windows' own list of games. Neither is saved or sent anywhere.
 

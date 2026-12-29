@@ -116,6 +116,8 @@ impl WindowInner {
             || self.aside.hold
             || self.sm.state != IslandState::Collapsed
             || self.drag.is_some()
+            // A click on it leads to the agent.
+            || self.agent_calls()
             || held(VK_CONTROL.0 as i32)
         {
             return self.aside.on;

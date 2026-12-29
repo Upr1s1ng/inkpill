@@ -125,6 +125,19 @@ impl WindowInner {
                     self.app_sessions = self.audio.list_app_sessions();
                 }
             }
+            UiAction::AgentAnswer(id, allow) => self.answer_agent(id, allow),
+            UiAction::AgentOpen => {
+                if !self.open_agent() && self.sm.state == IslandState::Collapsed {
+                    self.sm.toggle_expand(&cfg);
+                }
+            }
+            UiAction::AgentPreview(agent, limits) => self.preview_agent(agent, limits),
+            UiAction::AgentConnect => self.connect_agent(),
+            UiAction::AgentCancel => {
+                self.live_info.agents.preview = None;
+                self.settings_scroll = 0;
+            }
+            UiAction::AgentDisconnect(agent, limits) => self.disconnect_agent(agent, limits),
             UiAction::Collapse => {
                 self.set_smart_focus(None);
                 self.sm.pinned_open = false;
@@ -248,6 +261,7 @@ impl WindowInner {
             }
             UiAction::SettingsGoto(page, scroll) => {
                 self.live_info.find.clear();
+                self.live_info.agents.preview = None;
                 self.settings_page = page;
                 self.settings_scroll = scroll as usize;
             }
@@ -296,7 +310,7 @@ impl WindowInner {
                     Pick::Font => self.reload_fonts(),
                     Pick::Monitor => self.relayout(),
                     Pick::Renderer => self.reload_renderer(),
-                    Pick::Opacity | Pick::Motion | Pick::AutoHide => {}
+                    Pick::Opacity | Pick::Motion | Pick::AutoHide | Pick::AgentHold => {}
                 }
             }
             UiAction::ToastOpen | UiAction::ToastMute => {
@@ -412,6 +426,12 @@ impl WindowInner {
                     self.live_info.log_tail = crate::log::tail(8);
                     self.live_info.net = crate::modules::net::summary();
                 }
+                if i == 6 {
+                    // It may have been changed by hand.
+                    self.live_info.agents.error.clear();
+                    self.start_agents();
+                }
+                self.live_info.agents.preview = None;
                 self.settings_page = i;
                 self.settings_scroll = 0;
             }

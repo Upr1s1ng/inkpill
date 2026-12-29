@@ -261,6 +261,8 @@ pub enum PeekKind {
     Message,
     /// A mirrored Windows notification (its id in the Action Center).
     Toast(u32),
+    /// An AI agent asks for permission. Stays until it is answered or its time is up.
+    Ask(u32),
 }
 
 /// True when `now` (minutes since midnight) lies in `[start, end)`, wrapping past midnight.
@@ -281,6 +283,7 @@ pub fn quiet_bounds(window: u8) -> (u32, u32) {
 fn peek_secs(kind: &PeekKind, cfg: &AppConfig) -> f32 {
     let base = match kind {
         PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) => return 1.6,
+        PeekKind::Ask(_) => return f32::MAX,
         PeekKind::Media | PeekKind::Image => 3.0,
         PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) | PeekKind::DeviceLow(_) => 4.0,
         PeekKind::Copied => 1.8,
@@ -399,6 +402,10 @@ pub struct IslandStateMachine {
     pub expanded_h: f32,
     /// While true the owner drives `width.value` itself (text-synced glide) and the spring sits out.
     pub width_glide: bool,
+    /// Size of the permission card.
+    ask_size: (f32, f32),
+    /// A click on the island leads somewhere else right now, so resting on it opens it later.
+    pub slow_hover: bool,
     /// Slid out of view until the pointer reaches the screen edge (`Pick::AutoHide`).
     pub tucked: bool,
     /// 0..1, how far the second activity's bubble has come out beside the island.
@@ -443,6 +450,8 @@ impl IslandStateMachine {
             live_tall: false,
             expanded_h: cfg.expanded_height,
             width_glide: false,
+            ask_size: (0.0, 0.0),
+            slow_hover: false,
             tucked: false,
             bubble: SpringValue::new(0.0),
             tab_fade: SpringValue::new(1.0),
@@ -507,6 +516,10 @@ impl IslandStateMachine {
                     self.width.set_target((cfg.collapsed_width.max(self.live_width.unwrap_or(0.0)) + 96.0).min(cfg.expanded_width));
                     self.height.set_target(cfg.collapsed_height + 8.0);
                     self.corner_radius.set_target(16.0);
+                } else if self.asking().is_some() {
+                    self.width.set_target(self.ask_size.0);
+                    self.height.set_target(self.ask_size.1);
+                    self.corner_radius.set_target(26.0);
                 } else {
                     self.width.set_target(cfg.peek_width);
                     self.height.set_target(cfg.peek_height);
@@ -731,6 +744,14 @@ impl IslandStateMachine {
             self.put_away(PeekBanner { kind, title: title.into(), subtitle: subtitle.into(), started_at: now, duration_secs });
             return keep;
         }
+        if self.asking().is_some() {
+            // Nothing may push the card away, or change it under the pointer.
+            let keep = kind.important() || !kind.urgent();
+            if keep {
+                self.queue_up(PeekBanner { kind, title: title.into(), subtitle: subtitle.into(), started_at: now, duration_secs });
+            }
+            return keep;
+        }
         if let (IslandState::Peek, Some(p)) = (self.state, self.peek.as_mut()) {
             if p.kind.same_slot(&kind) {
                 p.kind = kind;
@@ -754,10 +775,7 @@ impl IslandStateMachine {
                 if !banner.kind.urgent() {
                     // Let the one on screen finish; drop the oldest waiting one when too many pile up.
                     self.peek = Some(cur);
-                    if self.queue.len() >= PEEK_QUEUE {
-                        self.queue.pop_front();
-                    }
-                    self.queue.push_back(banner);
+                    self.queue_up(banner);
                     return true;
                 }
                 if !cur.kind.urgent() {
@@ -767,6 +785,33 @@ impl IslandStateMachine {
         }
         self.present(banner, cfg);
         true
+    }
+
+    fn queue_up(&mut self, p: PeekBanner) {
+        if self.queue.len() >= PEEK_QUEUE {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(p);
+    }
+
+    /// The permission request on screen.
+    pub fn asking(&self) -> Option<u32> {
+        match self.peek.as_ref().map(|p| &p.kind) {
+            Some(PeekKind::Ask(id)) if self.state == IslandState::Peek => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// Shows a permission request in place of whatever peek there is, which comes back after it.
+    pub fn show_ask(&mut self, id: u32, title: String, subtitle: String, size: (f32, f32), cfg: &AppConfig) {
+        if self.state == IslandState::Peek && self.asking().is_none() {
+            if let Some(p) = self.peek.take().filter(|p| !p.kind.urgent()) {
+                self.queue.push_front(p);
+            }
+        }
+        self.ask_size = size;
+        let duration_secs = peek_secs(&PeekKind::Ask(id), cfg);
+        self.present(PeekBanner { kind: PeekKind::Ask(id), title, subtitle, started_at: Instant::now(), duration_secs }, cfg);
     }
 
     fn present(&mut self, mut p: PeekBanner, cfg: &AppConfig) {
@@ -933,7 +978,8 @@ impl IslandStateMachine {
 
         if self.state == IslandState::Collapsed && self.hover_active && !cfg.open_click && !self.tucked {
             if let Some(since) = self.hover_since {
-                if now.duration_since(since).as_millis() as u64 >= cfg.hover_expand_delay_ms {
+                let wait = if self.slow_hover { cfg.hover_expand_delay_ms.max(900) } else { cfg.hover_expand_delay_ms };
+                if now.duration_since(since).as_millis() as u64 >= wait {
                     self.expand(self.active_tab, cfg);
                     changed = true;
                 }
@@ -1065,6 +1111,25 @@ mod queue_tests {
         sm.dismiss_peek(&cfg);
         sm.dismiss_peek(&cfg);
         assert_eq!(sm.state, IslandState::Collapsed);
+    }
+
+    #[test]
+    fn nothing_pushes_a_permission_request_away() {
+        let (mut sm, cfg) = machine();
+        sm.show_peek(PeekKind::Toast(1), "msg", "", &cfg);
+        sm.show_ask(7, "Claude Code wants to use Bash".into(), String::new(), (460.0, 180.0), &cfg);
+        assert_eq!((sm.asking(), sm.waiting(), sm.height.target), (Some(7), 1, 180.0));
+        assert!(!sm.show_peek(PeekKind::Volume { level: 0.5, muted: false }, "Volume", "", &cfg));
+        assert!(sm.show_peek(PeekKind::LowBattery(5), "Low battery", "", &cfg));
+        assert_eq!((sm.asking(), sm.waiting()), (Some(7), 2));
+        // The next request takes the card over; the others still wait.
+        sm.show_ask(8, "Next".into(), String::new(), (460.0, 150.0), &cfg);
+        assert_eq!((sm.asking(), sm.waiting(), sm.height.target), (Some(8), 2, 150.0));
+        sm.dismiss_peek(&cfg);
+        assert_eq!((title(&sm), sm.asking()), ("msg", None));
+        sm.show_ask(9, "Again".into(), String::new(), (460.0, 150.0), &cfg);
+        sm.expand(ExpandedTab::Today, &cfg);
+        assert_eq!(sm.asking(), None);
     }
 
     #[test]

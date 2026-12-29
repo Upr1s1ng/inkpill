@@ -187,17 +187,20 @@ pub enum Pick {
     AutoHide,
     /// Springs: 0 with a little bounce, 1 quick, 2 without any overshoot.
     Motion,
+    /// How long an AI agent waits for a click on its request (`agents::HOLD_SECS`).
+    AgentHold,
 }
 
 impl Pick {
     /// (pick, config key, number of choices); the default is always 0.
-    pub const ALL: [(Pick, &'static str, u8); 6] = [
+    pub const ALL: [(Pick, &'static str, u8); 7] = [
         (Pick::Monitor, "monitor", 5),
         (Pick::Font, "font", 4),
         (Pick::Opacity, "opacity", 3),
         (Pick::Renderer, "renderer", 2),
         (Pick::AutoHide, "auto_hide", 4),
         (Pick::Motion, "motion", 3),
+        (Pick::AgentHold, "agent_hold", 5),
     ];
 }
 

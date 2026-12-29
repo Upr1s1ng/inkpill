@@ -16,6 +16,10 @@
 
 **A song shows no translation.** The free service has a daily limit per connection. Translations are saved with the lyrics, so a song is only sent once.
 
+**Claude Code or Codex doesn't show on the island.** Hooks are read when a session starts, so start a new one. In Codex, type `/hooks` and trust the entries. If Settings > Integrations says *Needs a repair*, Inkpill was moved or renamed: press *Repair*. Claude Code's `disableAllHooks` setting switches hooks off.
+
+**The agent asks in its own window instead of on the island.** That is what happens when the island is open or hidden, during Do not disturb, when the agent's window is already in front, and when *Time to answer* is Off.
+
 **Something crashed.** Settings > About > *Logs* opens the log folder; `crash.log` is written on a panic. *Copy debug info* and *Report a problem* give a ready-to-paste report with no secrets.
 
 **Reset everything.** Settings > About > *Reset settings* (tasks, shelf and links are kept), or delete `%LOCALAPPDATA%\Inkpill\config.json`.

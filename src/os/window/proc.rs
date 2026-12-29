@@ -44,6 +44,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             WM_LIVE_UPDATE => Some(&MISSED_LIVE),
             WM_TOASTS => Some(&MISSED_TOASTS),
             WM_JOB => Some(&MISSED_JOB),
+            WM_AGENTS => Some(&MISSED_AGENTS),
             WM_DISPLAYCHANGE | WM_DPICHANGED => Some(&MISSED_LAYOUT),
             WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => Some(&MISSED_LAYOUT),
             WM_HOTKEY => {
@@ -146,6 +147,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_JOB => {
             w.on_jobs();
+            LRESULT(0)
+        }
+        WM_AGENTS => {
+            w.on_agents();
             LRESULT(0)
         }
         WM_UPDATE_STATE => {
@@ -307,6 +312,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_LBUTTONDOWN => {
             let (px, py) = w.mouse_dip(lparam);
+            w.agents.pressed = Some(Instant::now());
             if let Some((r, kind, id)) = w.hits.slider_at(px, py) {
                 w.drag = Some((kind, id));
                 SetCapture(hwnd);
@@ -372,6 +378,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 w.tick();
                 w.paint();
             }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL if w.sm.asking().is_some() => {
+            w.scroll_ask(((wparam.0 >> 16) & 0xFFFF) as i16 > 0);
             LRESULT(0)
         }
         WM_MOUSEWHEEL if matches!(w.sm.state, IslandState::Collapsed | IslandState::Peek) => {
@@ -525,6 +535,9 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     }
                     if MISSED_JOB.swap(false, Ordering::Relaxed) {
                         w.on_jobs();
+                    }
+                    if MISSED_AGENTS.swap(false, Ordering::Relaxed) {
+                        w.on_agents();
                     }
                     if MISSED_TASKBAR.swap(false, Ordering::Relaxed) {
                         w.add_tray_icon();

@@ -26,6 +26,7 @@ use crate::ui::icons::*;
 use crate::ui::theme::*;
 use crate::util::{fmt_duration, local_now, long_date};
 
+mod agent_card;
 mod big_lyrics;
 mod collapsed;
 mod ticker;
@@ -38,6 +39,8 @@ mod shelf;
 mod controls;
 mod discord;
 mod settings;
+pub use agent_card::{agent_color, agent_dot_w, agent_live_width, ask_rows, ask_size, ASK_ROWS};
+use agent_card::*;
 pub use big_lyrics::draw_big_lyrics;
 pub use collapsed::{draw_game_bar, lyric_ticker_active, slots_width, talkers, BUBBLE};
 use collapsed::*;
@@ -235,6 +238,15 @@ pub enum UiAction {
     /// Search result: page and scroll offset of a setting.
     SettingsGoto(u8, u16),
     OpenChangelog,
+    /// Allow (true) or deny the permission request with this number.
+    AgentAnswer(u32, bool),
+    /// Brings the agent's own window forward.
+    AgentOpen,
+    /// Shows what connecting an agent (or, with true, its limits) would write.
+    AgentPreview(crate::modules::agents::Agent, bool),
+    AgentConnect,
+    AgentCancel,
+    AgentDisconnect(crate::modules::agents::Agent, bool),
 }
 
 /// Something the keyboard can land on.
@@ -1287,8 +1299,10 @@ pub fn draw_shell(
             Some(Live::Stopwatch) => AMBER,
             Some(Live::Music) => data.accent(),
             Some(Live::Job) => VIOLET,
+            Some(Live::Agent) => data.live.agents.summary.as_ref().map_or(AMBER, |s| agent_color(s.show)),
             Some(_) => EMERALD,
             None if data.discord.in_voice() => EMERALD,
+            None if data.live.agents.summary.is_some() => data.live.agents.summary.as_ref().map_or(AMBER, |s| agent_color(s.show)),
             None => rgba(255, 255, 255, 0.0),
         };
         if dot.a > 0.0 {
@@ -1296,7 +1310,7 @@ pub fn draw_shell(
         }
         hits.push(
             Rect::new(x - 6.0, y, w + 12.0, h + 6.0),
-            UiAction::ToggleExpand,
+            if data.stage.main == Some(Live::Agent) { UiAction::AgentOpen } else { UiAction::ToggleExpand },
         );
         return;
     }
@@ -1370,6 +1384,8 @@ pub fn draw_shell(
         IslandState::Peek => {
             let target_h = if sm.peek.as_ref().map(|p| p.kind.is_hud()).unwrap_or(false) {
                 ch + 8.0
+            } else if sm.asking().is_some() {
+                sm.height.target
             } else {
                 cfg.peek_height
             };
@@ -1387,15 +1403,20 @@ pub fn draw_shell(
                 let layered = d2d.push_opacity(1.0 - q * q);
                 // Privacy dots take a slot at the right end, iOS-style.
                 let dots = data.sensors.mic as u8 + data.sensors.camera as u8;
-                let dot_w = if dots > 0 {
-                    6.0 + 9.0 * dots as f32
-                } else {
-                    0.0
-                };
+                let agent_w = agent_dot_w(data.live, &data.stage);
+                let dot_w = agent_w
+                    + if dots > 0 {
+                        6.0 + 9.0 * dots as f32
+                    } else {
+                        0.0
+                    };
                 // A two-row lyric makes the island 16 DIP taller; the content box must follow it
                 // or the text sits against the top edge.
                 let cap = ch + if sm.live_tall { 20.0 } else { 4.0 };
                 draw_collapsed(d2d, sm, cfg, data, x, y, w - dot_w, h.min(cap), hits);
+                if agent_w > 0.0 {
+                    draw_agent_dot(d2d, data, x + w - dot_w + agent_w - 6.0, y + h.min(cap) * 0.5);
+                }
                 if dots > 0 {
                     let cy = y + h.min(cap) * 0.5;
                     let mut dx = x + w - 14.0;
@@ -1663,6 +1684,13 @@ fn draw_peek(
         return;
     };
     let cy = y + h * 0.5;
+
+    if let PeekKind::Ask(_) = p.kind {
+        if let Some(a) = &data.live.agents.ask {
+            draw_ask(d2d, a, Rect::new(x, y, w, sm.height.target), hits);
+        }
+        return;
+    }
 
     // Compact HUDs: icon | level bar | value
     match &p.kind {

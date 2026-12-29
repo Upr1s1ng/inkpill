@@ -17,6 +17,7 @@ use Pick::*;
 /// (module, what to take, code that replaces what was left out)
 const MODULES: &[(&str, Pick, &str)] = &[
     ("activity", Except(&[]), ""),
+    ("agents", Except(&[]), ""),
     ("audio", Only(&["AppAudioSession", "looks_like_headphones"]), ""),
     ("bluetooth", Only(&["BtDevice", "LOW"]), ""),
     ("brightness", Only(&["BrightnessState"]), ""),

@@ -48,7 +48,7 @@ fn draw_page(d2d: &D2dRenderer, page: usize, cfg: &AppConfig, data: &ShellData<'
         3 => settings_alerts(d2d, cfg, data, body, hits),
         4 => settings_appearance(d2d, cfg, data, body, hits),
         5 => settings_music_focus(d2d, cfg, body, hits),
-        6 => settings_integrations(d2d, data, body, hits),
+        6 => settings_integrations(d2d, cfg, data, body, hits),
         _ => settings_about(d2d, cfg, data, body, hits),
     }
 }
@@ -1343,7 +1343,10 @@ pub(super) fn integration_card(
     }
 }
 
-pub(super) fn settings_integrations(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+pub(super) fn settings_integrations(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+    if let Some(p) = &data.live.agents.preview {
+        return settings_agent_preview(d2d, p, b, hits);
+    }
     use crate::modules::discord::RpcStatus;
     use crate::modules::spotify::SpStatus;
     let card_h = 118.0;
@@ -1441,7 +1444,7 @@ pub(super) fn settings_integrations(d2d: &D2dRenderer, data: &ShellData<'_>, b: 
         &dc_btn,
     );
     d2d.draw_text(
-        "Both links stay on this PC. Inkpill talks to Spotify's web API and to Discord's local app.",
+        "Spotify and Discord stay linked on this PC only. Inkpill talks to Spotify's web API and to Discord's local app.",
         b.x + 4.0,
         b.y + card_h * 2.0 + 30.0,
         b.w - 8.0,
@@ -1450,6 +1453,7 @@ pub(super) fn settings_integrations(d2d: &D2dRenderer, data: &ShellData<'_>, b: 
         &d2d.font_tiny,
         0,
     );
+    settings_agents(d2d, cfg, data, Rect::new(b.x, b.y + card_h * 2.0 + 64.0, b.w, b.h), hits);
 }
 
 pub(super) fn settings_about(
