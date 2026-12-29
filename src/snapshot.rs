@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{AppConfig, IslandStyle};
 use crate::modules::audio::AppAudioSession;
+use crate::modules::bluetooth::BtDevice;
 use crate::modules::brightness::BrightnessState;
 use crate::modules::clipboard::ClipEntry;
 use crate::modules::command;
@@ -151,6 +152,11 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         .find(|(n, _)| name.contains(n))
         .map(|(_, t)| *t);
         let command = cmd_text.and_then(|t| command::parse(t, &shortcuts));
+        let bt_devices: Vec<BtDevice> = [("WH-1000XM5", Some(80)), ("MX Master 3", Some(18)), ("Xbox Wireless Controller", None), ("Keyboard K380", Some(55)), ("Pen", None)]
+            .into_iter()
+            .map(|(n, level)| BtDevice { name: n.into(), level })
+            .take(name.split_once("_bt").and_then(|(_, n)| n.parse().ok()).unwrap_or(0))
+            .collect();
         let sys_hist: std::collections::VecDeque<(f32, f32)> = (0..60).map(|i| (0.2 + 0.15 * ((i as f32) * 0.4).sin().abs(), 0.55 + 0.02 * (i as f32 / 10.0))).collect();
         let mut spotify = spotify.clone();
         spotify.view = {
@@ -260,6 +266,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             sys: crate::modules::sysstats::SysStats { cpu: 0.27, gpu: 0.41, ram: 0.58, disk: 0.64, net_down: 2_400_000.0, net_up: 180_000.0 },
             sys_hist: &sys_hist,
             top_proc: Some(("chrome.exe".to_string(), 0.12)),
+            bt_devices: &bt_devices,
             task_pop: None,
             sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },
         };
@@ -362,8 +369,11 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_timer", PeekKind::Timer, "Focus session done", "Nice work — take a short break"),
         ("peek_usb_in", PeekKind::Usb(true), "USB device connected", "USB GAMING MOUSE"),
         ("peek_usb_out", PeekKind::Usb(false), "USB device removed", "USB GAMING MOUSE"),
-        ("peek_bt_in", PeekKind::Bluetooth(true), "Bluetooth connected", "WH-1000XM5"),
-        ("peek_bt_out", PeekKind::Bluetooth(false), "Bluetooth disconnected", "WH-1000XM5"),
+        ("peek_bt_in", PeekKind::Bluetooth { connected: true, level: None }, "Bluetooth connected", "WH-1000XM5"),
+        ("peek_bt_level", PeekKind::Bluetooth { connected: true, level: Some(80) }, "Bluetooth connected", "WH-1000XM5"),
+        ("peek_bt_full", PeekKind::Bluetooth { connected: true, level: Some(100) }, "Bluetooth connected", "Xbox Wireless Controller"),
+        ("peek_bt_low", PeekKind::DeviceLow(18), "Low battery", "MX Master 3"),
+        ("peek_bt_out", PeekKind::Bluetooth { connected: false, level: None }, "Bluetooth disconnected", "WH-1000XM5"),
         ("peek_wifi_up", PeekKind::Network { kind: NetKind::Wifi, up: true }, "Wi-Fi connected", "Home Wi-Fi"),
         ("peek_wired_up", PeekKind::Network { kind: NetKind::Wired, up: true }, "Ethernet connected", "Network"),
         ("peek_vpn_up", PeekKind::Network { kind: NetKind::Vpn, up: true }, "VPN connected", "Work VPN"),
@@ -424,6 +434,17 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.hover_active = true;
         let t = if tab == ExpandedTab::Timer { &timer } else { &stopped };
         render(&format!("tab_{}", tab.label().to_lowercase()), &sm, &cfg, &media, t, true);
+    }
+
+    // Controls with Bluetooth devices connected.
+    {
+        let mut sm = IslandStateMachine::new(&cfg);
+        sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::HUD, true, true, false);
+        sm.expand(ExpandedTab::HUD, &cfg);
+        settle(&mut sm);
+        for n in [1, 2, 3, 5] {
+            render(&format!("tab_controls_bt{n}"), &sm, &cfg, &media, &stopped, true);
+        }
     }
 
     {

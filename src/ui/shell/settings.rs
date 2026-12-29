@@ -851,7 +851,7 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellDa
             ),
             (
                 "USB, Bluetooth & network",
-                "Plug-ins, connections, VPN and going offline",
+                "Plug-ins, connections, device batteries, VPN and going offline",
                 cfg.device_alerts,
                 UiAction::ToggleDeviceAlerts,
             ),

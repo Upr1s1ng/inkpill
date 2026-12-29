@@ -71,6 +71,7 @@ use crate::modules::audio::{looks_like_headphones, AppAudioSession, AudioControl
 use crate::modules::brightness::{BrightnessState, BrightnessWorker};
 use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
 use crate::modules::command::{self, CmdKind, Command};
+use crate::modules::bluetooth::{self, BtDevice};
 use crate::modules::devices::{self, DeviceEvent, DeviceMonitor};
 use crate::modules::discord::DiscordController;
 use crate::modules::downloads::DownloadWatcher;
@@ -362,6 +363,7 @@ struct WindowInner {
     stopwatch: Stopwatch,
     focus_mode: FocusMode,
     devices: DeviceMonitor,
+    bt_devices: Vec<BtDevice>,
     last_usb: Option<(DeviceEvent, Instant)>,
     /// Album accent cross-fade: colour we started from, colour we are heading to, and when it began.
     accent_from: (u8, u8, u8),
@@ -636,6 +638,7 @@ impl IslandWindow {
             stopwatch: Stopwatch::default(),
             focus_mode: FocusMode::Pomodoro,
             devices: DeviceMonitor::spawn(hwnd, WM_DEVICES_UPDATE),
+            bt_devices: Vec::new(),
             last_usb: None,
             last_media_accent: None,
             accent_from: DEFAULT_ACCENT,
@@ -1307,6 +1310,7 @@ impl WindowInner {
             sys: self.stats.last,
             sys_hist: &self.stats.hist,
             top_proc: self.stats.top.clone(),
+            bt_devices: &self.bt_devices,
             task_pop: self.task_pop_state(),
         };
         self.d2d.begin_draw();
@@ -1377,7 +1381,11 @@ impl WindowInner {
         let Some(p) = self.sm.peek.as_ref().filter(|p| !p.kind.is_hud()) else {
             return;
         };
-        crate::os::accessibility::announce(self.hwnd, &format!("{}. {}", p.title, p.subtitle));
+        let mut words = format!("{}. {}", p.title, p.subtitle);
+        if let PeekKind::DeviceLow(pct) = p.kind {
+            words.push_str(&format!(", {pct}%"));
+        }
+        crate::os::accessibility::announce(self.hwnd, &words);
         // Reminders already have their own chime.
         let chimes = matches!(p.kind, PeekKind::Water | PeekKind::Task | PeekKind::Timer);
         if self.cfg.on(Flag::UiSounds) && !chimes {

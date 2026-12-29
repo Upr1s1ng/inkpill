@@ -18,6 +18,7 @@ use Pick::*;
 const MODULES: &[(&str, Pick, &str)] = &[
     ("activity", Except(&[]), ""),
     ("audio", Only(&["AppAudioSession"]), ""),
+    ("bluetooth", Only(&["BtDevice", "LOW"]), ""),
     ("brightness", Only(&["BrightnessState"]), ""),
     ("clipboard", Only(&["ClipEntry", "ClipPic"]), ""),
     ("cmdtools", Except(&[]), ""),
@@ -109,6 +110,7 @@ fn foreign(t: &UseTree) -> bool {
     (s.starts_with("windows") && !s.contains("GetLocalTime") && !s.contains("SYSTEMTIME"))
         || s.starts_with("std::os")
         || s.contains("winhttp")
+        || s.contains("DeviceEvent")
         || s.contains("screenshot")
 }
 

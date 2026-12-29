@@ -239,8 +239,10 @@ pub enum PeekKind {
     Image,
     /// A USB device was plugged in (true) or removed (false).
     Usb(bool),
-    /// A Bluetooth device connected (true) or disconnected (false).
-    Bluetooth(bool),
+    /// A Bluetooth device connected or disconnected, with its battery level if it says.
+    Bluetooth { connected: bool, level: Option<u8> },
+    /// A connected Bluetooth device is running out.
+    DeviceLow(u8),
     /// Wi-Fi / Ethernet / VPN came up or went down.
     Network { kind: NetKind, up: bool },
     /// Something was copied to the clipboard (command bar results).
@@ -276,8 +278,10 @@ fn peek_secs(kind: &PeekKind, cfg: &AppConfig) -> f32 {
     let base = match kind {
         PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) => return 1.6,
         PeekKind::Media | PeekKind::Image => 3.0,
-        PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) => 4.0,
+        PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) | PeekKind::DeviceLow(_) => 4.0,
         PeekKind::Copied => 1.8,
+        // The battery level lands a second or so after the device connects.
+        PeekKind::Bluetooth { connected: true, .. } => 3.5,
         PeekKind::Download | PeekKind::Notice | PeekKind::Info | PeekKind::Message => 3.5,
         PeekKind::Toast(_) | PeekKind::Meeting { .. } => 5.0,
         _ => 2.5,
@@ -292,7 +296,7 @@ fn away_summary(items: &[PeekBanner]) -> (String, String) {
         let (one, many) = match p.kind {
             PeekKind::Meeting { .. } => ("meeting", "meetings"),
             PeekKind::Download => ("download", "downloads"),
-            PeekKind::LowBattery(_) => ("low battery", "low battery"),
+            PeekKind::LowBattery(_) | PeekKind::DeviceLow(_) => ("low battery", "low batteries"),
             PeekKind::Task | PeekKind::Water => ("reminder", "reminders"),
             PeekKind::Timer => ("timer done", "timers done"),
             _ => ("notification", "notifications"),
@@ -320,7 +324,7 @@ impl PeekKind {
     pub fn important(&self) -> bool {
         matches!(
             self,
-            Self::Meeting { .. } | Self::Toast(_) | Self::Message | Self::Download | Self::LowBattery(_) | Self::Water | Self::Task | Self::Timer
+            Self::Meeting { .. } | Self::Toast(_) | Self::Message | Self::Download | Self::LowBattery(_) | Self::DeviceLow(_) | Self::Water | Self::Task | Self::Timer
         )
     }
 
@@ -335,7 +339,7 @@ impl PeekKind {
     /// Updates replace a peek of the same kind in place; messages line up instead.
     fn same_slot(&self, other: &PeekKind) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
-            && !matches!(self, Self::Toast(_) | Self::Info | Self::Task | Self::Meeting { .. } | Self::Message)
+            && !matches!(self, Self::Toast(_) | Self::Info | Self::DeviceLow(_) | Self::Task | Self::Meeting { .. } | Self::Message)
     }
 
     /// Peeks that may interrupt another one: they answer a key press or warn about power.
@@ -618,6 +622,24 @@ impl IslandStateMachine {
             }
             self.present(p, cfg);
         }
+    }
+
+    /// Adds the battery level to a connect alert that is on screen or waiting.
+    pub fn bluetooth_level(&mut self, name: &str, pct: u8) {
+        for p in self.peek.iter_mut().chain(self.queue.iter_mut()) {
+            if let PeekKind::Bluetooth { connected: true, level } = &mut p.kind {
+                if p.subtitle == name {
+                    *level = Some(pct);
+                }
+            }
+        }
+    }
+
+    /// Forgets held low-battery warnings for devices that left or were charged since.
+    pub fn check_device_warnings(&mut self, still_low: impl Fn(&str) -> bool) {
+        let keep = |p: &PeekBanner| !matches!(p.kind, PeekKind::DeviceLow(_)) || still_low(&p.subtitle);
+        self.away.retain(keep);
+        self.queue.retain(keep);
     }
 
     /// Kept quiet by Windows' Do Not Disturb or by quiet hours.
@@ -1029,6 +1051,40 @@ mod away_tests {
 
     fn shown(sm: &IslandStateMachine) -> (&str, &str) {
         sm.peek.as_ref().map(|p| (p.title.as_str(), p.subtitle.as_str())).unwrap_or(("", ""))
+    }
+
+    #[test]
+    fn a_held_device_warning_is_dropped_once_it_no_longer_holds() {
+        let (mut sm, cfg) = machine();
+        sm.expand(ExpandedTab::Today, &cfg);
+        sm.show_peek(PeekKind::DeviceLow(18), "Low battery", "Buds", &cfg);
+        sm.show_peek(PeekKind::DeviceLow(15), "Low battery", "Mouse", &cfg);
+        sm.check_device_warnings(|name| name == "Mouse");
+        sm.collapse(&cfg);
+        sm.tick(&cfg);
+        assert_eq!(shown(&sm), ("Low battery", "Mouse"));
+    }
+
+    #[test]
+    fn do_not_disturb_holds_a_device_warning() {
+        let (mut sm, cfg) = machine();
+        sm.do_not_disturb = true;
+        sm.show_peek(PeekKind::DeviceLow(18), "Low battery", "Buds", &cfg);
+        assert!(sm.peek.is_none());
+        sm.do_not_disturb = false;
+        sm.tick(&cfg);
+        assert_eq!(shown(&sm), ("Low battery", "Buds"));
+    }
+
+    #[test]
+    fn the_level_joins_the_right_connect_alert() {
+        let (mut sm, cfg) = machine();
+        let on = PeekKind::Bluetooth { connected: true, level: None };
+        sm.show_peek(on.clone(), "Bluetooth connected", "Buds", &cfg);
+        sm.bluetooth_level("Mouse", 40);
+        assert_eq!(sm.peek.as_ref().unwrap().kind, on);
+        sm.bluetooth_level("Buds", 80);
+        assert_eq!(sm.peek.as_ref().unwrap().kind, PeekKind::Bluetooth { connected: true, level: Some(80) });
     }
 
     #[test]

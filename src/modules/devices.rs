@@ -1,23 +1,17 @@
 //! Event-driven peeks for devices and networks: USB plug/unplug, Bluetooth
 //! connect/disconnect, and Wi-Fi / Ethernet / VPN changes.
 //!
-//! Nothing here polls:
+//! Nothing in this file polls:
 //! * USB arrives as `WM_DEVICECHANGE` on the island window itself.
-//! * Bluetooth uses a WinRT `DeviceWatcher`, which sleeps until Windows reports a change.
+//! * Bluetooth lives in [`super::bluetooth`].
 //! * The network uses `NetworkInformation.NetworkStatusChanged`, debounced because
 //!   Windows fires a burst of events for one real change.
 
-use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use windows::core::{IInspectable, GUID, PCWSTR};
-use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice};
-use windows::Devices::Enumeration::{DeviceInformation, DeviceInformationUpdate, DeviceWatcher};
-use windows::Foundation::TypedEventHandler;
+use windows::core::{GUID, PCWSTR};
 use windows::Networking::Connectivity::{
     ConnectionProfile, NetworkConnectivityLevel, NetworkInformation, NetworkStatusChangedEventHandler,
 };
@@ -35,6 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DEVICE_NOTIFY_WINDOW_HANDLE, DEV_BROADCAST_DEVICEINTERFACE_W, DEV_BROADCAST_HDR,
 };
 
+use super::bluetooth::{self, BtDevice};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetKind {
     Wifi,
@@ -47,6 +43,11 @@ pub enum NetKind {
 pub enum DeviceEvent {
     Usb { connected: bool, name: String },
     Bluetooth { connected: bool, name: String },
+    /// The level of a device whose connect alert just went out.
+    BluetoothLevel { name: String, level: u8 },
+    BluetoothLow { name: String, level: u8 },
+    /// Everything connected now, whenever that or a level changes.
+    BluetoothList(Vec<BtDevice>),
     Network { kind: NetKind, up: bool, name: String },
 }
 
@@ -56,6 +57,8 @@ impl DeviceEvent {
         let (title, sub) = match self {
             Self::Usb { connected, name } => (if *connected { "USB device connected" } else { "USB device removed" }, name.as_str()),
             Self::Bluetooth { connected, name } => (if *connected { "Bluetooth connected" } else { "Bluetooth disconnected" }, name.as_str()),
+            Self::BluetoothLow { name, .. } => ("Low battery", name.as_str()),
+            Self::BluetoothLevel { .. } | Self::BluetoothList(_) => ("", ""),
             Self::Network { kind, up, name } => match (kind, up) {
                 (NetKind::Wifi, true) => ("Wi-Fi connected", name.as_str()),
                 (NetKind::Wired, true) => ("Ethernet connected", name.as_str()),
@@ -79,7 +82,7 @@ impl DeviceMonitor {
         let (tx, rx) = mpsc::channel();
         let raw = hwnd.0 as isize;
         let bt_tx = tx.clone();
-        std::thread::Builder::new().name("inkpill-bluetooth".into()).spawn(move || bluetooth_watch(bt_tx, raw, msg)).ok();
+        std::thread::Builder::new().name("inkpill-bluetooth".into()).spawn(move || bluetooth::watch(move |ev| notify(&bt_tx, raw, msg, ev))).ok();
         std::thread::Builder::new().name("inkpill-network".into()).spawn(move || network_watch(tx, raw, msg)).ok();
         Self { rx }
     }
@@ -203,64 +206,6 @@ fn devnode_string(dev: u32, key: &DEVPROPKEY) -> Option<String> {
         .take_while(|&c| c != 0)
         .collect();
     Some(String::from_utf16_lossy(&units))
-}
-
-// ---------------------------------------------------------------------------
-// Bluetooth (WinRT DeviceWatcher)
-// ---------------------------------------------------------------------------
-
-/// Reports devices as they enter or leave the "connected" set. The initial
-/// enumeration (devices already connected at launch) is remembered silently.
-fn bluetooth_watch(tx: Sender<DeviceEvent>, hwnd: isize, msg: u32) {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
-    let Ok(selector) = BluetoothDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected) else {
-        return;
-    };
-    let Ok(watcher) = DeviceInformation::CreateWatcherAqsFilter(&selector) else {
-        return;
-    };
-    let names: Arc<Mutex<HashMap<String, String>>> = Arc::default();
-    let ready = Arc::new(AtomicBool::new(false));
-
-    let (names_a, ready_a, tx_a) = (names.clone(), ready.clone(), tx.clone());
-    let added = TypedEventHandler::<DeviceWatcher, DeviceInformation>::new(move |_, info| {
-        let info = info.ok()?;
-        let (id, name) = (info.Id()?.to_string(), info.Name()?.to_string());
-        if let Ok(mut m) = names_a.lock() {
-            m.insert(id, name.clone());
-        }
-        if ready_a.load(Ordering::Relaxed) && !name.is_empty() {
-            notify(&tx_a, hwnd, msg, DeviceEvent::Bluetooth { connected: true, name });
-        }
-        Ok(())
-    });
-    let (names_r, ready_r, tx_r) = (names, ready.clone(), tx);
-    let removed = TypedEventHandler::<DeviceWatcher, DeviceInformationUpdate>::new(move |_, update| {
-        let id = update.ok()?.Id()?.to_string();
-        let name = names_r.lock().ok().and_then(|mut m| m.remove(&id));
-        if let (true, Some(name)) = (ready_r.load(Ordering::Relaxed), name) {
-            if !name.is_empty() {
-                notify(&tx_r, hwnd, msg, DeviceEvent::Bluetooth { connected: false, name });
-            }
-        }
-        Ok(())
-    });
-    let done = TypedEventHandler::<DeviceWatcher, IInspectable>::new(move |_, _| {
-        ready.store(true, Ordering::Relaxed);
-        Ok(())
-    });
-    if watcher.Added(&added).is_err() || watcher.Removed(&removed).is_err() || watcher.EnumerationCompleted(&done).is_err() {
-        return;
-    }
-    if watcher.Start().is_err() {
-        return;
-    }
-    // The watcher and its handlers live on this frame; just keep the thread parked.
-    loop {
-        std::thread::park();
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -497,34 +442,5 @@ mod tests {
         let name = friendly_name(&id);
         println!("{id} -> {name:?}");
         assert!(name.is_some());
-    }
-
-    /// Starts the Bluetooth watcher and waits for the initial enumeration to finish.
-    #[test]
-    #[ignore = "talks to the Bluetooth stack"]
-    fn bluetooth_watcher_starts_live() {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-        let selector = BluetoothDevice::GetDeviceSelectorFromConnectionStatus(BluetoothConnectionStatus::Connected).unwrap();
-        let watcher = DeviceInformation::CreateWatcherAqsFilter(&selector).unwrap();
-        let (tx, rx) = mpsc::channel::<()>();
-        let done = TypedEventHandler::<DeviceWatcher, IInspectable>::new(move |_, _| {
-            let _ = tx.send(());
-            Ok(())
-        });
-        let found = Arc::new(Mutex::new(Vec::<String>::new()));
-        let found2 = found.clone();
-        let added = TypedEventHandler::<DeviceWatcher, DeviceInformation>::new(move |_, info| {
-            let n = info.ok()?.Name()?.to_string();
-            found2.lock().unwrap().push(n);
-            Ok(())
-        });
-        watcher.Added(&added).unwrap();
-        watcher.EnumerationCompleted(&done).unwrap();
-        watcher.Start().unwrap();
-        rx.recv_timeout(Duration::from_secs(15)).expect("enumeration should complete");
-        println!("already-connected Bluetooth devices: {:?}", found.lock().unwrap());
-        watcher.Stop().unwrap();
     }
 }

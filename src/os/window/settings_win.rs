@@ -133,6 +133,7 @@ impl WindowInner {
             sys: self.stats.last,
             sys_hist: &self.stats.hist,
             top_proc: None,
+            bt_devices: &[],
             task_pop: None,
         };
         let Some(d2d) = self.settings_d2d.as_ref() else { return };

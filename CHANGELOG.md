@@ -2,6 +2,13 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.83
+
+- Bluetooth alerts show how full the device's battery is, when the device says
+- Controls lists connected headphones, mice, keyboards and controllers with their battery levels
+- One warning at 20% per discharge, kept for later during Do not disturb
+- Bluetooth Low Energy devices are noticed too
+
 ## 0.1.82
 
 - Alerts that arrive while the island is open or hidden are kept: "3 while you were away"

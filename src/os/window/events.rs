@@ -542,13 +542,20 @@ impl WindowInner {
     }
 
     pub(super) fn on_devices(&mut self) {
-        let events = self.devices.drain();
-        // Drain even when alerts are off so the queue never grows.
-        if !self.cfg.device_alerts {
-            return;
+        for ev in self.devices.drain() {
+            match ev {
+                DeviceEvent::BluetoothList(list) => {
+                    let low = |name: &str| list.iter().any(|d| d.name == name && d.level.is_some_and(|l| l <= bluetooth::LOW));
+                    self.sm.check_device_warnings(low);
+                    self.bt_devices = list;
+                }
+                DeviceEvent::BluetoothLevel { name, level } => self.sm.bluetooth_level(&name, level),
+                ev if self.cfg.device_alerts => self.show_device_peek(&ev),
+                _ => {}
+            }
         }
-        for ev in events {
-            self.show_device_peek(&ev);
+        if self.visible {
+            self.paint();
         }
     }
 
@@ -571,11 +578,13 @@ impl WindowInner {
     pub(super) fn show_device_peek(&mut self, ev: &DeviceEvent) {
         let kind = match ev {
             DeviceEvent::Usb { connected, .. } => PeekKind::Usb(*connected),
-            DeviceEvent::Bluetooth { connected, .. } => PeekKind::Bluetooth(*connected),
+            DeviceEvent::Bluetooth { connected, .. } => PeekKind::Bluetooth { connected: *connected, level: None },
+            DeviceEvent::BluetoothLow { level, .. } => PeekKind::DeviceLow(*level),
             DeviceEvent::Network { kind, up, .. } => PeekKind::Network {
                 kind: *kind,
                 up: *up,
             },
+            DeviceEvent::BluetoothLevel { .. } | DeviceEvent::BluetoothList(_) => return,
         };
         let (title, subtitle) = ev.text();
         let cfg = self.cfg.clone();

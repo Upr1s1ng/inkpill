@@ -180,6 +180,7 @@ pub struct Island {
     scroll2: usize,
     sys: SysStats,
     sys_hist: std::collections::VecDeque<(f32, f32)>,
+    bt_devices: Vec<crate::modules::bluetooth::BtDevice>,
     sampled: Instant,
     /// A download that runs, finishes and starts again.
     fetching: Option<Instant>,
@@ -302,6 +303,7 @@ impl Island {
             scroll: 0,
             scroll2: 0,
             sys: SysStats { cpu: 0.12, gpu: 0.08, ram: 0.58, disk: 0.64, net_down: 240_000.0, net_up: 18_000.0 },
+            bt_devices: vec![crate::modules::bluetooth::BtDevice { name: "WH-1000XM5".into(), level: Some(80) }],
             sys_hist: (0..60).map(|i| Self::load_at(i as f32 - 60.0)).collect(),
             sampled: now,
             fetching: None,
@@ -825,7 +827,7 @@ impl Island {
         self.close();
         let (k, t, s) = match n {
             0 => (PeekKind::Volume { level: self.master_vol, muted: false }, "Volume", ""),
-            1 => (PeekKind::Bluetooth(true), "Bluetooth connected", "WH-1000XM5"),
+            1 => (PeekKind::Bluetooth { connected: true, level: Some(80) }, "Bluetooth connected", "WH-1000XM5"),
             2 => (PeekKind::Charging { pct: 78, plugged: true }, "Charging", "Power adapter connected"),
             3 => (PeekKind::Download, "Download complete", "holiday-video.mp4"),
             4 => (PeekKind::CapsLock(true), "Caps Lock", ""),
@@ -1143,6 +1145,7 @@ impl Island {
             sys: self.sys,
             sys_hist: &self.sys_hist,
             top_proc: Some(("chrome.exe".into(), 0.04)),
+            bt_devices: &self.bt_devices,
             task_pop: self.task_pop.map(|(id, t)| (id, t.elapsed().as_secs_f32() / 0.45)).filter(|p| p.1 < 1.0),
         };
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, self.cfg.expanded_width + PAD, &mut self.hits);

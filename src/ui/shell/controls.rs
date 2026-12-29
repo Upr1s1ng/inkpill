@@ -1,6 +1,7 @@
 //! Controls tab: volume, brightness, app mixer and system stats.
 
 use super::*;
+use crate::modules::bluetooth::BtDevice;
 
 pub(super) fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
     let half = (b.w - 12.0) * 0.5;
@@ -112,8 +113,12 @@ pub(super) fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect
     }
 
     // App mixer
-    let mix_h = b.h - 56.0;
-    let mr = Rect::new(b.x, b.y + 56.0, b.w, mix_h);
+    let mut top = b.y + 56.0;
+    if !data.bt_devices.is_empty() {
+        draw_devices(d2d, data.bt_devices, Rect::new(b.x, top, b.w, 36.0));
+        top += 46.0;
+    }
+    let mr = Rect::new(b.x, top, b.w, b.y + b.h - top);
     card(d2d, mr);
     d2d.draw_text(
         "App volume",
@@ -259,6 +264,32 @@ pub(super) fn draw_controls_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect
             &d2d.font_small,
             2,
         );
+    }
+}
+
+/// Connected Bluetooth devices, side by side: a ring and a percentage, or just the name when the
+/// device doesn't say.
+fn draw_devices(d2d: &D2dRenderer, devices: &[BtDevice], r: Rect) {
+    const MAX: usize = 3;
+    let shown = devices.len().min(MAX);
+    let more = devices.len() - shown;
+    let more_w = if more > 0 { 44.0 } else { 0.0 };
+    let gap = 10.0;
+    let w = (r.w - more_w - gap * (shown as f32 - 1.0)) / shown as f32;
+    for (i, dev) in devices.iter().take(shown).enumerate() {
+        let c = Rect::new(r.x + i as f32 * (w + gap), r.y, w, r.h);
+        card(d2d, c);
+        let ix = c.x + 20.0;
+        if let Some(pct) = dev.level {
+            level_ring(d2d, ix, c.cy(), 11.0, 2.0, pct);
+            d2d.draw_text(&format!("{pct}%"), c.x + c.w - 56.0, c.y, 44.0, c.h, level_color(pct), &d2d.font_semibold, 2);
+        }
+        draw_icon_bluetooth(d2d, ix, c.cy(), 5.5, TEXT_SECONDARY);
+        let name_w = c.w - 40.0 - if dev.level.is_some() { 60.0 } else { 12.0 };
+        d2d.draw_text(&fit_text(d2d, &dev.name, &d2d.font_small, name_w), c.x + 40.0, c.y, name_w, c.h, TEXT_PRIMARY, &d2d.font_small, 0);
+    }
+    if more > 0 {
+        d2d.draw_text(&format!("+{more}"), r.x + r.w - more_w, r.y, more_w, r.h, TEXT_MUTED, &d2d.font_small, 2);
     }
 }
 

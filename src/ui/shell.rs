@@ -492,6 +492,8 @@ pub struct ShellData<'a> {
     pub sys_hist: &'a std::collections::VecDeque<(f32, f32)>,
     /// Busiest process (exe name, share of total CPU), while the Controls tab samples.
     pub top_proc: Option<(String, f32)>,
+    /// Connected Bluetooth devices.
+    pub bt_devices: &'a [crate::modules::bluetooth::BtDevice],
     /// Task id and 0..1 progress of the completion pop.
     pub task_pop: Option<(u64, f32)>,
 }
@@ -1025,6 +1027,16 @@ fn text_input(
 }
 
 /// Rounded-square icon badge with a coloured glow, used by peeks.
+fn level_color(pct: u8) -> D2D1_COLOR_F {
+    if pct <= crate::modules::bluetooth::LOW { ROSE } else { EMERALD }
+}
+
+/// A battery level as a ring.
+fn level_ring(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, stroke: f32, pct: u8) {
+    d2d.draw_arc_ring(cx, cy, r, 0.0, 360.0, TRACK_BG, stroke);
+    d2d.draw_arc_ring(cx, cy, r, -90.0, pct.min(100) as f32 * 3.6, level_color(pct), stroke);
+}
+
 fn badge(d2d: &D2dRenderer, r: Rect, col: D2D1_COLOR_F) {
     d2d.fill_glow(
         r.cx(),
@@ -2133,6 +2145,12 @@ fn draw_peek(
             badge(d2d, lead, ROSE);
             draw_battery_glyph(d2d, lead.cx() - 11.0, lead.cy(), 22.0, *pct, false);
         }
+        PeekKind::Bluetooth { connected: true, level: Some(pct) } | PeekKind::DeviceLow(pct) => {
+            level_ring(d2d, lead.cx(), lead.cy(), 19.0, 3.0, *pct);
+            draw_icon_bluetooth(d2d, lead.cx(), lead.cy(), 8.5, TEXT_PRIMARY);
+            d2d.draw_text(&format!("{pct}%"), x + w - 78.0, y, 60.0, h, level_color(*pct), &d2d.font_title, 2);
+            trailing_w = 78.0;
+        }
         PeekKind::Image => {
             if let Some(bmp) = data.shot {
                 d2d.fill_round_rect(
@@ -2218,8 +2236,8 @@ fn draw_peek(
                     PeekKind::Download => (EMERALD, draw_icon_download),
                     PeekKind::Usb(true) => (SKY, draw_icon_usb),
                     PeekKind::Usb(false) => (TEXT_SECONDARY, draw_icon_usb),
-                    PeekKind::Bluetooth(true) => (SKY, draw_icon_bluetooth),
-                    PeekKind::Bluetooth(false) => (TEXT_SECONDARY, draw_icon_bluetooth),
+                    PeekKind::Bluetooth { connected: true, .. } => (SKY, draw_icon_bluetooth),
+                    PeekKind::Bluetooth { .. } => (TEXT_SECONDARY, draw_icon_bluetooth),
                     PeekKind::Network {
                         kind: NetKind::Wifi,
                         up: true,
