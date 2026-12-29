@@ -2,7 +2,7 @@
 # (packaging/fill_manifests.py). Validate with `winget validate` and submit a PR to
 # microsoft/winget-pkgs under manifests/u/Upr1s1ng/Inkpill/<version>/.
 PackageIdentifier: Upr1s1ng.Inkpill
-PackageVersion: 0.1.81
+PackageVersion: 0.1.82
 PackageLocale: en-US
 Publisher: Upr1s1ng
 PackageName: Inkpill
@@ -18,7 +18,7 @@ Installers:
     NestedInstallerFiles:
       - RelativeFilePath: inkpill.exe
         PortableCommandAlias: inkpill
-    InstallerUrl: https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.81/inkpill-portable-x64.zip
-    InstallerSha256: 761eaab009cbbbe2f063dc976596ea6cffb6dc5bf26fe9fb2385645fc154e5d8
+    InstallerUrl: https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.82/inkpill-portable-x64.zip
+    InstallerSha256: 496931e6bd9c6d5a15949576e43062b98e48627aaf10353e7ba30a12c384f6fa
 ManifestType: singleton
 ManifestVersion: 1.6.0
