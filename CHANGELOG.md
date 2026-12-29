@@ -2,6 +2,17 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.82
+
+- Alerts that arrive while the island is open or hidden are kept: "3 while you were away"
+- Do not disturb in Windows is respected without turning on quiet hours
+- Shortcuts: click one in Settings to change it, and see when another app has taken it
+- Shuffle and repeat work without linking Spotify, in any player that offers them
+- The search box lists matching commands while you type
+- Calendar: time zones, skipped dates, monthly and yearly events, and all-day events are right
+- The island hangs below a taskbar at the top of the screen instead of covering it
+- Fixed: a meeting alert could be lost, and a large calendar slowed Inkpill down
+
 ## 0.1.81
 
 - The app has a new name: Inkpill

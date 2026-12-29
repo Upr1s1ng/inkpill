@@ -23,13 +23,13 @@ impl WindowInner {
                 } else {
                     format!("{words} · {label}")
                 };
-                (PeekKind::Timer, "Timer started", sub)
+                (PeekKind::TimerStarted, "Timer started", sub)
             }
             CmdKind::Stopwatch => {
                 self.stopwatch.start();
                 self.focus_mode = FocusMode::Stopwatch;
                 (
-                    PeekKind::Timer,
+                    PeekKind::TimerStarted,
                     "Stopwatch running",
                     "Open the Focus tab to lap".to_string(),
                 )
@@ -235,6 +235,12 @@ impl WindowInner {
             UiAction::OpenChangelog => {
                 command::launch("https://github.com/Upr1s1ng/inkpill/releases");
             }
+            UiAction::FillSearch(i) => {
+                if let Some(h) = command::HINTS.get(i as usize) {
+                    self.search_text = h.fill.into();
+                    self.set_smart_focus(Some(0));
+                }
+            }
             UiAction::PromptCity | UiAction::PromptAccent => {
                 self.select_tab(ExpandedTab::Today);
                 self.search_text = if act == UiAction::PromptCity { "set city " } else { "set accent #" }.into();
@@ -254,7 +260,7 @@ impl WindowInner {
                 match f {
                     Flag::MirrorToasts => self.toasts.set_enabled(on),
                     Flag::BetaUpdates => self.updater.set_beta(on),
-                    Flag::MediaKeys => register_hotkeys(self.hwnd, &self.cfg),
+                    Flag::MediaKeys => self.bind_hotkeys(),
                     Flag::UiSounds if on => crate::os::sounds::peek(),
                     // Fetch this song's lyrics again, now with (or without) a translation.
                     Flag::TranslateLyrics => self.last_track_key.clear(),
@@ -309,12 +315,14 @@ impl WindowInner {
                         &cfg,
                     );
                 }
-                None => self.sm.show_peek(
-                    PeekKind::Notice,
-                    "Nothing to import",
-                    "Put inkpill-settings.json on your Desktop".to_string(),
-                    &cfg,
-                ),
+                None => {
+                    self.sm.show_peek(
+                        PeekKind::Notice,
+                        "Nothing to import",
+                        "Put inkpill-settings.json on your Desktop".to_string(),
+                        &cfg,
+                    );
+                }
             },
             UiAction::OpenLogs => {
                 let dir = crate::config::app_data_dir().join("logs");
@@ -411,10 +419,24 @@ impl WindowInner {
                 self.cfg.save();
             }
             UiAction::SpShuffle => {
-                let on = !self.spotify.snapshot().shuffle;
-                self.spotify.set_shuffle(on);
+                // Through Windows when the player offers it, else through the Spotify link.
+                if let Some(on) = self.media_snap.shuffle {
+                    self.media_snap.shuffle = Some(!on);
+                    self.media.send(MediaCmd::Shuffle(!on));
+                } else {
+                    let on = !self.spotify.snapshot().shuffle;
+                    self.spotify.set_shuffle(on);
+                }
             }
-            UiAction::SpRepeat => self.spotify.cycle_repeat(),
+            UiAction::SpRepeat => {
+                if let Some(m) = self.media_snap.repeat {
+                    let next = (m + 1) % 3;
+                    self.media_snap.repeat = Some(next);
+                    self.media.send(MediaCmd::Repeat(next));
+                } else {
+                    self.spotify.cycle_repeat();
+                }
+            }
             UiAction::SpLike => self.spotify.toggle_like(),
             UiAction::SpLists => {
                 self.show_lists = !self.show_lists;
@@ -673,7 +695,17 @@ impl WindowInner {
             UiAction::SetHotkeyMods(i) => {
                 self.cfg.hotkey_mods = i.min(2);
                 self.cfg.save();
-                register_hotkeys(self.hwnd, &self.cfg);
+                self.bind_hotkeys();
+            }
+            UiAction::RecordHotkey(i) => {
+                if self.live_info.key_rec == Some(i) {
+                    self.stop_recording();
+                } else {
+                    // Let go of them all, so their keys reach the window instead of doing something.
+                    unregister_hotkeys(Some(self.hwnd));
+                    self.live_info.key_rec = Some(i);
+                    self.live_info.key_note = "";
+                }
             }
             UiAction::SetQuietWindow(i) => {
                 self.cfg.quiet_window = i.min(2);

@@ -379,6 +379,8 @@ impl Island {
             artist: s.artist.into(),
             album: s.album.into(),
             is_playing: true,
+            shuffle: None,
+            repeat: None,
             position_secs: at,
             duration_secs: s.secs,
             captured_at: Instant::now(),
@@ -697,6 +699,10 @@ impl Island {
                 self.select_tab(t);
             }
             FocusInput(n) => self.focus(Some(n)),
+            FillSearch(i) => {
+                self.text[0] = command::HINTS[i as usize].fill.into();
+                self.focus(Some(0));
+            }
             SubmitSearch => match command::parse(&self.text[0], &self.shortcuts) {
                 Some(c) => self.run_command(c),
                 None if !self.text[0].trim().is_empty() => {
@@ -1263,9 +1269,18 @@ pub extern "C" fn tab(i: usize) -> usize {
 /// Name of the focused control, written to `buffer`; returns its length.
 #[no_mangle]
 pub extern "C" fn label(i: usize) -> usize {
-    let l = with(i, |s| s.label());
-    let n = l.len().min(256);
-    BUF.with(|b| b.borrow_mut()[..n].copy_from_slice(&l.as_bytes()[..n]));
+    give(&with(i, |s| s.label()))
+}
+
+/// What the box being typed in holds, written to `buffer`; returns its length.
+#[no_mangle]
+pub extern "C" fn typed(i: usize) -> usize {
+    give(&with(i, |s| s.focused.and_then(|n| s.text.get(n as usize)).cloned().unwrap_or_default()))
+}
+
+fn give(s: &str) -> usize {
+    let n = s.len().min(256);
+    BUF.with(|b| b.borrow_mut()[..n].copy_from_slice(&s.as_bytes()[..n]));
     n
 }
 

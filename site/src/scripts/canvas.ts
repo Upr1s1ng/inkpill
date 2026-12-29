@@ -246,6 +246,7 @@ export interface Engine {
   hold_tab(i: number, n: number): void;
   tab(i: number): number;
   label(i: number): number;
+  typed(i: number): number;
   fonts_ready(i: number): void;
   reduced_motion(on: number): void;
   light(on: number): void;

@@ -1,4 +1,5 @@
 
+use std::collections::VecDeque;
 use std::time::Instant;
 
 use crate::config::{AppConfig, IslandStyle};
@@ -211,6 +212,8 @@ impl SpringValue {
 
 /// Most peeks kept waiting at once.
 const PEEK_QUEUE: usize = 4;
+/// Most alerts remembered while the island could not show them.
+const AWAY_MAX: usize = 50;
 
 /// What a transient peek is about; drives its icon, size and layout.
 #[derive(Debug, Clone, PartialEq)]
@@ -224,7 +227,10 @@ pub enum PeekKind {
     Layout,
     Water,
     Task,
+    /// A timer ran out.
     Timer,
+    /// A timer or the stopwatch was started from the command bar.
+    TimerStarted,
     /// Default audio output changed; true when it looks like headphones.
     AudioDevice(bool),
     /// A download finished (the file was added to the shelf).
@@ -241,16 +247,17 @@ pub enum PeekKind {
     Copied,
     /// A command could not be carried out.
     Notice,
-    /// Something worth knowing (settings saved, a meeting soon, a script's message).
+    /// Something worth knowing (settings saved, a new version).
     Info,
+    /// A calendar event is about to start (local-epoch seconds; whether it has a link to join).
+    Meeting { start: i64, link: bool },
+    /// Sent by a script or another program through the pipe.
+    Message,
     /// A mirrored Windows notification (its id in the Action Center).
     Toast(u32),
 }
 
 /// True when `now` (minutes since midnight) lies in `[start, end)`, wrapping past midnight.
-/// Windows Focus Assist / Do Not Disturb is on (refreshed from the slow timer).
-pub static FOCUS_ASSIST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 pub fn in_quiet_window(now: u32, start: u32, end: u32) -> bool {
     if start <= end { now >= start && now < end } else { now >= start || now < end }
 }
@@ -264,12 +271,56 @@ pub fn quiet_bounds(window: u8) -> (u32, u32) {
     }
 }
 
+/// How long a peek stays. The "Alerts stay" setting scales every banner (2.5 s = normal), not the HUDs.
+fn peek_secs(kind: &PeekKind, cfg: &AppConfig) -> f32 {
+    let base = match kind {
+        PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) => return 1.6,
+        PeekKind::Media | PeekKind::Image => 3.0,
+        PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) => 4.0,
+        PeekKind::Copied => 1.8,
+        PeekKind::Download | PeekKind::Notice | PeekKind::Info | PeekKind::Message => 3.5,
+        PeekKind::Toast(_) | PeekKind::Meeting { .. } => 5.0,
+        _ => 2.5,
+    };
+    base * (cfg.peek_duration_ms as f32 / 2500.0).clamp(0.4, 2.0)
+}
+
+/// "3 while you were away" and what they were: "1 meeting, 2 notifications".
+fn away_summary(items: &[PeekBanner]) -> (String, String) {
+    let mut kinds: Vec<(&str, &str, usize)> = Vec::new();
+    for p in items {
+        let (one, many) = match p.kind {
+            PeekKind::Meeting { .. } => ("meeting", "meetings"),
+            PeekKind::Download => ("download", "downloads"),
+            PeekKind::LowBattery(_) => ("low battery", "low battery"),
+            PeekKind::Task | PeekKind::Water => ("reminder", "reminders"),
+            PeekKind::Timer => ("timer done", "timers done"),
+            _ => ("notification", "notifications"),
+        };
+        match kinds.iter_mut().find(|k| k.0 == one) {
+            Some(k) => k.2 += 1,
+            None => kinds.push((one, many, 1)),
+        }
+    }
+    let parts: Vec<String> = kinds.iter().map(|(one, many, n)| format!("{n} {}", if *n == 1 { one } else { many })).collect();
+    let sub = parts.join(", ").replace("1 low battery", "low battery");
+    (format!("{} while you were away", items.len()), sub)
+}
+
 impl PeekKind {
     /// Peeks that answer a user action or warn about power; never silenced by quiet hours.
     pub fn essential(&self) -> bool {
         matches!(
             self,
-            PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) | PeekKind::LowBattery(_) | PeekKind::Media | PeekKind::AudioDevice(_) | PeekKind::Layout
+            PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) | PeekKind::LowBattery(_) | PeekKind::Media | PeekKind::AudioDevice(_) | PeekKind::Layout | PeekKind::TimerStarted
+        )
+    }
+
+    /// Alerts that must not get lost: they wait while the island is hidden, open or kept quiet.
+    pub fn important(&self) -> bool {
+        matches!(
+            self,
+            Self::Meeting { .. } | Self::Toast(_) | Self::Message | Self::Download | Self::LowBattery(_) | Self::Water | Self::Task | Self::Timer
         )
     }
 
@@ -284,7 +335,7 @@ impl PeekKind {
     /// Updates replace a peek of the same kind in place; messages line up instead.
     fn same_slot(&self, other: &PeekKind) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
-            && !matches!(self, Self::Toast(_) | Self::Info | Self::Task)
+            && !matches!(self, Self::Toast(_) | Self::Info | Self::Task | Self::Meeting { .. } | Self::Message)
     }
 
     /// Peeks that may interrupt another one: they answer a key press or warn about power.
@@ -317,7 +368,11 @@ pub struct IslandStateMachine {
     pub corner_radius: SpringValue,
     pub peek: Option<PeekBanner>,
     /// Peeks waiting for the current one to finish.
-    queue: std::collections::VecDeque<PeekBanner>,
+    queue: VecDeque<PeekBanner>,
+    /// Important alerts that could not show yet, oldest first.
+    away: VecDeque<PeekBanner>,
+    /// Windows' Do Not Disturb is on (refreshed from the slow timer).
+    pub do_not_disturb: bool,
     /// Counts peeks as they appear (drives the optional sound and Narrator).
     pub peek_seq: u32,
     pub pinned_open: bool,
@@ -361,6 +416,8 @@ impl IslandStateMachine {
             corner_radius: SpringValue::new(rad),
             peek: None,
             queue: Default::default(),
+            away: Default::default(),
+            do_not_disturb: false,
             peek_seq: 0,
             pinned_open: false,
             fullscreen_hidden: false,
@@ -477,7 +534,7 @@ impl IslandStateMachine {
             IslandState::Collapsed
         };
         self.peek = None;
-        self.queue.clear();
+        self.put_queue_away();
         self.hover_since = None;
         self.leave_since = None;
         self.collapse_deadline = None;
@@ -501,7 +558,7 @@ impl IslandStateMachine {
         self.state = IslandState::Expanded;
         self.active_tab = tab;
         self.peek = None;
-        self.queue.clear();
+        self.put_queue_away();
         self.hover_since = None;
         self.leave_since = None;
         self.collapse_deadline = None;
@@ -519,55 +576,94 @@ impl IslandStateMachine {
         }
     }
 
+    /// Alerts still waiting for their turn are not lost when the queue has to go.
+    fn put_queue_away(&mut self) {
+        while let Some(p) = self.queue.pop_front() {
+            self.put_away(p);
+        }
+    }
+
+    fn put_away(&mut self, p: PeekBanner) {
+        if !p.kind.important() {
+            return;
+        }
+        // One water reminder or battery warning says it all; the latest wins.
+        if matches!(p.kind, PeekKind::Water | PeekKind::LowBattery(_)) {
+            self.away.retain(|o| !o.kind.same_slot(&p.kind));
+        }
+        if self.away.len() >= AWAY_MAX {
+            self.away.pop_front();
+        }
+        self.away.push_back(p);
+    }
+
+    /// Shows what arrived while the island was hidden, open or kept quiet: a single alert as it
+    /// was, several as one "3 while you were away".
+    fn replay_away(&mut self, cfg: &AppConfig) {
+        if self.away.iter().all(|p| self.silenced(&p.kind, cfg)) {
+            return;
+        }
+        let (hold, mut show): (VecDeque<_>, VecDeque<_>) =
+            std::mem::take(&mut self.away).into_iter().partition(|p| self.silenced(&p.kind, cfg));
+        self.away = hold;
+        let banner = if show.len() == 1 {
+            show.pop_front()
+        } else {
+            let (title, sub) = away_summary(show.make_contiguous());
+            Some(PeekBanner { kind: PeekKind::Message, title, subtitle: sub, started_at: Instant::now(), duration_secs: peek_secs(&PeekKind::Message, cfg) })
+        };
+        if let Some(mut p) = banner {
+            if let PeekKind::Meeting { start, link } = p.kind {
+                p.subtitle = crate::util::meeting_when(start, crate::util::local_epoch_now(), link);
+            }
+            self.present(p, cfg);
+        }
+    }
+
+    /// Kept quiet by Windows' Do Not Disturb or by quiet hours.
+    pub fn silenced(&self, kind: &PeekKind, cfg: &AppConfig) -> bool {
+        if kind.essential() {
+            return false;
+        }
+        // Like Windows itself, let through the alarms people set themselves.
+        if self.do_not_disturb && !matches!(kind, PeekKind::Timer | PeekKind::Task) {
+            return true;
+        }
+        let t = crate::util::local_now();
+        let (qs, qe) = quiet_bounds(cfg.quiet_window);
+        cfg.quiet_hours && in_quiet_window(t.wHour as u32 * 60 + t.wMinute as u32, qs, qe)
+    }
+
     /// Shows a transient peek. A peek of the same kind that is already visible
     /// is updated in place (e.g. holding the volume key) instead of re-animating.
+    /// Important ones that can't show now are kept for later. False when it was dropped.
     pub fn show_peek(
         &mut self,
         kind: PeekKind,
         title: impl Into<String>,
         subtitle: impl Into<String>,
         cfg: &AppConfig,
-    ) {
-        if self.fullscreen_hidden || self.manual_hidden || self.state == IslandState::Expanded {
-            return;
-        }
+    ) -> bool {
         if !cfg.power_alerts && matches!(kind, PeekKind::Charging { .. }) {
-            return;
+            return false;
         }
         if !cfg.reminder_alerts && matches!(kind, PeekKind::Water | PeekKind::Task | PeekKind::Timer) {
-            return;
+            return false;
         }
         if !cfg.key_alerts && matches!(kind, PeekKind::CapsLock(_) | PeekKind::Layout) {
-            return;
+            return false;
         }
-        if cfg.quiet_hours && !kind.essential() && FOCUS_ASSIST.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
+        if matches!(kind, PeekKind::Charging { plugged: true, .. }) {
+            self.away.retain(|p| !matches!(p.kind, PeekKind::LowBattery(_)));
         }
-        if cfg.quiet_hours && !kind.essential() {
-            let t = crate::util::local_now();
-            let (qs, qe) = quiet_bounds(cfg.quiet_window);
-            if in_quiet_window(t.wHour as u32 * 60 + t.wMinute as u32, qs, qe) {
-                return;
-            }
-        }
-        let duration_secs = match kind {
-            PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) => 1.6,
-            PeekKind::Media => 3.0,
-            PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) => 4.0,
-            PeekKind::Download => 3.5,
-            PeekKind::Image => 3.0,
-            PeekKind::Copied => 1.8,
-            PeekKind::Notice | PeekKind::Info => 3.5,
-            PeekKind::Toast(_) => 5.0,
-            _ => 2.5,
-        };
-        // The "Alerts stay" setting scales every banner (2.5 s = normal).
-        let duration_secs = if matches!(kind, PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_)) {
-            duration_secs
-        } else {
-            duration_secs * (cfg.peek_duration_ms as f32 / 2500.0).clamp(0.4, 2.0)
-        };
         let now = Instant::now();
+        let duration_secs = peek_secs(&kind, cfg);
+        let cant_show = self.fullscreen_hidden || self.manual_hidden || self.state == IslandState::Expanded;
+        if cant_show || self.silenced(&kind, cfg) {
+            let keep = kind.important();
+            self.put_away(PeekBanner { kind, title: title.into(), subtitle: subtitle.into(), started_at: now, duration_secs });
+            return keep;
+        }
         if let (IslandState::Peek, Some(p)) = (self.state, self.peek.as_mut()) {
             if p.kind.same_slot(&kind) {
                 p.kind = kind;
@@ -576,7 +672,7 @@ impl IslandStateMachine {
                 p.started_at = now;
                 p.duration_secs = duration_secs;
                 self.last_interaction = now;
-                return;
+                return true;
             }
         }
         let banner = PeekBanner {
@@ -595,7 +691,7 @@ impl IslandStateMachine {
                         self.queue.pop_front();
                     }
                     self.queue.push_back(banner);
-                    return;
+                    return true;
                 }
                 if !cur.kind.urgent() {
                     self.queue.push_front(cur);
@@ -603,6 +699,7 @@ impl IslandStateMachine {
             }
         }
         self.present(banner, cfg);
+        true
     }
 
     fn present(&mut self, mut p: PeekBanner, cfg: &AppConfig) {
@@ -652,6 +749,8 @@ impl IslandStateMachine {
         } else {
             IslandState::Collapsed
         };
+        self.peek = None;
+        self.put_queue_away();
         self.apply_targets(cfg);
     }
 
@@ -666,7 +765,7 @@ impl IslandStateMachine {
             IslandState::Collapsed
         };
         self.peek = None;
-        self.queue.clear();
+        self.put_queue_away();
         self.apply_targets(cfg);
     }
 
@@ -750,6 +849,9 @@ impl IslandStateMachine {
         self.last_step = now;
         let mut changed = false;
 
+        if self.state == IslandState::Collapsed && !self.away.is_empty() {
+            self.replay_away(cfg);
+        }
         if self.state == IslandState::Peek {
             if self.hover_active {
                 self.hold_peek();
@@ -913,5 +1015,75 @@ mod collapse_tests {
         sm.expand(ExpandedTab::Today, &cfg);
         sm.tick(&cfg);
         assert_eq!(sm.state, IslandState::Expanded);
+    }
+}
+
+#[cfg(test)]
+mod away_tests {
+    use super::*;
+
+    fn machine() -> (IslandStateMachine, AppConfig) {
+        let cfg = AppConfig::default();
+        (IslandStateMachine::new(&cfg), cfg)
+    }
+
+    fn shown(sm: &IslandStateMachine) -> (&str, &str) {
+        sm.peek.as_ref().map(|p| (p.title.as_str(), p.subtitle.as_str())).unwrap_or(("", ""))
+    }
+
+    #[test]
+    fn an_important_alert_waits_until_the_panel_closes() {
+        let (mut sm, cfg) = machine();
+        sm.expand(ExpandedTab::Today, &cfg);
+        sm.show_peek(PeekKind::LowBattery(9), "Low battery", "9%", &cfg);
+        assert_eq!(sm.state, IslandState::Expanded);
+        sm.collapse(&cfg);
+        sm.tick(&cfg);
+        assert_eq!(shown(&sm), ("Low battery", "9%"));
+    }
+
+    #[test]
+    fn alerts_from_a_hidden_stretch_come_back_as_one() {
+        let (mut sm, cfg) = machine();
+        sm.set_fullscreen_hidden(true, &cfg);
+        sm.show_peek(PeekKind::Toast(1), "Sam", "hi", &cfg);
+        sm.show_peek(PeekKind::Toast(2), "Alex", "hello", &cfg);
+        sm.show_peek(PeekKind::Download, "Download complete", "a.zip", &cfg);
+        sm.show_peek(PeekKind::Usb(true), "USB stick", "", &cfg);
+        sm.tick(&cfg);
+        assert_eq!(sm.state, IslandState::Hidden);
+        sm.set_fullscreen_hidden(false, &cfg);
+        sm.tick(&cfg);
+        assert_eq!(shown(&sm).0, "3 while you were away");
+        assert_eq!(sm.waiting(), 0);
+    }
+
+    #[test]
+    fn opening_the_panel_keeps_what_was_still_waiting() {
+        let (mut sm, cfg) = machine();
+        for t in ["a", "b", "c"] {
+            sm.show_peek(PeekKind::Toast(1), t, "", &cfg);
+        }
+        sm.expand(ExpandedTab::Today, &cfg);
+        sm.collapse(&cfg);
+        sm.tick(&cfg);
+        assert_eq!(shown(&sm).0, "2 while you were away");
+    }
+
+    #[test]
+    fn do_not_disturb_works_without_quiet_hours() {
+        let (mut sm, mut cfg) = machine();
+        cfg.quiet_hours = false;
+        sm.do_not_disturb = true;
+        sm.show_peek(PeekKind::Toast(1), "Sam", "hi", &cfg);
+        sm.tick(&cfg);
+        assert_eq!(sm.state, IslandState::Collapsed);
+        // An alarm the user set still comes through, and the rest shows once it is over.
+        sm.show_peek(PeekKind::Timer, "Tea", "", &cfg);
+        assert_eq!(shown(&sm).0, "Tea");
+        sm.dismiss_peek(&cfg);
+        sm.do_not_disturb = false;
+        sm.tick(&cfg);
+        assert_eq!(shown(&sm).0, "Sam");
     }
 }

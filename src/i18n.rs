@@ -34,6 +34,10 @@ fn lookup(s: &str, l: usize) -> &str {
 /// (English, [es, de, fr, ja, zh, si, ta]); "" = keep English.
 #[rustfmt::skip]
 static TABLE: &[(&str, [&str; 7])] = &[
+    ("Search, calculate, start a timer…", ["Busca, calcula, pon un temporizador…", "Suchen, rechnen, Timer starten…", "Chercher, calculer, lancer un minuteur…", "検索、計算、タイマー…", "搜索、计算、计时…", "", ""]),
+    ("Enter searches the web", ["Intro busca en la web", "Enter sucht im Web", "Entrée cherche sur le Web", "Enter でウェブ検索", "回车搜索网页", "", ""]),
+    ("Taken by another app", ["Usado por otra app", "Von anderer App belegt", "Pris par une autre app", "他のアプリが使用中", "已被其他应用占用", "", ""]),
+    ("Press the new keys", ["Pulsa las teclas", "Tasten drücken", "Appuyez sur les touches", "新しいキーを押す", "请按新快捷键", "", ""]),
     ("Home", ["Inicio", "Start", "Accueil", "ホーム", "主页", "මුල් පිටුව", "முகப்பு"]),
     ("Music", ["Música", "Musik", "Musique", "音楽", "音乐", "සංගීතය", "இசை"]),
     ("Tasks", ["Tareas", "Aufgaben", "Tâches", "タスク", "任务", "කාර්යයන්", "பணிகள்"]),

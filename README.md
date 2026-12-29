@@ -8,7 +8,7 @@
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange)
 ![AI assisted](https://img.shields.io/badge/made%20with-AI%20assistance-8a5cf6)
 
-A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of your screen: now playing with live karaoke lyrics, volume and brightness HUDs, timers, tasks, water reminders, a file shelf, a command bar and more. Written in **pure Rust** with Direct2D and DirectWrite. No Electron, no WebView, about 70 MB of memory in use.
+A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of your screen: now playing with live karaoke lyrics, volume and brightness HUDs, timers, tasks, water reminders, a file shelf, a command bar and more. Written in **pure Rust** with Direct2D and DirectWrite. No Electron, no WebView. At rest with a song playing it uses about 35 MB of memory of its own.
 
 ![Inkpill home tab](docs/screenshots/home.png)
 
@@ -38,11 +38,11 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 - **Live lyrics** are fetched from [lrclib](https://lrclib.net) with fallbacks (fuzzy matching, then NetEase Music) and cached locally. Lyrics are opt-in (button on the Music tab) and the choice is remembered. A karaoke edge lights each word as it's sung. *Full screen* fills the display with them, and *Translate lyrics* (Settings > Music & Focus) adds your language under each line.
 - **Peeks and HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, audio device switched, finished downloads (with *Open*), copied screenshots (with *Save*), USB / Bluetooth / Wi-Fi / VPN changes, water and task reminders.
 - **Notifications (opt-in):** Windows notifications on the island, with *Open* and per-app mute.
-- **Live activities:** call timer for meeting apps, browser downloads, and progress sent by your own scripts. Alerts queue up; swipe up or right-click to dismiss.
+- **Live activities:** call timer for meeting apps, browser downloads, and progress sent by your own scripts. Alerts queue up; swipe up or right-click to dismiss. Meetings, notifications, downloads and low battery that arrive while the island is open or hidden are kept and shown together afterwards. Windows' *Do not disturb* is respected.
 - **Keyboard and Narrator:** Tab, arrows, Enter and Esc work in the open island and in Settings; Narrator reads alerts.
 - **Tabs:** Home (weather and system cards, in the order you pick; search, now playing, week strip, gauges, quick launch), Music, Tasks (natural times like `Gym 7pm`), Focus (Pomodoro, timer, stopwatch with laps), Water, Shelf & Clipboard (drag files in and out), Controls, Settings.
 - **Shelf & clipboard:** picture previews, missing files marked, pinned clipboard entries that survive a restart, copied pictures.
-- **Light on memory:** the island is drawn by the processor, which keeps about 100 MB of graphics driver out of memory. **Appearance > Drawing** switches to the graphics card, which uses less processor time while the island is open.
+- **Light on memory:** about 35 MB at rest and 40 to 60 MB while open (private memory of v0.1.82 on Windows 11, one 1080p screen at 100%, a song playing). The island is drawn by the processor, which keeps about 100 MB of graphics driver out of memory. **Appearance > Drawing** switches to the graphics card, which uses less processor time while the island is open.
 - **Gaming-safe:** hides over fullscreen apps, never steals focus, clicks outside the island pass through. Optional exclusion from screen capture (OBS, Zoom, Teams).
 
 <details>
@@ -60,7 +60,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 | `upper/lower/title/slug text`, `count text`, `urlenc/urldec text` | text tools |
 | `epoch 1700000000`, `date +30d`, `days until 2027-01-01` | timestamps and date maths |
 | `win chrome` | window switcher: Enter brings the matching window to the front |
-| `next` / `agenda`, `join` | next event from `%LOCALAPPDATA%\Inkpill\calendar.ics` (or a path in `calendar_path.txt`); `join` opens its Teams/Zoom/Meet link; a peek appears 5 min before |
+| `next` / `agenda`, `join` | next event from `%LOCALAPPDATA%\Inkpill\calendar.ics` (or a path in `calendar_path.txt`); `join` opens its Teams/Zoom/Meet link; a peek appears 5 min before. Time zones, repeating events (daily to yearly), skipped dates and all-day events are understood |
 | `weather colombo` | current weather for the city you type (Open-Meteo; only the city name is sent) |
 | `set accent #ff8800`, `set city colombo` | custom accent colour, city for the Home weather card (`set city off` removes it) |
 | `open notepad`, `open github.com` | launches a pinned app, alias, site or path |
@@ -210,13 +210,15 @@ Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widge
 | Click a tab or button under the island | Just click it: the island fades and lets the click through |
 | Use the island while it covers something | Hold `Ctrl`, or rest the pointer against the top edge of the screen |
 | Hide / show | `Ctrl+Alt+D` |
-| Web search / command bar | `Ctrl+Alt+Space` |
+| Web search / command bar (matching commands are listed as you type) | `Ctrl+Alt+Space` |
 | Previous / next tab | `Ctrl+Alt+Left` / `Ctrl+Alt+Right` (opens the island if closed) |
 | Volume | Scroll over the collapsed island |
 | Switch tabs | Scroll over the tab bar |
 | Play / pause | Middle-click the island |
 | Shelf | Drag files over the island; drag them back out |
 | Menu | Right-click the island or tray icon |
+
+To change a shortcut, click it in *Settings > General* and press the new keys. If another app already holds a shortcut, it says so there.
 
 ## Build from source
 

@@ -117,7 +117,8 @@ export class Isle extends EventTarget {
       if (e.button) return;
       send(2, e);
       this.dispatchEvent(new Event('use'));
-      if (this.byTouch && x.flags(i) & 2) input.focus({ preventScroll: true });
+      // A click can fill the box in (a suggested command), and it took the focus off it.
+      if (x.flags(i) & 2) { input.hidden = false; input.value = this.read(x.typed(i)); input.focus({ preventScroll: true }); }
     });
     touch.addEventListener('pointercancel', () => { x.pointer(i, 2, -99, -99); this.wake(); });
     touch.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') send(3, e); });
@@ -132,12 +133,16 @@ export class Isle extends EventTarget {
       x.key(i, k);
       if (typing) input.value = '';
       this.wake(true);
-      if (!typing) this.say.textContent = new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.buffer(), x.label(i)));
+      if (!typing) this.say.textContent = this.read(x.label(i));
       this.dispatchEvent(new Event('use'));
     });
     input.addEventListener('input', () => { x.type_text(i, this.put(input.value)); this.wake(); });
     input.addEventListener('blur', () => { if (x.flags(i) & 2) { x.key(i, 5); this.wake(); } });
     touch.addEventListener('blur', () => { if (!touch.contains(document.activeElement) && x.flags(i) & 8 && !touch.matches(':hover')) setTimeout(() => { if (!touch.contains(document.activeElement)) { x.key(i, 5); this.wake(); } }); });
+  }
+
+  private read(n: number) {
+    return new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.buffer(), n));
   }
 
   private put(s: string) {

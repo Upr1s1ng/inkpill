@@ -32,5 +32,5 @@ const shortcuts = await render(shortcutsMd);
   ))}
   <section class="band" id="commands"><div class="wrap stackv"><h2>Command bar cheat sheet</h2><p>Open it with Ctrl+Alt+Space.</p><div class="cmds" style="width:100%" set:html={commands} />
     <h3 style="margin-top:20px">With Spotify linked</h3><p class="cmds"><code>sp &lt;song&gt;</code> plays the top match, <code>queue &lt;song&gt;</code> adds it to the queue, <code>play &lt;playlist&gt;</code> starts a playlist, and <code>device &lt;name&gt;</code> moves playback to another device.</p></div></section>
-  <section class="band d3" id="shortcuts"><div class="wrap stackv"><h2>Controls and shortcuts</h2><p>Prefer other keys? Settings can switch Ctrl+Alt to Ctrl+Shift or Win+Alt.</p><div class="cmds" style="width:100%" set:html={shortcuts} /></div></section>
+  <section class="band d3" id="shortcuts"><div class="wrap stackv"><h2>Controls and shortcuts</h2><p>Prefer other keys? Click a shortcut in Settings and press the ones you want.</p><div class="cmds" style="width:100%" set:html={shortcuts} /></div></section>
 </Page>

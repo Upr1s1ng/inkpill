@@ -1,6 +1,7 @@
 //! The window procedure and the borrow-guard replay (see ARCHITECTURE.md).
 
 use super::*;
+use windows::Win32::UI::WindowsAndMessaging::{SPI_SETWORKAREA, WM_SETTINGCHANGE};
 
 pub(super) unsafe extern "system" fn win_event_proc(
     _hook: HWINEVENTHOOK,
@@ -44,6 +45,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             WM_TOASTS => Some(&MISSED_TOASTS),
             WM_JOB => Some(&MISSED_JOB),
             WM_DISPLAYCHANGE | WM_DPICHANGED => Some(&MISSED_LAYOUT),
+            WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => Some(&MISSED_LAYOUT),
             WM_HOTKEY => {
                 MISSED_HOTKEY.store(wparam.0 as u32, Ordering::Relaxed);
                 SetTimer(Some(hwnd), TIMER_REPLAY_ID, 150, None);
@@ -608,7 +610,6 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 IDM_HIDE => {
                     let cfg = w.cfg.clone();
                     w.sm.toggle_manual_hide(&cfg);
-                    w.replay_missed();
                     w.tick();
                     w.paint();
                 }
@@ -626,6 +627,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
         }
         WM_DPICHANGED => {
             w.dpi = (wparam.0 & 0xFFFF).max(96) as f32;
+            w.on_display_change();
+            LRESULT(0)
+        }
+        // A taskbar was moved or changed how it hides.
+        WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => {
             w.on_display_change();
             LRESULT(0)
         }

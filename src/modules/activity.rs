@@ -43,6 +43,11 @@ pub struct LiveInfo {
     pub monitors: usize,
     pub weather: Option<crate::modules::weather::Report>,
     pub battery_health: Option<f32>,
+    /// Shortcuts another app holds, one bit per action (see `hotkeys`).
+    pub keys_taken: u16,
+    /// Shortcut being recorded in Settings, and why the last try was refused.
+    pub key_rec: Option<u8>,
+    pub key_note: &'static str,
     /// Text in the Settings search box.
     pub find: String,
     /// Last lines of the log (About page).

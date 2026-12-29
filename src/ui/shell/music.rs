@@ -323,7 +323,9 @@ pub(super) fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
     {
         src_label = format!("{}  ·  from {}", src_label, n);
     }
-    let chip_cap = if data.sp_ctl { rw - 130.0 } else { rw };
+    let (shuffle, repeat) = play_modes(m, data.sp_ctl.then_some(data.spotify));
+    let icons = data.sp_ctl as u8 + shuffle.is_some() as u8 + repeat.is_some() as u8;
+    let chip_cap = if icons > 0 { rw - 49.0 - 27.0 * icons as f32 } else { rw };
     let src_label = fit_text(d2d, &src_label, &d2d.font_tiny, chip_cap - 34.0);
     let chip_w = d2d.measure_text(&src_label, &d2d.font_tiny) + 34.0;
     let chip = Rect::new(rx, b.y, chip_w.min(chip_cap), 20.0);
@@ -362,50 +364,26 @@ pub(super) fn draw_music_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
         m.is_playing,
         accent,
     );
+    // Right to left, so a player that offers only some of them leaves no gap.
+    let ry = b.y + 10.0;
+    let mut ix = rx + rw - 34.0 - 8.0 - 11.0;
     if data.sp_ctl {
-        let sp = data.spotify;
-        let ry = b.y + 10.0;
-        let x0 = rx + rw - 34.0 - 8.0 - 11.0;
-        icon_button(
-            d2d,
-            hits,
-            x0 - 54.0,
-            ry,
-            11.0,
-            sp.shuffle,
-            UiAction::SpShuffle,
-            |d, x, y, c| draw_icon_shuffle(d, x, y, 6.0, if sp.shuffle { accent } else { c }),
-        );
-        icon_button(
-            d2d,
-            hits,
-            x0 - 27.0,
-            ry,
-            11.0,
-            sp.repeat > 0,
-            UiAction::SpRepeat,
-            |d, x, y, c| {
-                draw_icon_repeat(
-                    d,
-                    x,
-                    y,
-                    6.0,
-                    if sp.repeat > 0 { accent } else { c },
-                    sp.repeat == 2,
-                )
-            },
-        );
-        let liked = sp.liked == Some(true);
-        icon_button(
-            d2d,
-            hits,
-            x0,
-            ry,
-            11.0,
-            liked,
-            UiAction::SpLike,
-            |d, x, y, c| draw_icon_heart(d, x, y, 5.6, if liked { ROSE } else { c }, liked),
-        );
+        let liked = data.spotify.liked == Some(true);
+        icon_button(d2d, hits, ix, ry, 11.0, liked, UiAction::SpLike, |d, x, y, c| {
+            draw_icon_heart(d, x, y, 5.6, if liked { ROSE } else { c }, liked)
+        });
+        ix -= 27.0;
+    }
+    if let Some(mode) = repeat {
+        icon_button(d2d, hits, ix, ry, 11.0, mode > 0, UiAction::SpRepeat, |d, x, y, c| {
+            draw_icon_repeat(d, x, y, 6.0, if mode > 0 { accent } else { c }, mode == 2)
+        });
+        ix -= 27.0;
+    }
+    if let Some(on) = shuffle {
+        icon_button(d2d, hits, ix, ry, 11.0, on, UiAction::SpShuffle, |d, x, y, c| {
+            draw_icon_shuffle(d, x, y, 6.0, if on { accent } else { c })
+        });
     }
     let title = if m.title.is_empty() {
         "Unknown title"

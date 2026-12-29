@@ -6,6 +6,8 @@ include!(concat!(env!("OUT_DIR"), "/app.rs"));
 
 #[path = "../../../src/config.rs"]
 mod config;
+#[path = "../../../src/hotkeys.rs"]
+mod hotkeys;
 #[path = "../../../src/i18n.rs"]
 mod i18n;
 #[path = "../../../src/json_mini.rs"]

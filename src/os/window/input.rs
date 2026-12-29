@@ -166,7 +166,6 @@ impl WindowInner {
         match id {
             HOTKEY_TOGGLE_HIDE => {
                 self.sm.toggle_manual_hide(&cfg);
-                self.replay_missed();
                 self.tick();
                 self.paint();
             }

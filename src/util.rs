@@ -16,6 +16,33 @@ pub fn local_now() -> SYSTEMTIME {
     unsafe { GetLocalTime() }
 }
 
+/// Wall-clock "now" in seconds, as if the local zone were UTC. Calendar events use this scale.
+pub fn local_epoch_now() -> i64 {
+    let t = local_now();
+    crate::modules::cmdtools::days_from_civil(t.wYear as i64, t.wMonth as i64, t.wDay as i64) * 86_400 + local_secs_of_day() as i64
+}
+
+pub fn countdown(secs: i64) -> String {
+    let m = (secs.max(0) + 30) / 60;
+    match m {
+        0 => "now".into(),
+        1..=59 => format!("in {m} min"),
+        _ if m < 1440 => format!("in {}h {:02}m", m / 60, m % 60),
+        _ => format!("in {} d", m / 1440),
+    }
+}
+
+/// Second line of a meeting alert, also when it is shown late.
+pub fn meeting_when(start: i64, now: i64, link: bool) -> String {
+    let late = (now - start) / 60;
+    let when = match late {
+        i64::MIN..=0 => countdown(start - now),
+        1..=59 => format!("started {late} min ago"),
+        _ => format!("started {} h ago", late / 60),
+    };
+    if link { format!("{when} · type join") } else { when }
+}
+
 /// Local calendar day as YYYYMMDD.
 pub fn local_day_key() -> u32 {
     let t = local_now();

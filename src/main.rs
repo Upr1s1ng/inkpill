@@ -6,6 +6,7 @@
 )]
 
 mod config;
+mod hotkeys;
 mod i18n;
 mod json_mini;
 mod legacy;

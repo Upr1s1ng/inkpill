@@ -1,6 +1,7 @@
 //! Tray icon and menu, the app icon, chime and autostart.
 
 use super::*;
+use windows::core::HSTRING;
 
 impl WindowInner {
     pub(super) fn add_tray_icon(&mut self) {
@@ -43,14 +44,17 @@ impl WindowInner {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             let check = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
-            let _ = AppendMenuW(menu, MF_STRING, IDM_TOGGLE, w!("Open / close\tCtrl+Alt+N"));
+            let keys = |i| crate::hotkeys::combo(&self.cfg, i).short();
+            let toggle = HSTRING::from(format!("Open / close\t{}", keys(crate::hotkeys::EXPAND)));
+            let hide = HSTRING::from(format!("Hide Inkpill\t{}", keys(crate::hotkeys::HIDE)));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_TOGGLE, &toggle);
             let _ = AppendMenuW(menu, MF_STRING, IDM_SETTINGS, w!("Settings"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(
                 menu,
                 MF_STRING | check(self.sm.manual_hidden),
                 IDM_HIDE,
-                w!("Hide Inkpill\tCtrl+Alt+D"),
+                &hide,
             );
             let _ = AppendMenuW(
                 menu,

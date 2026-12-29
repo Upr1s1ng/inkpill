@@ -702,6 +702,39 @@ pub(super) fn chip(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, label: &str,
     hits.push(r, action);
 }
 
+/// One shortcut: click it, then press the new keys.
+fn hotkey_row(d2d: &D2dRenderer, cfg: &AppConfig, live: &LiveInfo, row: Rect, i: usize, hits: &mut UiHitMap) {
+    let (what, _, _) = crate::hotkeys::ACTIONS[i];
+    note_row(what, "Keyboard shortcut", row.y);
+    let recording = live.key_rec == Some(i as u8);
+    let taken = live.keys_taken & (1 << i) != 0;
+    let hov = hits.hovered(row);
+    let pill = Rect::new(row.x + 16.0, row.y + 6.0, 148.0, 24.0);
+    d2d.fill_round_rect(pill.x, pill.y, pill.w, pill.h, 8.0, rgba(255, 255, 255, if hov { 0.15 } else { 0.09 }));
+    let combo = crate::hotkeys::combo(cfg, i).text();
+    let (text, col) = match (recording, taken) {
+        (true, _) => ("Press the new keys", TEXT_PRIMARY),
+        (_, true) => (combo.as_str(), TEXT_MUTED),
+        _ => (combo.as_str(), TEXT_PRIMARY),
+    };
+    if recording {
+        d2d.draw_round_rect(pill.x, pill.y, pill.w, pill.h, 8.0, rgba(132, 118, 255, 1.0), 1.5);
+    }
+    d2d.draw_text(text, pill.x, pill.y, pill.w, pill.h, col, &d2d.font_tiny, 1);
+    let tx = pill.x + pill.w + 16.0;
+    d2d.draw_text(what, tx, row.y, 180.0, row.h, TEXT_SECONDARY, &d2d.font_small, 0);
+    let (note, col) = match (recording, taken) {
+        (true, _) if !live.key_note.is_empty() => (live.key_note, AMBER),
+        (true, _) => ("Esc cancels, Backspace resets", TEXT_MUTED),
+        (_, true) => ("Taken by another app", AMBER),
+        _ if hov => ("Change", TEXT_SECONDARY),
+        _ => ("", TEXT_MUTED),
+    };
+    let nx = tx + 130.0;
+    d2d.draw_text(note, nx, row.y, row.x + row.w - 16.0 - nx, row.h, col, &d2d.font_tiny, 2);
+    hits.push(row, UiAction::RecordHotkey(i as u8));
+}
+
 pub(super) fn settings_general(
     d2d: &D2dRenderer,
     cfg: &AppConfig,
@@ -738,53 +771,15 @@ pub(super) fn settings_general(
     );
     let y = b.y + h + 18.0;
     section_label(d2d, b.x, y, b.w, "KEYBOARD SHORTCUTS");
-    let m = ["Ctrl + Alt", "Ctrl + Shift", "Win + Alt"][cfg.hotkey_mods.min(2) as usize];
-    let (kn, ks, kd) = (
-        format!("{m} + N"),
-        format!("{m} + Space"),
-        format!("{m} + D"),
-    );
-    let keys = [
-        (kn.as_str(), "Open or close the island"),
-        (ks.as_str(), "Search and command bar"),
-        (kd.as_str(), "Hide or show the island"),
-    ];
+    let keys: Vec<usize> = crate::hotkeys::SHOWN.into_iter().filter(|i| crate::hotkeys::active(cfg, *i)).collect();
     let r = Rect::new(b.x, y + 22.0, b.w, 36.0 * keys.len() as f32);
     glass(d2d, r, 18.0, 1.0);
-    for (i, (k, d)) in keys.iter().enumerate() {
-        let row = Rect::new(r.x, r.y + i as f32 * 36.0, r.w, 36.0);
-        if i > 0 {
+    for (n, i) in keys.into_iter().enumerate() {
+        let row = Rect::new(r.x, r.y + n as f32 * 36.0, r.w, 36.0);
+        if n > 0 {
             row_divider(d2d, row);
         }
-        let kw = 132.0;
-        d2d.fill_round_rect(
-            row.x + 16.0,
-            row.y + 6.0,
-            kw,
-            24.0,
-            8.0,
-            rgba(255, 255, 255, 0.09),
-        );
-        d2d.draw_text(
-            k,
-            row.x + 16.0,
-            row.y + 6.0,
-            kw,
-            24.0,
-            TEXT_PRIMARY,
-            &d2d.font_tiny,
-            1,
-        );
-        d2d.draw_text(
-            d,
-            row.x + 16.0 + kw + 16.0,
-            row.y,
-            row.w - kw - 48.0,
-            row.h,
-            TEXT_SECONDARY,
-            &d2d.font_small,
-            0,
-        );
+        hotkey_row(d2d, cfg, data.live, row, i, hits);
     }
     let mr = Rect::new(b.x, r.y + r.h + 10.0, b.w, 56.0);
     glass(d2d, mr, 18.0, 1.0);
@@ -793,7 +788,7 @@ pub(super) fn settings_general(
         hits,
         mr,
         "Shortcut keys",
-        "Modifier keys",
+        "For the default ones",
         300.0,
         &["Ctrl+Alt", "Ctrl+Shift", "Win+Alt"],
         cfg.hotkey_mods.min(2) as usize,
@@ -807,7 +802,7 @@ pub(super) fn settings_general(
         b.w,
         &[(
             "Extra shortcuts",
-            "Same keys + P play or pause, + M mute Discord, + F start or pause focus",
+            "Play or pause, mute Discord, and start or pause focus",
             cfg.on(Flag::MediaKeys),
             UiAction::ToggleFlag(Flag::MediaKeys),
         )],

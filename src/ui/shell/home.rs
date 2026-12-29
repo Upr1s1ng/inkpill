@@ -193,9 +193,9 @@ pub(super) fn draw_home_tab(
     );
     let focused = data.focused_input == Some(0);
     let placeholder = if focused {
-        "Search · 12*8, 5 km to mi, 20 usd to eur, t 20m, open notepad"
+        "Try 12*8, 20 usd to eur, t 20m tea, open notepad"
     } else {
-        "Search the web"
+        "Search, calculate, start a timer…"
     };
     text_input(
         d2d,
@@ -216,10 +216,10 @@ pub(super) fn draw_home_tab(
     );
     if !focused && data.search_text.is_empty() {
         d2d.draw_text(
-            "Ctrl+Alt+Space",
-            sr.x + sr.w - 112.0,
+            &crate::hotkeys::combo(cfg, crate::hotkeys::SEARCH).short(),
+            sr.x + sr.w - 164.0,
             sr.y,
-            98.0,
+            150.0,
             sr.h,
             TEXT_MUTED,
             &d2d.font_tiny,
@@ -528,37 +528,17 @@ pub(super) fn draw_home_tab(
             UiAction::MediaNext,
             |d, x, y, c| draw_icon_next(d, x, y, 6.0, c),
         );
-        if data.sp_ctl {
-            let (sp, accent) = (data.spotify, data.accent());
-            icon_button(
-                d2d,
-                hits,
-                left.x + 30.0,
-                cy,
-                13.0,
-                sp.shuffle,
-                UiAction::SpShuffle,
-                |d, x, y, c| draw_icon_shuffle(d, x, y, 6.0, if sp.shuffle { accent } else { c }),
-            );
-            icon_button(
-                d2d,
-                hits,
-                left.x + left.w - 30.0,
-                cy,
-                13.0,
-                sp.repeat > 0,
-                UiAction::SpRepeat,
-                |d, x, y, c| {
-                    draw_icon_repeat(
-                        d,
-                        x,
-                        y,
-                        6.0,
-                        if sp.repeat > 0 { accent } else { c },
-                        sp.repeat == 2,
-                    )
-                },
-            );
+        let accent = data.accent();
+        let (shuffle, repeat) = play_modes(data.media, data.sp_ctl.then_some(data.spotify));
+        if let Some(on) = shuffle {
+            icon_button(d2d, hits, left.x + 30.0, cy, 13.0, on, UiAction::SpShuffle, |d, x, y, c| {
+                draw_icon_shuffle(d, x, y, 6.0, if on { accent } else { c })
+            });
+        }
+        if let Some(mode) = repeat {
+            icon_button(d2d, hits, left.x + left.w - 30.0, cy, 13.0, mode > 0, UiAction::SpRepeat, |d, x, y, c| {
+                draw_icon_repeat(d, x, y, 6.0, if mode > 0 { accent } else { c }, mode == 2)
+            });
         }
     } else {
         let t = local_now();
@@ -925,6 +905,8 @@ pub(super) fn draw_home_tab(
     // Command result floats over the cards, drawn last so it also wins hit-testing.
     if let Some(cmd) = data.command {
         draw_command_row(d2d, cmd, Rect::new(b.x, b.y + 42.0, b.w, 44.0), hits);
+    } else if focused && !data.search_text.trim().is_empty() {
+        draw_suggestions(d2d, data.search_text, b.x, b.y + 42.0, b.w, hits);
     }
 }
 
@@ -946,6 +928,39 @@ pub(super) fn draw_sparkline(
         d2d.fill_rect(bx, y + h - rh, bw * 0.7, rh, with_alpha(VIOLET, 0.35));
         let ch = (cpu.clamp(0.0, 1.0) * h).max(1.0);
         d2d.fill_rect(bx, y + h - ch, bw * 0.7, ch, with_alpha(SKY, 0.9));
+    }
+}
+
+/// What Enter does with the text so far, and the commands it could become.
+fn draw_suggestions(d2d: &D2dRenderer, text: &str, x: f32, y: f32, w: f32, hits: &mut UiHitMap) {
+    const ROW: f32 = 32.0;
+    let found = crate::modules::command::suggest(text, 4);
+    if found.is_empty() {
+        return;
+    }
+    let r = Rect::new(x, y, w, ROW * (found.len() + 1) as f32 + 8.0);
+    // Swallows clicks meant for the cards underneath.
+    hits.push(r, UiAction::FocusInput(0));
+    d2d.fill_round_rect(r.x, r.y, r.w, r.h, 14.0, rgba(18, 20, 30, 0.985));
+    d2d.draw_round_rect(r.x, r.y, r.w, r.h, 14.0, rgba(255, 255, 255, 0.12), 1.0);
+    let row = |hits: &mut UiHitMap, i: usize, act: UiAction| {
+        let c = Rect::new(x + 4.0, y + 4.0 + ROW * i as f32, w - 8.0, ROW);
+        if hits.hovered(c) {
+            d2d.fill_round_rect(c.x, c.y, c.w, c.h, 10.0, rgba(255, 255, 255, 0.08));
+        }
+        hits.push(c, act);
+        c
+    };
+    let c = row(hits, 0, UiAction::SubmitSearch);
+    draw_icon_search(d2d, c.x + 18.0, c.cy(), 5.0, SKY);
+    let q = fit_text(d2d, text.trim(), &d2d.font_small, c.w - 220.0);
+    d2d.draw_text(&q, c.x + 38.0, c.y, c.w - 200.0, c.h, TEXT_PRIMARY, &d2d.font_small, 0);
+    d2d.draw_text("Enter searches the web", c.x + c.w - 170.0, c.y, 158.0, c.h, TEXT_MUTED, &d2d.font_tiny, 2);
+    for (n, i) in found.into_iter().enumerate() {
+        let h = &crate::modules::command::HINTS[i];
+        let c = row(hits, n + 1, UiAction::FillSearch(i as u8));
+        d2d.draw_text(h.example, c.x + 38.0, c.y, 210.0, c.h, TEXT_PRIMARY, &d2d.font_small, 0);
+        d2d.draw_text(h.what, c.x + 252.0, c.y, c.w - 264.0, c.h, TEXT_SECONDARY, &d2d.font_small, 0);
     }
 }
 

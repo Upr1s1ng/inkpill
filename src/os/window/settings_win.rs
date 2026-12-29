@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetClientRect, IsWindow, WINDOW_EX_STYLE, IsIconic, ShowWindow, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_MOUSEWHEEL, WM_PAINT, WM_SIZE, WM_TIMER, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_SYSCHAR, WM_SYSKEYDOWN, WM_MOUSEWHEEL, WM_PAINT, WM_SIZE, WM_TIMER, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 
 /// Client size in DIPs.
@@ -21,6 +21,7 @@ impl WindowInner {
         unsafe {
             if let Some(h) = self.settings_hwnd {
                 if IsWindow(Some(h)).as_bool() {
+                    self.bind_hotkeys();
                     let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
                     take_foreground(h);
                     return;
@@ -62,6 +63,8 @@ impl WindowInner {
             if let Ok(d) = D2dRenderer::new(h, (SET_W * dpi_w / 96.0) as u32, (SET_H * dpi_w / 96.0) as u32, dpi_w) {
                 self.settings_d2d = Some(d);
             }
+            // Another app may have taken or freed a shortcut since the start.
+            self.bind_hotkeys();
             SetTimer(Some(h), TIMER_SETTINGS, 400, None);
             let _ = ShowWindow(h, if offscreen() { SW_SHOWNOACTIVATE } else { SW_SHOW });
             take_foreground(h);
@@ -180,6 +183,42 @@ impl WindowInner {
         }
     }
 
+    /// A key went down while a shortcut is being recorded.
+    fn record_key(&mut self, vk: u16) {
+        use crate::hotkeys::{press, Press, ALT, CTRL, SHIFT, WIN};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+        let Some(i) = self.live_info.key_rec else { return };
+        let down = |v: VIRTUAL_KEY| unsafe { GetKeyState(v.0 as i32) } < 0;
+        let mods = [(VK_CONTROL, CTRL), (VK_MENU, ALT), (VK_SHIFT, SHIFT), (VK_LWIN, WIN), (VK_RWIN, WIN)]
+            .into_iter()
+            .filter(|(v, _)| down(*v))
+            .fold(0, |m, (_, bit)| m | bit);
+        let i = i as usize;
+        match press(&self.cfg, i, mods, vk) {
+            Press::Wait => return,
+            Press::Refuse(why) => self.live_info.key_note = why,
+            Press::Cancel => self.stop_recording(),
+            Press::Default => {
+                self.cfg.hotkeys[i] = None;
+                self.cfg.save();
+                self.stop_recording();
+            }
+            Press::Set(c) => {
+                self.cfg.hotkeys[i] = Some(c);
+                self.cfg.save();
+                self.stop_recording();
+            }
+        }
+        self.paint_settings();
+    }
+
+    pub(super) fn stop_recording(&mut self) {
+        if self.live_info.key_rec.take().is_some() {
+            self.live_info.key_note = "";
+            self.bind_hotkeys();
+        }
+    }
+
     fn settings_resize(&mut self) {
         let (Some(h), Some(d)) = (self.settings_hwnd, self.settings_d2d.as_ref()) else { return };
         unsafe {
@@ -253,6 +292,22 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                     w.paint_settings();
                     return LRESULT(0);
                 }
+                WM_KEYDOWN | WM_SYSKEYDOWN if w.live_info.key_rec.is_some() => {
+                    w.record_key(wparam.0 as u16);
+                    w.key_eaten = true;
+                    return LRESULT(0);
+                }
+                // The character of a recorded key: not for the search box or the window menu.
+                WM_CHAR | WM_SYSCHAR if w.key_eaten => return LRESULT(0),
+                WM_KEYDOWN | WM_SYSKEYDOWN if w.key_eaten => {
+                    w.key_eaten = false;
+                    drop(w);
+                    return settings_wndproc(hwnd, msg, wparam, lparam);
+                }
+                WM_KILLFOCUS => {
+                    w.stop_recording();
+                    w.paint_settings();
+                }
                 WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
                     if w.live_info.find.is_empty() {
                         // The borrow must be gone before WM_DESTROY arrives.
@@ -287,6 +342,7 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                 }
                 WM_DESTROY => {
                     let _ = KillTimer(Some(hwnd), TIMER_SETTINGS);
+                    w.stop_recording();
                     w.settings_hwnd = None;
                     w.settings_d2d = None;
                     return LRESULT(0);

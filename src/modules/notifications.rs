@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::UI::Notifications::Management::{
     UserNotificationListener, UserNotificationListenerAccessStatus,
 };
-use windows::UI::Notifications::{NotificationKinds, UserNotification};
+use windows::UI::Notifications::{NotificationKinds, ToastNotificationManager, ToastNotificationMode, UserNotification};
 
 const POLL: Duration = Duration::from_millis(1500);
 const MAX_LEN: usize = 120;
@@ -26,6 +26,15 @@ pub struct Toast {
     pub aumid: String,
     pub title: String,
     pub body: String,
+}
+
+/// Windows 11's Do Not Disturb, also when Windows turned it on by itself for a game or a focus
+/// session. Windows 10 and the first Windows 11 releases don't report it, so there it reads as off.
+/// (`QUNS_QUIET_TIME` is something else: the first hour after someone's first sign-in.)
+pub fn do_not_disturb() -> bool {
+    ToastNotificationManager::GetDefault()
+        .and_then(|m| m.NotificationMode())
+        .is_ok_and(|m| m != ToastNotificationMode::Unrestricted)
 }
 
 /// One line, no control characters, capped.

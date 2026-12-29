@@ -72,6 +72,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         artist: "The Wanderers".into(),
         album: "Neon Drive".into(),
         is_playing: true,
+        shuffle: Some(true),
+        repeat: Some(0),
         position_secs: 21.3,
         duration_secs: 214.0,
         captured_at: Instant::now(),
@@ -142,6 +144,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             ("cmd_timer", "t 20m tea"),
             ("cmd_open", "open notepad"),
             ("cmd_stopwatch", "sw"),
+            ("cmd_hints", "s"),
+            ("cmd_focused", ""),
         ]
         .iter()
         .find(|(n, _)| name.contains(n))
@@ -172,6 +176,11 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             }),
             ..Default::default()
         };
+        if name == "settings_window_p0_keys" {
+            // The search shortcut is taken; the first one is being changed.
+            live.keys_taken = 1 << crate::hotkeys::SEARCH;
+            live.key_rec = Some(crate::hotkeys::EXPAND as u8);
+        }
         if name.contains("_call") {
             let mut a = Activity::new(ActivityKind::Call, "Zoom".into());
             a.since -= std::time::Duration::from_secs(754);
@@ -196,7 +205,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             lyrics: &lyrics,
             show_lyrics,
             show_lists: ["lists", "queue", "recent", "devices"].iter().any(|n| name.contains(n)),
-            sp_ctl: name.starts_with("tab_music") || name.contains("home"),
+            sp_ctl: (name.starts_with("tab_music") || name.contains("home")) && !name.contains("nolink"),
             src_vol: Some((0.72, false)),
             settings_page: name.strip_prefix("settings_window_p").and_then(|p| p[..1].parse().ok()).unwrap_or(0),
             prev_art: if name.contains("swap") { art_bmp.as_ref() } else { None },
@@ -348,6 +357,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_device", PeekKind::AudioDevice(true), "Headphones", "AirPods Pro"),
         ("peek_image", PeekKind::Image, "Image copied", "1920 × 1080 · Save to keep it on the shelf"),
         ("peek_download", PeekKind::Download, "Download complete", "Inkpill_x64.msix"),
+        ("peek_meeting", PeekKind::Meeting { start: 0, link: true }, "Design review", "in 5 min · type join"),
+        ("peek_away", PeekKind::Message, "3 while you were away", "1 meeting, 2 notifications"),
         ("peek_timer", PeekKind::Timer, "Focus session done", "Nice work — take a short break"),
         ("peek_usb_in", PeekKind::Usb(true), "USB device connected", "USB GAMING MOUSE"),
         ("peek_usb_out", PeekKind::Usb(false), "USB device removed", "USB GAMING MOUSE"),
@@ -421,6 +432,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             render(&format!("settings_window_p{p}"), &sm, &cfg, &media, &stopped, true);
         }
         render("settings_window_p3_nav", &sm, &cfg, &media, &stopped, true);
+        render("settings_window_p0_keys", &sm, &cfg, &media, &stopped, true);
         render("settings_window_find", &sm, &cfg, &media, &stopped, true);
     }
 
@@ -492,12 +504,20 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     }
 
     // Command bar: each query typed into the Home search box.
-    for name in ["cmd_calc", "cmd_convert", "cmd_timer", "cmd_open", "cmd_stopwatch"] {
+    for name in ["cmd_calc", "cmd_convert", "cmd_timer", "cmd_open", "cmd_stopwatch", "cmd_hints", "cmd_focused"] {
         let mut sm = IslandStateMachine::new(&cfg);
         sm.expanded_h = expanded_height_for(&cfg, ExpandedTab::Today, true, true, false);
         sm.expand(ExpandedTab::Today, &cfg);
         settle(&mut sm);
         render(&format!("home_{name}"), &sm, &cfg, &media, &stopped, true);
+    }
+    // A player that is not linked but offers shuffle and repeat to Windows.
+    for (name, tab) in [("home_nolink", ExpandedTab::Today), ("tab_music_nolink", ExpandedTab::Media)] {
+        let mut sm = IslandStateMachine::new(&cfg);
+        sm.expanded_h = expanded_height_for(&cfg, tab, true, false, false);
+        sm.expand(tab, &cfg);
+        settle(&mut sm);
+        render(name, &sm, &cfg, &media, &stopped, false);
     }
 
     // Focus tab: Pomodoro idle is covered above; one-shot timer and stopwatch states here.

@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use windows::Media::MediaPlaybackAutoRepeatMode;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
@@ -47,6 +48,9 @@ pub struct MediaSnapshot {
     pub artist: String,
     pub album: String,
     pub is_playing: bool,
+    /// None when the player gives Windows no such control. Repeat: 0 off, 1 list, 2 this song.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<u8>,
     pub position_secs: f64,
     pub duration_secs: f64,
     pub captured_at: Instant,
@@ -64,6 +68,8 @@ impl Default for MediaSnapshot {
             artist: String::new(),
             album: String::new(),
             is_playing: false,
+            shuffle: None,
+            repeat: None,
             position_secs: 0.0,
             duration_secs: 0.0,
             captured_at: Instant::now(),
@@ -108,6 +114,8 @@ pub enum MediaCmd {
     Prev,
     Seek(f64),
     CycleSource,
+    Shuffle(bool),
+    Repeat(u8),
 }
 
 /// Handle owned by the UI thread.
@@ -312,6 +320,8 @@ fn worker_main(cmd_rx: Receiver<MediaCmd>, snap_tx: Sender<MediaSnapshot>, hwnd_
                     || prev.artist != snap.artist
                     || prev.album != snap.album
                     || prev.is_playing != snap.is_playing
+                    || prev.shuffle != snap.shuffle
+                    || prev.repeat != snap.repeat
                     || prev.source_app_id != snap.source_app_id
                     || prev.session_count != snap.session_count
                     || (prev.duration_secs - snap.duration_secs).abs() > 0.5
@@ -439,6 +449,15 @@ impl WorkerState {
                 s.TryChangePlaybackPositionAsync(ticks)
                     .and_then(|op| op.join())
             }
+            MediaCmd::Shuffle(on) => s.TryChangeShuffleActiveAsync(on).and_then(|op| op.join()),
+            MediaCmd::Repeat(m) => {
+                let mode = match m {
+                    0 => MediaPlaybackAutoRepeatMode::None,
+                    1 => MediaPlaybackAutoRepeatMode::List,
+                    _ => MediaPlaybackAutoRepeatMode::Track,
+                };
+                s.TryChangeAutoRepeatModeAsync(mode).and_then(|op| op.join())
+            }
             MediaCmd::CycleSource => Ok(true),
         };
     }
@@ -482,6 +501,18 @@ impl WorkerState {
             if let Ok(status) = info.PlaybackStatus() {
                 snap.is_playing =
                     status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+            }
+            if let Ok(can) = info.Controls() {
+                if can.IsShuffleEnabled().unwrap_or(false) {
+                    snap.shuffle = Some(info.IsShuffleActive().and_then(|r| r.Value()).unwrap_or(false));
+                }
+                if can.IsRepeatEnabled().unwrap_or(false) {
+                    snap.repeat = Some(match info.AutoRepeatMode().and_then(|r| r.Value()) {
+                        Ok(MediaPlaybackAutoRepeatMode::List) => 1,
+                        Ok(MediaPlaybackAutoRepeatMode::Track) => 2,
+                        _ => 0,
+                    });
+                }
             }
         }
         if let Ok(tl) = session.GetTimelineProperties() {
@@ -624,6 +655,32 @@ pub fn accent_color(bgra: &[u8]) -> (u8, u8, u8) {
         g.clamp(0.0, 255.0) as u8,
         b.clamp(0.0, 255.0) as u8,
     )
+}
+
+#[cfg(test)]
+mod live_tests {
+    /// Which players on this PC offer shuffle and repeat to Windows. Only reads.
+    #[test]
+    #[ignore = "reads the running players"]
+    fn modes_live() {
+        use super::*;
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|op| op.join()).unwrap();
+        for s in mgr.GetSessions().unwrap() {
+            let info = s.GetPlaybackInfo().unwrap();
+            let c = info.Controls().unwrap();
+            println!(
+                "{}: shuffle {:?} (now {:?}), repeat {:?} (now {:?})",
+                s.SourceAppUserModelId().unwrap(),
+                c.IsShuffleEnabled(),
+                info.IsShuffleActive().and_then(|r| r.Value()),
+                c.IsRepeatEnabled(),
+                info.AutoRepeatMode().and_then(|r| r.Value())
+            );
+        }
+    }
 }
 
 #[cfg(test)]

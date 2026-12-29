@@ -208,3 +208,20 @@ jobs:
             dist/Inkpill_x64.msix
             dist/inkpill-portable-x64.zip
             dist/SHA256SUMS.txt
+
+      # The Scoop and winget files in packaging/ follow every release by themselves.
+      - name: Point the Scoop and winget manifests at this release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          git fetch origin main
+          git checkout -B manifests origin/main
+          python packaging/fill_manifests.py $version dist/SHA256SUMS.txt
+          git add packaging
+          if (git status --porcelain packaging) {
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: package manifests point at v$version"
+            git push origin manifests:main
+          }

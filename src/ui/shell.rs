@@ -162,6 +162,8 @@ pub enum UiAction {
     StopwatchReset,
     ToggleDeviceAlerts,
     ToggleQuietHours,
+    /// Settings: press new keys for a shortcut (index into `hotkeys::ACTIONS`).
+    RecordHotkey(u8),
     TogglePowerAlerts,
     ToggleReminderAlerts,
     ToggleKeyAlerts,
@@ -216,6 +218,8 @@ pub enum UiAction {
     RaiseHomeCard(u8),
     /// Opens Home with "set city " typed, ready for a name.
     PromptCity,
+    /// Puts the start of a command in the search box (index into `command::HINTS`).
+    FillSearch(u8),
     /// Opens Home with "set accent #" typed.
     PromptAccent,
     /// Restores the defaults of one Settings page.
@@ -396,6 +400,28 @@ fn draw_nav(d2d: &D2dRenderer, hits: &UiHitMap) {
     if let Some((r, _)) = hits.nav.and_then(|i| hits.nav_items().get(i).copied()) {
         let rad = (r.h * 0.5 + 2.0).min(14.0);
         d2d.draw_round_rect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, rad, TEXT_PRIMARY, 2.0);
+    }
+}
+
+/// Shuffle and repeat (0 off, 1 list, 2 this song) to show buttons for: what the player offers to
+/// Windows, else what the Spotify link knows.
+fn play_modes(m: &MediaSnapshot, spotify: Option<&crate::modules::spotify::SpotifyState>) -> (Option<bool>, Option<u8>) {
+    (m.shuffle.or(spotify.map(|s| s.shuffle)), m.repeat.or(spotify.map(|s| s.repeat)))
+}
+
+#[cfg(test)]
+mod play_mode_tests {
+    use super::*;
+
+    #[test]
+    fn shuffle_and_repeat_do_not_need_the_spotify_link() {
+        let sp = crate::modules::spotify::SpotifyState { shuffle: true, repeat: 2, ..Default::default() };
+        let plain = MediaSnapshot::default();
+        assert_eq!(play_modes(&plain, None), (None, None));
+        assert_eq!(play_modes(&plain, Some(&sp)), (Some(true), Some(2)));
+        let offers = MediaSnapshot { shuffle: Some(false), repeat: Some(1), ..Default::default() };
+        assert_eq!(play_modes(&offers, None), (Some(false), Some(1)));
+        assert_eq!(play_modes(&offers, Some(&sp)), (Some(false), Some(1)));
     }
 }
 
@@ -2181,7 +2207,7 @@ fn draw_peek(
                 match kind {
                     PeekKind::Water => (WATER_CYAN, draw_icon_water),
                     PeekKind::Task => (EMERALD, draw_icon_check),
-                    PeekKind::Timer => (SKY, draw_icon_timer_dial),
+                    PeekKind::Timer | PeekKind::TimerStarted => (SKY, draw_icon_timer_dial),
                     PeekKind::Layout => (VIOLET, draw_icon_keyboard),
                     PeekKind::AudioDevice(true) => (VIOLET, |d, x, y, r, c| {
                         draw_icon_headphones(d, x, y, r, c, false)
@@ -2211,6 +2237,7 @@ fn draw_peek(
                         up: false,
                     } => (AMBER, draw_icon_shield),
                     PeekKind::Network { .. } => (ROSE, draw_icon_wifi_off),
+                    PeekKind::Meeting { .. } => (AMBER, draw_icon_today),
                     PeekKind::Copied => (EMERALD, draw_icon_check),
                     PeekKind::Notice => (ROSE, draw_icon_x),
                     _ => (SKY, draw_icon_widgets),

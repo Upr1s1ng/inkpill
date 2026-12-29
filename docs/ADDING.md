@@ -1,7 +1,7 @@
 # How to add a peek, tab or module
 
 ## A peek (the small pop-out alert)
-1. Add a variant to `PeekKind` in `src/state.rs`; give it a base duration in `peek_duration_ms` and decide whether it is `essential()` (shown during quiet hours).
+1. Add a variant to `PeekKind` in `src/state.rs`; give it a base duration in `peek_secs` and decide whether it is `essential()` (shown during quiet hours) and `important()` (kept while the island is open or hidden, and shown afterwards).
 2. Fire it with `self.sm.show_peek(kind, title, subtitle, &cfg)`. `show_peek` applies the quiet-hours and per-kind toggles (`device_alerts`, `power_alerts`, `reminder_alerts`, `key_alerts`).
 3. Draw its badge in `draw_peek` (`src/ui/shell.rs`).
 4. Add a case to `src/snapshot.rs` and look at the PNG.

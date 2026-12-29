@@ -34,4 +34,5 @@ pub mod jobs;
 pub mod net;
 pub mod spectrum;
 pub mod thumbs;
+pub mod timezone;
 pub mod translate;

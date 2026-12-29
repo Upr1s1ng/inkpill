@@ -4,7 +4,7 @@ use super::*;
 
 /// Shown one after another behind the welcome on the first run.
 const TOUR: [(&str, &str); 3] = [
-    ("Search or calculate", "Ctrl + Alt + Space, then try 20 usd to eur"),
+    ("Search or calculate", ", then try 20 usd to eur"),
     ("Drop files on it", "They wait on the shelf until you need them"),
     ("Make it yours", "Right-click the island for Settings"),
 ];
@@ -25,7 +25,7 @@ impl WindowInner {
     pub(super) fn poll_system_events(&mut self) {
         let cfg = self.cfg.clone();
         if let Some(ev) = self.sys_events.poll_slow() {
-            match ev {
+            let _ = match ev {
                 SysEvent::Layout(name) => {
                     self.sm
                         .show_peek(PeekKind::Layout, "Keyboard layout", name, &cfg)
@@ -55,8 +55,8 @@ impl WindowInner {
                     "You can unplug the charger",
                     &cfg,
                 ),
-                SysEvent::CapsLock(_) => {}
-            }
+                SysEvent::CapsLock(_) => false,
+            };
         }
     }
 
@@ -95,18 +95,22 @@ impl WindowInner {
         self.poll_volume();
         let cfg = self.cfg.clone();
         self.check_fullscreen();
+        self.follow_taskbar();
         if self.slow_ticks.is_multiple_of(5) {
-            let quiet = unsafe { SHQueryUserNotificationState() }
-                .is_ok_and(|s| s == windows::Win32::UI::Shell::QUNS_QUIET_TIME);
-            crate::state::FOCUS_ASSIST.store(quiet, std::sync::atomic::Ordering::Relaxed);
+            self.top_bar = hidden_top_bar(self.mon_rect);
+            self.sm.do_not_disturb = crate::modules::notifications::do_not_disturb();
         }
         if self.slow_ticks == 1 {
             crate::modules::weather::set_notify(self.hwnd.0 as isize, WM_RATES_READY);
             crate::modules::jobs::set_notify(self.hwnd.0 as isize, WM_JOB);
         }
         if self.slow_ticks.is_multiple_of(10) {
-            if let Some((t, sub)) = crate::modules::agenda::due_soon(&mut self.agenda_announced) {
-                self.sm.show_peek(PeekKind::Info, t, sub, &cfg);
+            if let Some(e) = crate::modules::agenda::due_soon(&mut self.agenda_announced) {
+                let link = e.link.is_some();
+                let when = crate::util::meeting_when(e.start, crate::util::local_epoch_now(), link);
+                if self.sm.show_peek(PeekKind::Meeting { start: e.start, link }, e.title.clone(), when, &cfg) {
+                    self.agenda_announced.push((e.start, e.title));
+                }
             }
         }
         if self.slow_ticks == 3 {
@@ -115,7 +119,9 @@ impl WindowInner {
                 let first_run = t == crate::modules::updater::WELCOME;
                 self.sm.show_peek(PeekKind::Info, t, sub, &cfg);
                 if first_run {
-                    for (t, s) in TOUR {
+                    let keys = crate::hotkeys::combo(&cfg, crate::hotkeys::SEARCH).text();
+                    for (i, (t, s)) in TOUR.into_iter().enumerate() {
+                        let s = if i == 0 { format!("{keys}{s}") } else { s.to_string() };
                         self.sm.show_peek(PeekKind::Info, t, s, &cfg);
                     }
                 }
@@ -177,9 +183,6 @@ impl WindowInner {
                 );
             }
         }
-        if self.sm.state == IslandState::Collapsed && !self.missed.is_empty() {
-            self.replay_missed();
-        }
         self.water.roll_day();
         let mut chime = false;
         if self.water.should_remind() {
@@ -187,12 +190,12 @@ impl WindowInner {
                 "{} of {} ml today",
                 self.water.state.taken_ml, self.water.state.goal_ml
             );
-            self.important_peek(PeekKind::Water, "Time to drink".into(), sub);
+            self.sm.show_peek(PeekKind::Water, "Time to drink", sub, &cfg);
             self.water.snooze(45);
-            chime = true;
+            chime = !self.sm.silenced(&PeekKind::Water, &cfg);
         }
         if let Some(title) = self.tasks.pop_due_reminder() {
-            self.important_peek(PeekKind::Task, "Reminder".into(), title);
+            self.sm.show_peek(PeekKind::Task, "Reminder", title, &cfg);
             chime = true;
         }
         let was_break = self.timer.is_break;
@@ -202,7 +205,7 @@ impl WindowInner {
             } else {
                 ("Focus session done", "Nice work — take a short break")
             };
-            self.important_peek(PeekKind::Timer, t.into(), s.into());
+            self.sm.show_peek(PeekKind::Timer, t, s, &cfg);
             chime = true;
         }
         if self.quick.tick() {
@@ -211,7 +214,7 @@ impl WindowInner {
             } else {
                 self.quick.label.clone()
             };
-            self.important_peek(PeekKind::Timer, "Timer done".into(), sub);
+            self.sm.show_peek(PeekKind::Timer, "Timer done", sub, &cfg);
             chime = true;
         }
         if chime && cfg.chimes_enabled && self.sm.state != IslandState::Hidden {
@@ -276,6 +279,9 @@ impl WindowInner {
     }
 
     pub(super) fn on_fast_timer(&mut self) {
+        if self.top_bar.is_some() && self.visible {
+            self.follow_taskbar();
+        }
         // Keep the Music tab's app-volume slider in step with Spotify's own volume.
         let mut src_changed = false;
         if self.sm.state == IslandState::Expanded
@@ -333,7 +339,7 @@ impl WindowInner {
         for m in msgs {
             match m {
                 LiveMsg::Notify { title, sub } => {
-                    self.sm.show_peek(PeekKind::Info, title, sub, &cfg)
+                    self.sm.show_peek(PeekKind::Message, title, sub, &cfg);
                 }
                 LiveMsg::Timer { secs, label } => {
                     self.quick
@@ -344,7 +350,7 @@ impl WindowInner {
                     let label = if label.is_empty() { "In progress".to_string() } else { label };
                     if pct >= 100 {
                         self.live_info.job = None;
-                        self.sm.show_peek(PeekKind::Info, "Done", label, &cfg);
+                        self.sm.show_peek(PeekKind::Message, "Done", label, &cfg);
                     } else {
                         self.set_job(label, format!("{pct}%"), Some(pct as f32 / 100.0));
                     }

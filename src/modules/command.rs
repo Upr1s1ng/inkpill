@@ -127,6 +127,114 @@ pub fn parse(input: &str, shortcuts: &[AppShortcut]) -> Option<Command> {
         .or_else(|| parse_calc(s))
 }
 
+/// Something the command bar can do, for the list that shows while typing.
+pub struct Hint {
+    /// What a click puts in the box.
+    pub fill: &'static str,
+    pub example: &'static str,
+    pub what: &'static str,
+    /// More words that lead here.
+    words: &'static str,
+}
+
+const fn hint(fill: &'static str, example: &'static str, what: &'static str, words: &'static str) -> Hint {
+    Hint { fill, example, what, words }
+}
+
+#[rustfmt::skip]
+pub const HINTS: [Hint; 41] = [
+    hint("t ", "t 20m tea", "Start a timer", "timer countdown alarm remind"),
+    hint("sw", "sw", "Start the stopwatch", "stopwatch"),
+    hint("12*8.5", "12*8.5", "Work something out", "calculate calculator maths sum"),
+    hint("5 km to mi", "5 km to mi", "Convert units", "units miles kg pounds celsius"),
+    hint("20 usd to eur", "20 usd to eur", "Convert money", "currency exchange rate money"),
+    hint("open ", "open notepad", "Open an app or a website", "app launch run website"),
+    hint("win ", "win chrome", "Switch to a window", "window switch"),
+    hint("next", "next", "Next event in your calendar", "agenda calendar event meeting"),
+    hint("join", "join", "Join the next meeting", "meeting call teams zoom"),
+    hint("sp ", "sp clair de lune", "Play a song on Spotify", "spotify song music"),
+    hint("play ", "play road trip", "Play one of your playlists", "playlist spotify"),
+    hint("queue ", "queue clair de lune", "Add a song to the queue", "spotify"),
+    hint("device ", "device kitchen", "Move Spotify to another device", "spotify speaker"),
+    hint("weather ", "weather paris", "Weather in a city", "forecast rain temperature"),
+    hint("tr ", "tr good night to german", "Translate", "translate language"),
+    hint("snip", "snip", "Take a screenshot", "screenshot capture"),
+    hint("pick", "pick", "Pick a colour from the screen", "colour color eyedropper"),
+    hint("color ", "color #ff8800", "Colour as hex, RGB and HSL", "colour hex rgb"),
+    hint(":", ":fire", "Emoji", "emoji smiley"),
+    hint("date +30d", "date +30d", "Date in a while", "days weeks"),
+    hint("days until ", "days until 2030-01-01", "Days until a date", "countdown"),
+    hint("battery", "battery", "Battery level", "charge"),
+    hint("ram", "ram", "Memory and disk in use", "memory disk space"),
+    hint("uptime", "uptime", "Time since the last start", ""),
+    hint("pw 20", "pw 20", "Random password", "password"),
+    hint("uuid", "uuid", "Random id", "guid"),
+    hint("flip", "flip", "Flip a coin", "coin toss"),
+    hint("roll 2d6", "roll 2d6", "Roll dice", "dice"),
+    hint("count ", "count some words", "Count words and letters", "words characters"),
+    hint("upper ", "upper hello", "Change upper and lower case", "lower title slug case"),
+    hint("b64 ", "b64 hello", "Encode as Base64", "base64 encode"),
+    hint("255 to hex", "255 to hex", "Convert a number to hex or binary", "hex binary"),
+    hint("set city ", "set city paris", "City for the weather card", "weather"),
+    hint("set accent #", "set accent #ff8800", "Accent colour", "colour color theme"),
+    hint("lock", "lock", "Lock this PC", ""),
+    hint("sleep", "sleep", "Put this PC to sleep", ""),
+    hint("restart", "restart", "Restart this PC", "reboot"),
+    hint("shutdown", "shutdown", "Shut this PC down", "power off"),
+    hint("sign out", "sign out", "Sign out of Windows", "log out logout"),
+    hint("lorem 20", "lorem 20", "Filler text", ""),
+    hint("epoch", "epoch", "Unix time", "timestamp"),
+];
+
+/// Indices into `HINTS` that fit what is typed so far, best first, at most `max`.
+pub fn suggest(input: &str, max: usize) -> Vec<usize> {
+    let q = input.trim_start().to_lowercase();
+    let word = q.trim_end();
+    if word.is_empty() || word.starts_with('?') {
+        return Vec::new();
+    }
+    let begins = |h: &Hint| h.fill.starts_with(q.as_str()) || (h.fill.ends_with(' ') && q.starts_with(h.fill));
+    let about = |h: &Hint| {
+        !word.contains(' ') && word.len() > 1 && h.what.to_lowercase().split(' ').chain(h.words.split(' ')).any(|w| w.starts_with(word))
+    };
+    let mut out: Vec<usize> = (0..HINTS.len()).filter(|i| begins(&HINTS[*i])).collect();
+    out.extend((0..HINTS.len()).filter(|i| !begins(&HINTS[*i]) && about(&HINTS[*i])));
+    out.truncate(max);
+    out
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::*;
+
+    fn fills(q: &str) -> Vec<&'static str> {
+        suggest(q, 5).into_iter().map(|i| HINTS[i].fill).collect()
+    }
+
+    #[test]
+    fn typing_finds_commands_by_name_and_by_what_they_do() {
+        assert_eq!(fills("t")[0], "t ");
+        assert_eq!(fills("sp")[0], "sp ");
+        assert_eq!(fills("timer"), ["t "]);
+        assert_eq!(fills("screenshot"), ["snip"]);
+        assert!(fills("colour").contains(&"pick"));
+        assert_eq!(fills("SP clair"), ["sp "]);
+        assert!(fills("s").len() == 5);
+        for none in ["", "  ", "?timer", "how tall is the eiffel tower"] {
+            assert!(fills(none).is_empty(), "{none}");
+        }
+    }
+
+    /// The list may only promise what the command bar does. Left out: commands that need this
+    /// PC's windows, calendar or playlists, or the network.
+    #[test]
+    fn every_example_is_a_real_command() {
+        for h in HINTS.iter().filter(|h| !["win ", "next", "join", "play ", "weather ", "20 usd to eur"].contains(&h.fill)) {
+            assert!(parse(h.example, &[]).is_some(), "{}", h.example);
+        }
+    }
+}
+
 /// The web-search text for `input` (a leading `?` is dropped).
 pub fn search_query(input: &str) -> &str {
     let s = input.trim();

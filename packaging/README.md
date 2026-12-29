@@ -5,4 +5,4 @@
 - `msix/` (repo root) - MSIX packaging script used by the release workflow.
 - The release also publishes `inkpill-portable-x64.zip` (settings stay in `data\` next to the exe).
 
-Both manifests carry a placeholder hash: fill it from the release's `SHA256SUMS.txt` when submitting.
+`release.yml` runs `fill_manifests.py` on every `v*` tag, so both manifests carry the version and hash of the latest release.

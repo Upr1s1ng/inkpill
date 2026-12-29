@@ -1,5 +1,5 @@
-# Template for a winget-pkgs submission (singleton manifest). Fill InstallerSha256 from
-# SHA256SUMS.txt of the release, then validate with `winget validate` and submit a PR to
+# Singleton manifest for a winget-pkgs submission. release.yml fills in version and hash
+# (packaging/fill_manifests.py). Validate with `winget validate` and submit a PR to
 # microsoft/winget-pkgs under manifests/u/Upr1s1ng/Inkpill/<version>/.
 PackageIdentifier: Upr1s1ng.Inkpill
 PackageVersion: 0.1.81

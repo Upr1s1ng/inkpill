@@ -78,6 +78,8 @@ pub struct AppConfig {
     pub open_click: bool,
     pub fast_animation: bool,
     pub hotkey_mods: u8,  // 0 = Ctrl+Alt, 1 = Ctrl+Shift, 2 = Win+Alt
+    /// Shortcuts recorded by the user; the others use `hotkey_mods` and their own letter.
+    pub hotkeys: crate::hotkeys::Custom,
     pub quiet_window: u8, // 0 = 22-07, 1 = 23-08, 2 = 00-06
     /// 0 = follow the album art, 1..=5 = fixed colour (see `ACCENT_THEMES`).
     pub accent_theme: u8,
@@ -239,6 +241,7 @@ impl Default for AppConfig {
             open_click: false,
             fast_animation: false,
             hotkey_mods: 0,
+            hotkeys: Default::default(),
             quiet_window: 0,
             accent_theme: 0,
             ui_size: 1,
@@ -356,6 +359,7 @@ impl AppConfig {
                 self.hide_in_fullscreen = d.hide_in_fullscreen;
                 self.exclude_from_capture = d.exclude_from_capture;
                 self.hotkey_mods = d.hotkey_mods;
+                self.hotkeys = d.hotkeys;
                 &[Flag::MediaKeys]
             }
             1 => {
@@ -584,6 +588,9 @@ impl AppConfig {
         if let Some(n) = map.get("hotkey_mods").and_then(JsonVal::as_f64) {
             cfg.hotkey_mods = (n as u8).min(2);
         }
+        if let Some(s) = map.get("hotkeys").and_then(JsonVal::as_str) {
+            cfg.hotkeys = crate::hotkeys::load(s);
+        }
         if let Some(n) = map.get("quiet_window").and_then(JsonVal::as_f64) {
             cfg.quiet_window = (n as u8).min(2);
         }
@@ -715,6 +722,7 @@ impl AppConfig {
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
         map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
         map.insert("hotkey_mods".into(), JsonVal::Num(self.hotkey_mods as f64));
+        map.insert("hotkeys".into(), JsonVal::Str(crate::hotkeys::save(&self.hotkeys)));
         map.insert(
             "quiet_window".into(),
             JsonVal::Num(self.quiet_window as f64),

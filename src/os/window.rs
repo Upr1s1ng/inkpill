@@ -33,7 +33,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
     VK_RETURN, VK_SPACE,
 };
 use windows::Win32::UI::Shell::{
@@ -142,41 +142,64 @@ const HOTKEY_MUTE: i32 = 7;
 const HOTKEY_FOCUS: i32 = 8;
 const ALL_HOTKEYS: std::ops::RangeInclusive<i32> = HOTKEY_TOGGLE_HIDE..=HOTKEY_FOCUS;
 
-/// (Re)registers the global shortcuts with the chosen modifier preset.
-fn register_hotkeys(hwnd: HWND, cfg: &AppConfig) {
+/// (Re)registers the global shortcuts. Returns the ones another app already holds, one bit per
+/// action. `None` for `hwnd` ties them to the calling thread.
+fn register_hotkeys(hwnd: Option<HWND>, cfg: &AppConfig) -> u16 {
+    use crate::hotkeys::{active, combo, ACTIONS, ALT, CTRL, SHIFT, WIN};
     use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_SHIFT, MOD_WIN};
-    let m = match cfg.hotkey_mods {
-        1 => MOD_CONTROL.0 | MOD_SHIFT.0,
-        2 => MOD_WIN.0 | MOD_ALT.0,
-        _ => MOD_CONTROL.0 | MOD_ALT.0,
-    } | MOD_NOREPEAT.0;
-    unsafe {
-        for id in ALL_HOTKEYS {
-            let _ = UnregisterHotKey(Some(hwnd), id);
-        }
-        let _ = RegisterHotKey(
-            Some(hwnd),
-            HOTKEY_TOGGLE_HIDE,
-            HOT_KEY_MODIFIERS(m),
-            b'D' as u32,
-        );
-        let _ = RegisterHotKey(
-            Some(hwnd),
-            HOTKEY_SEARCH,
-            HOT_KEY_MODIFIERS(m),
-            VK_SPACE.0 as u32,
-        );
-        let _ = RegisterHotKey(Some(hwnd), HOTKEY_EXPAND, HOT_KEY_MODIFIERS(m), b'N' as u32);
-        // Keyboard navigation: the island never takes focus, so tab switching is a hotkey.
-        let _ = RegisterHotKey(Some(hwnd), HOTKEY_PREV_TAB, HOT_KEY_MODIFIERS(m), 0x25); // VK_LEFT
-        let _ = RegisterHotKey(Some(hwnd), HOTKEY_NEXT_TAB, HOT_KEY_MODIFIERS(m), 0x27); // VK_RIGHT
-        if cfg.on(Flag::MediaKeys) {
-            for (id, key) in [(HOTKEY_PLAY, b'P'), (HOTKEY_MUTE, b'M'), (HOTKEY_FOCUS, b'F')] {
-                let _ = RegisterHotKey(Some(hwnd), id, HOT_KEY_MODIFIERS(m), key as u32);
+    unregister_hotkeys(hwnd);
+    let mut taken = 0;
+    for i in (0..ACTIONS.len()).filter(|i| active(cfg, *i)) {
+        let c = combo(cfg, i);
+        let mut m = MOD_NOREPEAT;
+        for (bit, flag) in [(CTRL, MOD_CONTROL), (ALT, MOD_ALT), (SHIFT, MOD_SHIFT), (WIN, MOD_WIN)] {
+            if c.mods & bit != 0 {
+                m |= flag;
             }
         }
+        if unsafe { RegisterHotKey(hwnd, i as i32 + 1, m, c.key as u32) }.is_err() {
+            taken |= 1 << i;
+        }
+    }
+    taken
+}
+
+fn unregister_hotkeys(hwnd: Option<HWND>) {
+    for id in ALL_HOTKEYS {
+        let _ = unsafe { UnregisterHotKey(hwnd, id) };
     }
 }
+
+#[cfg(test)]
+mod hotkey_tests {
+    use super::*;
+    use crate::hotkeys::{Combo, ACTIONS, ALT, CTRL, SHIFT, WIN};
+
+    #[test]
+    fn a_shortcut_held_by_another_app_is_reported() {
+        let mut cfg = AppConfig::default();
+        let mods = CTRL | ALT | SHIFT | WIN;
+        // Keys no keyboard has, so the test takes nothing from anyone.
+        cfg.hotkeys = std::array::from_fn(|i| Some(Combo { mods, key: 0x7C + i as u16 }));
+        let all = MOD_CONTROL | MOD_ALT | windows::Win32::UI::Input::KeyboardAndMouse::MOD_SHIFT | windows::Win32::UI::Input::KeyboardAndMouse::MOD_WIN;
+        std::thread::spawn(move || unsafe {
+            RegisterHotKey(None, 99, all, 0x7C + 2).unwrap();
+            let taken = std::thread::scope(|s| s.spawn(|| {
+                let t = register_hotkeys(None, &cfg);
+                unregister_hotkeys(None);
+                t
+            }).join().unwrap());
+            let _ = UnregisterHotKey(None, 99);
+            assert_eq!(taken, 1 << 2);
+            assert_eq!(register_hotkeys(None, &cfg), 0);
+            unregister_hotkeys(None);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(ACTIONS.len(), *ALL_HOTKEYS.end() as usize);
+    }
+}
+
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_ANIM_TICK: u32 = WM_APP + 2;
 const WM_MEDIA_UPDATE: u32 = WM_APP + 3;
@@ -234,6 +257,12 @@ struct WindowInner {
     hits: UiHitMap,
     dpi: f32,
     mon_rect: RECT,
+    /// Screen y the island hangs from (see `hang_from`).
+    hang_y: i32,
+    /// A taskbar that hides itself at the top of this monitor.
+    top_bar: Option<HWND>,
+    /// The window in front covers the whole monitor.
+    over_fullscreen: bool,
     canvas_px: (i32, i32),
     last_region: (i32, i32, i32, i32),
     /// Left / right edge of the region below the flared ears.
@@ -252,7 +281,6 @@ struct WindowInner {
     drag_active: bool,
     sensors: SensorUse,
     /// Reminders that fired while hidden; shown when the island comes back.
-    missed: Vec<(PeekKind, String, String)>,
     /// Collapsed width for the lyric ticker, sized once per song from its longest line.
     /// Line of the lyrics the island is currently sized for.
     ticker_idx: (Option<usize>, Option<usize>),
@@ -276,7 +304,9 @@ struct WindowInner {
     win_event_hook: HWINEVENTHOOK,
     started: Instant,
     slow_ticks: u64,
-    agenda_announced: i64,
+    /// The last key pressed in Settings went into a shortcut; its character is ignored.
+    key_eaten: bool,
+    agenda_announced: crate::modules::agenda::Announced,
     drag: Option<(u8, u32)>,
     /// Button pressed on a shelf row (DIP position, index): moving far enough drags the file out.
     shelf_press: Option<(f32, f32, usize)>,
@@ -525,6 +555,9 @@ impl IslandWindow {
             hits: UiHitMap::default(),
             dpi,
             mon_rect: RECT::default(),
+            hang_y: 0,
+            top_bar: None,
+            over_fullscreen: false,
             canvas_px: (1, 1),
             last_region: (0, 0, 0, 0),
             last_body: (0, 0),
@@ -539,7 +572,6 @@ impl IslandWindow {
             prev_foreground: HWND::default(),
             drag_active: false,
             sensors: SensorUse::default(),
-            missed: Vec::new(),
             ticker_idx: (None, None),
             clip_retries: 0,
             settings_page: 0,
@@ -558,7 +590,8 @@ impl IslandWindow {
             win_event_hook: hook,
             started: now,
             slow_ticks: 0,
-            agenda_announced: 0,
+            key_eaten: false,
+            agenda_announced: Vec::new(),
             drag: None,
             shelf_press: None,
             press: None,
@@ -640,7 +673,7 @@ impl IslandWindow {
         ACTIVE_WINDOW.with(|slot| *slot.borrow_mut() = Some(inner.clone()));
 
         unsafe {
-            register_hotkeys(hwnd, &inner.borrow().cfg);
+            inner.borrow_mut().bind_hotkeys();
             SetTimer(Some(hwnd), TIMER_SLOW_ID, 1000, None);
             SetTimer(Some(hwnd), TIMER_FAST_ID, 100, None);
         }
@@ -744,6 +777,8 @@ impl WindowInner {
     /// Positions and sizes the window for the chosen monitor and current DPI.
     fn relayout(&mut self) {
         self.mon_rect = self.chosen_monitor();
+        self.top_bar = hidden_top_bar(self.mon_rect);
+        self.hang_y = self.hang_now();
         let (cw, ch) = self.canvas_dip();
         let s = self.scale();
         let pw = (cw * s).ceil() as i32;
@@ -765,7 +800,7 @@ impl WindowInner {
                 self.hwnd,
                 Some(HWND_TOPMOST),
                 x,
-                self.mon_rect.top,
+                self.hang_y,
                 pw,
                 ph,
                 SWP_NOACTIVATE,
@@ -781,6 +816,29 @@ impl WindowInner {
         self.d2d
             .resize(pw as u32, ph as u32, self.dpi * self.size_factor());
         self.last_region = (0, 0, 0, 0);
+    }
+
+    fn hang_now(&self) -> i32 {
+        let bar = self.top_bar.and_then(|h| {
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(h, &mut r) }.is_ok().then_some(r)
+        });
+        hang_from(self.mon_rect, work_top(self.mon_rect), bar, self.over_fullscreen)
+    }
+
+    /// Moves the island along when a taskbar at the top appears, hides or goes away.
+    fn follow_taskbar(&mut self) {
+        let y = self.hang_now();
+        if y == self.hang_y {
+            return;
+        }
+        self.hang_y = y;
+        unsafe {
+            let mut r = RECT::default();
+            if GetWindowRect(self.hwnd, &mut r).is_ok() {
+                let _ = SetWindowPos(self.hwnd, None, r.left, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
     }
 
     fn set_anim_timer(&mut self, active: bool) {
@@ -1477,39 +1535,14 @@ impl WindowInner {
         }
     }
 
-    /// Shows a reminder now, or keeps it for when the island is visible again.
-    fn important_peek(&mut self, kind: PeekKind, title: String, subtitle: String) {
-        // While hidden (fullscreen game) or expanded a peek can't show, so keep it
-        // for when the island is back to its resting state.
-        if matches!(self.sm.state, IslandState::Hidden | IslandState::Expanded) {
-            self.missed.retain(|(k, _, _)| *k != kind);
-            self.missed.push((kind, title, subtitle));
-        } else {
-            let cfg = self.cfg.clone();
-            self.sm.show_peek(kind, title, subtitle, &cfg);
-        }
-    }
-
-    /// Shows the latest reminder that fired while the island was hidden.
-    fn replay_missed(&mut self) {
-        if self.sm.state == IslandState::Hidden {
-            return;
-        }
-        if let Some((kind, title, sub)) = self.missed.pop() {
-            let sub = if self.missed.is_empty() {
-                sub
-            } else {
-                format!("{sub} · +{} more", self.missed.len())
-            };
-            self.missed.clear();
-            let cfg = self.cfg.clone();
-            self.sm.show_peek(kind, title, sub, &cfg);
-            self.tick();
-        }
+    /// Registers the shortcuts and notes which are taken.
+    fn bind_hotkeys(&mut self) {
+        self.live_info.keys_taken = register_hotkeys(Some(self.hwnd), &self.cfg);
     }
 
     fn check_fullscreen(&mut self) {
-        let fs = self.cfg.hide_in_fullscreen && self.foreground_is_fullscreen();
+        self.over_fullscreen = self.foreground_is_fullscreen();
+        let fs = self.cfg.hide_in_fullscreen && self.over_fullscreen;
         let cfg = self.cfg.clone();
         let was = self.sm.state;
         self.sm.set_fullscreen_hidden(fs, &cfg);
@@ -1519,7 +1552,7 @@ impl WindowInner {
             }
             self.set_visible(false);
         } else if was == IslandState::Hidden {
-            self.replay_missed();
+            self.tick();
             self.paint();
         }
     }
@@ -1529,7 +1562,7 @@ impl WindowInner {
         self.cfg.apply_globals();
         self.cfg.save();
         self.apply_capture_exclusion();
-        register_hotkeys(self.hwnd, &self.cfg);
+        self.bind_hotkeys();
         self.toasts.set_enabled(self.cfg.on(Flag::MirrorToasts));
         self.updater.set_auto(self.cfg.auto_update);
         self.updater.set_beta(self.cfg.on(Flag::BetaUpdates));
@@ -1777,6 +1810,74 @@ fn monitor_rects() -> Vec<RECT> {
     }
     v.sort_by_key(|r| (r.left, r.top));
     v
+}
+
+/// Where the island hangs from: the top of the screen, or the bottom of a taskbar docked there.
+/// `work_top` is the top of the monitor's work area; `bar` is a taskbar that hides itself at the top
+/// (it takes no room in the work area, so the island only moves while the bar is out).
+fn hang_from(mon: RECT, work_top: i32, bar: Option<RECT>, over_fullscreen: bool) -> i32 {
+    if over_fullscreen {
+        return mon.top;
+    }
+    // A hidden taskbar leaves a line of a few pixels.
+    let out = bar.map(|b| b.bottom).filter(|b| b - mon.top > 8 && *b < mon.top + (mon.bottom - mon.top) / 3);
+    work_top.max(out.unwrap_or(mon.top)).clamp(mon.top, mon.bottom)
+}
+
+/// The taskbar (or another bar) that hides itself at the top of `mon`.
+fn hidden_top_bar(mon: RECT) -> Option<HWND> {
+    use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA};
+    let mut d = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, uEdge: ABE_TOP, rc: mon, ..Default::default() };
+    let h = unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut d) };
+    (h != 0).then_some(HWND(h as *mut _))
+}
+
+/// Top of the part of `mon` that docked bars leave free.
+fn work_top(mon: RECT) -> i32 {
+    let middle = POINT { x: (mon.left + mon.right) / 2, y: (mon.top + mon.bottom) / 2 };
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let ok = unsafe { GetMonitorInfoW(MonitorFromPoint(middle, MONITOR_DEFAULTTOPRIMARY), &mut mi) }.as_bool();
+    if ok { mi.rcWork.top } else { mon.top }
+}
+
+#[cfg(test)]
+mod hang_tests {
+    use super::*;
+
+    const MON: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+    fn bar(top: i32, bottom: i32) -> Option<RECT> {
+        Some(RECT { left: 0, top, right: 1920, bottom })
+    }
+
+    #[test]
+    fn a_taskbar_at_the_top_is_not_covered() {
+        assert_eq!(hang_from(MON, 0, None, false), 0);
+        assert_eq!(hang_from(MON, 48, None, false), 48);
+        // A second monitor above the main one.
+        let above = RECT { top: -1080, bottom: 0, ..MON };
+        assert_eq!(hang_from(above, -1032, None, false), -1032);
+    }
+
+    #[test]
+    fn a_taskbar_that_hides_itself_moves_the_island_only_while_it_is_out() {
+        assert_eq!(hang_from(MON, 0, bar(-46, 2), false), 0);
+        assert_eq!(hang_from(MON, 0, bar(-20, 28), false), 28);
+        assert_eq!(hang_from(MON, 0, bar(0, 48), false), 48);
+    }
+
+    #[test]
+    fn over_a_fullscreen_app_it_hangs_from_the_screen() {
+        assert_eq!(hang_from(MON, 48, bar(0, 48), true), 0);
+    }
+
+    #[test]
+    #[ignore = "reads this PC's taskbar"]
+    fn taskbar_live() {
+        for m in monitor_rects() {
+            println!("{m:?}: work top {}, hidden bar {:?}", work_top(m), hidden_top_bar(m));
+        }
+    }
 }
 
 fn primary_monitor_rect() -> RECT {
