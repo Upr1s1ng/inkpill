@@ -1,6 +1,6 @@
 [package]
 name = "inkpill"
-version = "0.1.85"
+version = "0.1.86"
 edition = "2021"
 description = "Lightweight native Windows 10/11 Dynamic Island in Pure Rust + Direct2D (built with AI assistance)"
 repository = "https://github.com/Upr1s1ng/inkpill"
@@ -28,6 +28,7 @@ features = [
     "UI_Notifications_Management",
     "ApplicationModel",
     "Devices_Power",
+    "Devices_Radios",
     "System",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",

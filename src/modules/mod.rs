@@ -21,6 +21,8 @@ pub mod lyrics;
 pub mod media;
 pub mod activity;
 pub mod notifications;
+pub mod otp;
+pub mod quick;
 pub mod privacy;
 pub mod rates;
 pub mod screenshot;

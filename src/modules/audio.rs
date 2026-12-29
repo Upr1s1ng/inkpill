@@ -9,8 +9,9 @@ use windows::Win32::Media::Audio::AUDIO_VOLUME_NOTIFICATION_DATA;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows_core::implement;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionManager2,
-    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+    eCapture, eCommunications, eConsole, eMultimedia, eRender, AudioSessionStateExpired, EDataFlow,
+    ERole, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
+    ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -37,6 +38,42 @@ pub struct AppAudioSession {
     pub name: String,
     pub volume: f32,
     pub muted: bool,
+}
+
+/// A sound output or a microphone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoundDevice {
+    pub id: String,
+    pub name: String,
+    /// Windows uses this one.
+    pub current: bool,
+}
+
+/// What the Sound settings call to change the default device. Windows has no documented way; this
+/// one has stayed the same since Windows 7. The first ten methods are not used here.
+#[windows_core::interface("f8679f50-850a-41cf-9c72-430f290290c8")]
+unsafe trait IPolicyConfig: windows_core::IUnknown {
+    fn unused1(&self) -> windows_core::HRESULT;
+    fn unused2(&self) -> windows_core::HRESULT;
+    fn unused3(&self) -> windows_core::HRESULT;
+    fn unused4(&self) -> windows_core::HRESULT;
+    fn unused5(&self) -> windows_core::HRESULT;
+    fn unused6(&self) -> windows_core::HRESULT;
+    fn unused7(&self) -> windows_core::HRESULT;
+    fn unused8(&self) -> windows_core::HRESULT;
+    fn unused9(&self) -> windows_core::HRESULT;
+    fn unused10(&self) -> windows_core::HRESULT;
+    fn set_default_endpoint(&self, id: windows_core::PCWSTR, role: ERole) -> windows_core::HRESULT;
+}
+const POLICY_CONFIG: windows_core::GUID = windows_core::GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+
+fn device_id(dev: &IMMDevice) -> String {
+    unsafe {
+        let Ok(p) = dev.GetId() else { return String::new() };
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s
+    }
 }
 
 /// Core Audio access for the default render device.
@@ -82,15 +119,7 @@ impl AudioController {
                 self.device_id.borrow_mut().clear();
                 return None;
             };
-            let id = dev
-                .GetId()
-                .ok()
-                .map(|p| {
-                    let s = p.to_string().unwrap_or_default();
-                    CoTaskMemFree(Some(p.0 as *const _));
-                    s
-                })
-                .unwrap_or_default();
+            let id = device_id(&dev);
             if id != *self.device_id.borrow() || self.endpoint.borrow().is_none() {
                 let had_device = !self.device_id.borrow().is_empty();
                 let changed = had_device && id != *self.device_id.borrow();
@@ -110,6 +139,68 @@ impl AudioController {
         None
     }
 
+    /// Outputs, or microphones, that are plugged in and switched on.
+    fn devices(&self, flow: EDataFlow) -> Vec<SoundDevice> {
+        let Some(en) = &self.enumerator else { return Vec::new() };
+        unsafe {
+            let now = en.GetDefaultAudioEndpoint(flow, eConsole).map(|d| device_id(&d)).unwrap_or_default();
+            let Ok(all) = en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else { return Vec::new() };
+            (0..all.GetCount().unwrap_or(0))
+                .filter_map(|i| all.Item(i).ok())
+                .map(|d| {
+                    let id = device_id(&d);
+                    SoundDevice { current: id == now, name: device_name(&d).unwrap_or_else(|| "Unnamed device".into()), id }
+                })
+                .collect()
+        }
+    }
+
+    pub fn outputs(&self) -> Vec<SoundDevice> {
+        self.devices(eRender)
+    }
+
+    pub fn microphones(&self) -> Vec<SoundDevice> {
+        self.devices(eCapture)
+    }
+
+    /// Makes a device the one Windows uses, for sound and for calls.
+    pub fn use_device(&self, id: &str) -> bool {
+        let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&POLICY_CONFIG, None, CLSCTX_ALL) else { return false };
+            [eConsole, eMultimedia, eCommunications]
+                .into_iter()
+                .all(|role| p.set_default_endpoint(windows_core::PCWSTR(wide.as_ptr()), role).is_ok())
+        }
+    }
+
+    /// The microphone Windows uses, and the one for calls when that is another.
+    fn mic_volumes(&self) -> Vec<IAudioEndpointVolume> {
+        let Some(en) = &self.enumerator else { return Vec::new() };
+        let mut ids = Vec::new();
+        [eConsole, eCommunications]
+            .into_iter()
+            .filter_map(|role| unsafe {
+                let d = en.GetDefaultAudioEndpoint(eCapture, role).ok()?;
+                let id = device_id(&d);
+                (!ids.contains(&id)).then(|| ids.push(id))?;
+                d.Activate(CLSCTX_ALL, None).ok()
+            })
+            .collect()
+    }
+
+    /// `None` = no microphone.
+    pub fn mic_muted(&self) -> Option<bool> {
+        unsafe { Some(self.mic_volumes().first()?.GetMute().ok()?.as_bool()) }
+    }
+
+    pub fn set_mic_muted(&self, muted: bool) {
+        for v in self.mic_volumes() {
+            unsafe {
+                let _ = v.SetMute(muted, std::ptr::null());
+            }
+        }
+    }
 
     fn session_manager(&self) -> Option<IAudioSessionManager2> {
         unsafe {
@@ -419,4 +510,32 @@ pub fn looks_like_headphones(name: &str) -> bool {
     ["head", "buds", "airpods", "earphone", "hands-free", "wh-", "wf-", "bluetooth"]
         .iter()
         .any(|k| n.contains(k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cargo test sound_devices_live -- --ignored --nocapture`: sets what is already set, so
+    /// nothing changes. Prints counts, not names.
+    #[test]
+    #[ignore]
+    fn sound_devices_live() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let a = AudioController::new(HWND::default(), 0);
+        for list in [a.outputs(), a.microphones()] {
+            println!("{} devices, {} current", list.len(), list.iter().filter(|d| d.current).count());
+            if let Some(d) = list.iter().find(|d| d.current) {
+                assert!(a.use_device(&d.id));
+            }
+        }
+        assert!(!a.use_device("no such device"));
+        println!("microphone muted: {:?}", a.mic_muted());
+        if let Some(m) = a.mic_muted() {
+            a.set_mic_muted(m);
+            assert_eq!(a.mic_muted(), Some(m));
+        }
+    }
 }

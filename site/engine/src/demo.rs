@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 use crate::config::{AppConfig, IslandStyle};
 use crate::covers;
+use crate::modules::audio::SoundDevice;
+use crate::modules::notifications::{History, Toast};
+use crate::modules::quick::{Awake, Quick, SoundView};
 use crate::modules::activity::{self, Activity, ActivityKind, Live, LiveInfo, Running, Stage};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::brightness::BrightnessState;
@@ -198,6 +201,25 @@ fn playlist(name: &str, image: &str) -> Playlist {
     Playlist { id: name.into(), name: name.into(), image: image.into() }
 }
 
+fn sample_toasts() -> History {
+    let mut h = History::default();
+    h.add(Toast { id: 1, app: "Messages".into(), title: "Dinner at 7?".into(), ..Default::default() });
+    h
+}
+
+fn sample_quick() -> Quick {
+    let dev = |name: &str, current| SoundDevice { id: String::new(), name: name.into(), current };
+    Quick {
+        wifi: Some(true),
+        bluetooth: Some(true),
+        mic_muted: Some(false),
+        dark: true,
+        outputs: vec![dev("Speakers", false), dev("WH-1000XM5", true), dev("Monitor (HDMI)", false)],
+        mics: vec![dev("Microphone (USB)", true), dev("Webcam", false)],
+        ..Default::default()
+    }
+}
+
 impl Island {
     pub fn new() -> Self {
         let mut cfg = AppConfig::default();
@@ -236,7 +258,7 @@ impl Island {
             glide: None,
             ticker_idx: (None, None),
             swap_live: None,
-            live: LiveInfo { monitors: 1, ..Default::default() },
+            live: LiveInfo { monitors: 1, quick: sample_quick(), toasts: sample_toasts(), ..Default::default() },
             timer: TimerState::default(),
             quick: TimerState::new_quick(),
             stopwatch: Default::default(),
@@ -706,6 +728,7 @@ impl Island {
                 self.update_live_width();
             }
             TogglePin => self.sm.pinned_open = !self.sm.pinned_open,
+            SelectTab(ExpandedTab::Alerts) => self.only_in_app("Lists your notifications"),
             SelectTab(ExpandedTab::Settings) => self.only_in_app("Settings has its own window"),
             SelectTab(t) => {
                 self.focus(None);
@@ -822,6 +845,21 @@ impl Island {
             OpenShelfItem(_) | RevealShelfItem(_) => self.only_in_app("Opens the file"),
             CopyClip(_) => self.only_in_app("Copies it again"),
             LyricSync(_) | MediaCycleSource => {}
+            ToggleRadio(wifi) => {
+                let q = &mut self.live.quick;
+                let on = if wifi { &mut q.wifi } else { &mut q.bluetooth };
+                *on = on.map(|o| !o);
+            }
+            MicMute => self.live.quick.mic_muted = self.live.quick.mic_muted.map(|m| !m),
+            DarkMode => self.live.quick.dark = !self.live.quick.dark,
+            QuickView(v) => self.live.quick.view = v,
+            UseOutput(i) => (0..).zip(&mut self.live.quick.outputs).for_each(|(n, d)| d.current = n == i),
+            UseMic(i) => (0..).zip(&mut self.live.quick.mics).for_each(|(n, d)| d.current = n == i),
+            KeepAwake(mins) => {
+                self.live.quick.awake = Some(Awake::starting(crate::util::unix_now(), mins));
+                self.live.quick.view = SoundView::Apps;
+            }
+            AwakeOff => self.live.quick.awake = None,
             _ => self.only_in_app("Not on this page"),
         }
         self.update_live_width();
@@ -842,10 +880,7 @@ impl Island {
             2 => (PeekKind::Charging { pct: 78, plugged: true }, "Charging", "Power adapter connected"),
             3 => (PeekKind::Download, "Download complete", "holiday-video.mp4"),
             4 => (PeekKind::CapsLock(true), "Caps Lock", ""),
-            5 => {
-                self.live.toast_app = "Messages".into();
-                (PeekKind::Toast(1), "Dinner at 7?", "Messages · Alex: I booked the usual table")
-            }
+            5 => (PeekKind::Toast(1), "Dinner at 7?", "Messages · Alex: I booked the\nusual table"),
             6 => (PeekKind::Network { kind: NetKind::Offline, up: false }, "No internet", "Connection lost"),
             _ => (PeekKind::Water, "Time to drink", "1250 of 2000 ml today"),
         };

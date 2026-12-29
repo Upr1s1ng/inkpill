@@ -126,9 +126,13 @@ pub struct LiveInfo {
     pub call: Option<Activity>,
     pub job: Option<Activity>,
     pub download: Option<Activity>,
-    /// App behind the toast on screen.
-    pub toast_app: String,
+    /// Mirrored Windows notifications.
+    pub toasts: crate::modules::notifications::History,
     pub toast_denied: bool,
+    /// The notification whose code was copied last.
+    pub copied: Option<u32>,
+    /// Quick controls of the Controls tab.
+    pub quick: crate::modules::quick::Quick,
     pub monitors: usize,
     pub weather: Option<crate::modules::weather::Report>,
     /// Next meeting and when, for its slot on the closed island.

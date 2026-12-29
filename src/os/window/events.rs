@@ -98,6 +98,7 @@ impl WindowInner {
             self.live_info.next_event = crate::modules::agenda::next_text();
         }
         self.poll_volume();
+        self.quick_slow();
         let cfg = self.cfg.clone();
         self.check_fullscreen();
         self.agents_slow();
@@ -452,6 +453,10 @@ impl WindowInner {
                     continue;
                 }
                 JobDone::Color(c) => ("Colour copied", format!("#{c:06X}")),
+                JobDone::Radios(r) => {
+                    self.on_radios(r);
+                    continue;
+                }
             };
             self.clipboard.copy_to_clipboard(self.hwnd, &text);
             self.sm.show_peek(PeekKind::Copied, title, text, &cfg);
@@ -484,13 +489,18 @@ impl WindowInner {
             return;
         }
         let cfg = self.cfg.clone();
+        // Somebody looking at the list sees it arrive there.
+        let listed = self.sm.state == IslandState::Expanded && self.sm.active_tab == ExpandedTab::Alerts;
         for t in new {
-            let sub = if t.body.is_empty() || t.title == t.app { t.body.clone() } else { format!("{} · {}", t.app, t.body) };
-            self.sm.show_peek(PeekKind::Toast(t.id), t.title.clone(), sub, &cfg);
-            self.toast_log.push(t);
+            if !t.old && !listed {
+                let text = crate::ui::shell::toast_text(&self.d2d, &cfg, &t);
+                self.sm.show_peek(PeekKind::Toast(t.id), t.title.clone(), text, &cfg);
+            }
+            self.live_info.toasts.add(t);
         }
-        let extra = self.toast_log.len().saturating_sub(16);
-        self.toast_log.drain(..extra);
+        if listed {
+            self.live_info.toasts.unseen = false;
+        }
         self.tick();
         if self.visible {
             self.paint();

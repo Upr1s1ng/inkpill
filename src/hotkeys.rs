@@ -16,7 +16,7 @@ pub struct Combo {
 }
 
 /// (what it does, default key, only with "Extra shortcuts" on). The shortcut's id is its place + 1.
-pub const ACTIONS: [(&str, u16, bool); 8] = [
+pub const ACTIONS: [(&str, u16, bool); 9] = [
     ("Hide or show the island", b'D' as u16, false),
     ("Search and command bar", 0x20, false),
     ("Open or close the island", b'N' as u16, false),
@@ -25,12 +25,13 @@ pub const ACTIONS: [(&str, u16, bool); 8] = [
     ("Play or pause", b'P' as u16, true),
     ("Mute Discord", b'M' as u16, true),
     ("Start or pause focus", b'F' as u16, true),
+    ("Mute the microphone", b'U' as u16, true),
 ];
 pub const HIDE: usize = 0;
 pub const SEARCH: usize = 1;
 pub const EXPAND: usize = 2;
 /// Order in Settings: the most used first.
-pub const SHOWN: [usize; 8] = [EXPAND, SEARCH, HIDE, 3, 4, 5, 6, 7];
+pub const SHOWN: [usize; 9] = [EXPAND, SEARCH, HIDE, 3, 4, 5, 6, 8, 7];
 
 /// Keys chosen by the user, by action; None = the default key with the chosen modifiers.
 pub type Custom = [Option<Combo>; ACTIONS.len()];

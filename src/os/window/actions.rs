@@ -291,7 +291,7 @@ impl WindowInner {
                 self.cfg.apply_globals();
                 self.cfg.save();
                 match f {
-                    Flag::MirrorToasts => self.toasts.set_enabled(on),
+                    Flag::MirrorToasts => self.mirror_toasts(),
                     Flag::BetaUpdates => self.updater.set_beta(on),
                     Flag::MediaKeys => self.bind_hotkeys(),
                     Flag::UiSounds if on => crate::os::sounds::peek(),
@@ -313,18 +313,20 @@ impl WindowInner {
                     Pick::Opacity | Pick::Motion | Pick::AutoHide | Pick::AgentHold => {}
                 }
             }
-            UiAction::ToastOpen | UiAction::ToastMute => {
-                if let Some(PeekKind::Toast(id)) = self.sm.peek.as_ref().map(|p| p.kind.clone()) {
-                    if let Some(t) = self.toast_log.iter().find(|t| t.id == id) {
-                        if act == UiAction::ToastMute {
-                            crate::modules::notifications::mute_app(&t.app);
-                        } else if crate::modules::notifications::open_app(&t.aumid) {
-                            crate::modules::notifications::dismiss(id);
-                        }
-                    }
-                }
-                self.sm.dismiss_peek(&cfg);
+            UiAction::ToastOpen(id) | UiAction::ToastMute(id) | UiAction::ToastForget(id) => self.on_toast_click(act, id),
+            UiAction::ToastsClear => self.live_info.toasts.clear(),
+            UiAction::CopyCode(id) => self.copy_code(id),
+            UiAction::WindowsAlerts => {
+                command::launch("ms-settings:notifications");
             }
+            UiAction::ToggleRadio(_)
+            | UiAction::MicMute
+            | UiAction::DarkMode
+            | UiAction::QuickView(_)
+            | UiAction::UseOutput(_)
+            | UiAction::UseMic(_)
+            | UiAction::KeepAwake(_)
+            | UiAction::AwakeOff => self.quick_action(act),
             UiAction::ExportSettings => {
                 self.cfg.save();
                 let from = crate::config::app_data_dir().join("config.json");

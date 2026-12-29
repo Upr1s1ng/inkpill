@@ -156,7 +156,7 @@ impl ClipboardHistory {
         match &e.image {
             Some(p) => {
                 if let Some(img) = std::fs::read(&p.path).ok().and_then(|b| decode(&b, u32::MAX)) {
-                    set_clipboard(owner, CF_DIB, &crate::modules::screenshot::to_dib(img.w, img.h, &img.bgra));
+                    set_clipboard(owner, &[(CF_DIB, &crate::modules::screenshot::to_dib(img.w, img.h, &img.bgra))]);
                 }
             }
             None => self.copy_to_clipboard(owner, &e.text),
@@ -225,7 +225,24 @@ impl ClipboardHistory {
 
     pub fn copy_to_clipboard(&self, owner: HWND, text: &str) {
         let bytes: Vec<u8> = text.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect();
-        set_clipboard(owner, CF_UNICODETEXT, &bytes);
+        set_clipboard(owner, &[(CF_UNICODETEXT, &bytes)]);
+    }
+
+    /// Copies a one-time code. The marks keep it out of our own history, out of Windows'
+    /// (Win + V) and off the user's other devices.
+    pub fn copy_private(&self, owner: HWND, text: &str) {
+        let bytes: Vec<u8> = text.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect();
+        let mark = |name| unsafe { RegisterClipboardFormatW(name) };
+        let no = 0u32.to_le_bytes();
+        set_clipboard(
+            owner,
+            &[
+                (mark(w!("ExcludeClipboardContentFromMonitorProcessing")), &no),
+                (mark(w!("CanIncludeInClipboardHistory")), &no),
+                (mark(w!("CanUploadToCloudClipboard")), &no),
+                (CF_UNICODETEXT, &bytes),
+            ],
+        );
     }
 }
 
@@ -275,24 +292,27 @@ fn history_allowed(owner: HWND) -> bool {
     }
 }
 
-fn set_clipboard(owner: HWND, format: u32, bytes: &[u8]) {
+/// Puts one content on the clipboard in several formats.
+fn set_clipboard(owner: HWND, parts: &[(u32, &[u8])]) {
     unsafe {
-        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { return };
-        let ptr = GlobalLock(hmem) as *mut u8;
-        if ptr.is_null() {
+        if OpenClipboard(Some(owner)).is_err() {
             return;
         }
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-        let _ = GlobalUnlock(hmem);
-        let mut taken = false;
-        if OpenClipboard(Some(owner)).is_ok() {
-            let _ = EmptyClipboard();
-            taken = SetClipboardData(format, Some(windows::Win32::Foundation::HANDLE(hmem.0))).is_ok();
-            let _ = CloseClipboard();
+        let _ = EmptyClipboard();
+        for (format, bytes) in parts.iter().filter(|(f, _)| *f != 0) {
+            let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { continue };
+            let ptr = GlobalLock(hmem) as *mut u8;
+            let mut taken = false;
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+                let _ = GlobalUnlock(hmem);
+                taken = SetClipboardData(*format, Some(windows::Win32::Foundation::HANDLE(hmem.0))).is_ok();
+            }
+            if !taken {
+                let _ = windows::Win32::Foundation::GlobalFree(Some(hmem));
+            }
         }
-        if !taken {
-            let _ = windows::Win32::Foundation::GlobalFree(Some(hmem));
-        }
+        let _ = CloseClipboard();
     }
 }
 
@@ -362,5 +382,36 @@ mod tests {
     fn preview_is_one_short_line() {
         let e = ClipEntry::text("  first\nsecond  ");
         assert_eq!((e.text.as_str(), e.preview.as_str()), ("  first\nsecond  ", "first second"));
+    }
+
+    /// `cargo test private_copy_live -- --ignored`: replaces what is on the clipboard, so run it
+    /// in a window station of its own, never on a desktop somebody uses.
+    #[test]
+    #[ignore = "overwrites the clipboard"]
+    fn private_copy_live() {
+        let used = unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() };
+        assert_eq!(used, 0, "somebody's clipboard: run this in a window station of its own");
+        let mut h = ClipboardHistory::default();
+        // Whoever fills the clipboard has to own a window.
+        let own = unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE};
+            CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap()
+        };
+        let kept = h.entries.len();
+        h.copy_private(own, "482913");
+        for (name, there) in [
+            (w!("ExcludeClipboardContentFromMonitorProcessing"), true),
+            (w!("CanIncludeInClipboardHistory"), true),
+            (w!("CanUploadToCloudClipboard"), true),
+            (w!("Something else"), false),
+        ] {
+            assert_eq!(unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(name)).is_ok() }, there);
+        }
+        assert!(unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT).is_ok() });
+        assert!(!history_allowed(own));
+        h.capture_if_safe(own);
+        assert_eq!(h.entries.len(), kept, "a code must not reach the history");
+        h.copy_to_clipboard(own, "plain");
+        assert!(history_allowed(own));
     }
 }

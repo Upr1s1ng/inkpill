@@ -12,6 +12,7 @@ pub enum JobDone {
     Translated(Option<String>),
     /// 0xRRGGBB
     Color(u32),
+    Radios(crate::modules::quick::Radios),
 }
 
 static DONE: Mutex<Vec<JobDone>> = Mutex::new(Vec::new());

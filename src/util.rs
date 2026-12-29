@@ -97,6 +97,22 @@ pub fn due_label_of(ts: u64) -> String {
     }
 }
 
+/// When something in the past happened: "15:30", "Yday 18:00", "Fri 09:00", or "12 d ago".
+pub fn past_label(ts: u64) -> String {
+    let rel = local_secs_of_day() as i64 + ts as i64 - unix_now() as i64;
+    let (day, secs) = (rel.div_euclid(86_400), rel.rem_euclid(86_400));
+    if day < -6 {
+        return format!("{} d ago", -day);
+    }
+    let wd = (local_now().wDayOfWeek as i64 + day).rem_euclid(7) as usize;
+    let hhmm = format!("{:02}:{:02}", secs / 3600, (secs / 60) % 60);
+    match day {
+        0.. => hhmm,
+        -1 => format!("Yday {hhmm}"),
+        _ => format!("{} {hhmm}", &WEEKDAYS[wd][..3]),
+    }
+}
+
 /// Local weekday (0 = Sunday) of a timestamp near now.
 pub fn local_weekday_of(ts: u64) -> u8 {
     let rel = local_secs_of_day() as i64 + (ts as i64 - unix_now() as i64);

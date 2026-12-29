@@ -25,7 +25,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 <table>
 <tr>
 <td width="50%"><img src="docs/screenshots/music.png" alt="Music tab"/><br/><b>Music</b> — album art, seek, per-app volume (Spotify's own mixer slider), and karaoke lyrics that light up as they're sung.</td>
-<td width="50%"><img src="docs/screenshots/controls.png" alt="Controls tab"/><br/><b>Controls</b> — master volume, brightness (laptop panels and DDC/CI monitors), per-app mixer.</td>
+<td width="50%"><img src="docs/screenshots/controls.png" alt="Controls tab"/><br/><b>Controls</b> — master volume, brightness (laptop panels and DDC/CI monitors), quick switches, per-app mixer, sound output and microphone.</td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/command-bar.png" alt="Command bar"/><br/><b>Command bar</b> — maths, unit and currency conversion, timers, launching apps.</td>
@@ -43,7 +43,8 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 - **Peeks and HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, audio device switched, finished downloads (with *Open*), copied screenshots (with *Save*), USB / Bluetooth / Wi-Fi / VPN changes, water and task reminders.
 - **Bluetooth batteries:** the level in the connect alert, a list in Controls, and one warning at 20%. Devices that don't report a level show none.
 - **AI agents (opt-in):** a dot while Claude Code or Codex works, a clear note when it needs you, is done or has failed, and a card to allow or deny what it asks for.
-- **Notifications (opt-in):** Windows notifications on the island, with *Open* and per-app mute.
+- **Notifications (opt-in):** Windows notifications on the island with the app's logo, *Open* and per-app mute. One-time codes get a *Copy code* button and stay out of the clipboard history. The bell lists what came in, in memory only. To stop Windows showing its own pop-ups as well, use **Settings > Alerts > Windows' own pop-ups**.
+- **Quick controls:** Wi-Fi, Bluetooth, microphone mute, dark mode, keep the PC awake for a while (a cup on the island shows it), and which speakers and microphone Windows uses.
 - **Live activities:** call timer for meeting apps, browser downloads, and progress sent by your own scripts. Alerts queue up; swipe up or right-click to dismiss. Meetings, notifications, downloads and low battery that arrive while the island is open or hidden are kept and shown together afterwards. Windows' *Do not disturb* is respected.
 - **Keyboard and Narrator:** Tab, arrows, Enter and Esc work in the open island and in Settings; Narrator reads alerts.
 - **Tabs:** Home (weather and system cards, in the order you pick; search, now playing, week strip, gauges, quick launch), Music, Tasks (natural times like `Gym 7pm`), Focus (Pomodoro, timer, stopwatch with laps), Water, Shelf & Clipboard (drag files in and out), Controls, Settings.
@@ -236,6 +237,7 @@ Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widge
 | Volume | Scroll over the collapsed island |
 | Switch tabs | Scroll over the tab bar |
 | Play / pause | Middle-click the island |
+| Mute the microphone | `Ctrl+Alt+U`, with *Settings > General > Extra shortcuts* on |
 | Shelf | Drag files over the island; drag them back out |
 | Menu | Right-click the island or tray icon |
 

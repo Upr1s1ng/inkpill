@@ -561,3 +561,28 @@ pub fn draw_icon_stopwatch(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D
     d2d.draw_line(cx, cy - r * 0.78, cx, cy - r * 0.6, col, 1.5);
     d2d.draw_line(cx, cy + r * 0.12, cx + r * 0.32, cy - r * 0.22, col, 1.5);
 }
+
+/// A bell.
+pub fn draw_icon_bell(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let (w, top, foot) = (r * 0.58, cy - r * 0.22, cy + r * 0.42);
+    d2d.draw_arc_ring(cx, top, w, 180.0, 180.0, col, 1.5);
+    d2d.draw_polyline(&[(cx - w, top), (cx - w, cy + r * 0.12), (cx - r * 0.82, foot), (cx + r * 0.82, foot), (cx + w, cy + r * 0.12), (cx + w, top)], col, 1.5);
+    d2d.fill_circle(cx, cy + r * 0.74, r * 0.17, col);
+}
+
+/// A crescent moon.
+pub fn draw_icon_moon(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let r = r * 0.86;
+    d2d.draw_arc_ring(cx, cy, r, 0.0, 270.0, col, 1.6);
+    d2d.draw_arc_ring(cx + r * 0.6, cy - r * 0.6, r * 0.721, 56.3, 157.4, col, 1.6);
+}
+
+/// A cup of coffee.
+pub fn draw_icon_cup(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let (l, w, top) = (cx - r * 0.85, r * 1.25, cy - r * 0.2);
+    d2d.fill_round_rect(l, top, w, r * 0.98, r * 0.3, col);
+    d2d.draw_arc_ring(l + w, top + r * 0.4, r * 0.28, 270.0, 180.0, col, 1.4);
+    for x in [l + w * 0.32, l + w * 0.68] {
+        d2d.draw_line(x, cy - r * 0.85, x, cy - r * 0.5, col, 1.3);
+    }
+}

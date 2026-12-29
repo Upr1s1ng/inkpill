@@ -125,9 +125,10 @@ impl WindowInner {
         // Room for the privacy dots.
         let dots = self.sensors.mic as u8 + self.sensors.camera as u8;
         let agent = crate::ui::shell::agent_dot_w(&self.live_info, &stage);
-        let w = if dots > 0 || agent > 0.0 {
+        let awake = crate::ui::shell::awake_mark_w(&self.live_info);
+        let w = if dots > 0 || agent + awake > 0.0 {
             let privacy = if dots > 0 { 6.0 + 9.0 * dots as f32 } else { 0.0 };
-            Some(w.unwrap_or(self.cfg.collapsed_width) + privacy + agent)
+            Some(w.unwrap_or(self.cfg.collapsed_width) + privacy + agent + awake)
         } else {
             w
         };

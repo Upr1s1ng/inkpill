@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{AppConfig, Flag, IslandStyle, Pick};
 use crate::modules::agents::{Agent, AgentsView, Ask, Limits, Link, Show, Summary};
-use crate::modules::audio::AppAudioSession;
+use crate::modules::audio::{AppAudioSession, SoundDevice};
 use crate::modules::bluetooth::BtDevice;
 use crate::modules::brightness::BrightnessState;
 use crate::modules::clipboard::ClipEntry;
@@ -15,8 +15,11 @@ use crate::modules::devices::NetKind;
 use crate::modules::discord::DiscordVoiceState;
 use crate::modules::lyrics::{LrcLine, LyricsResult};
 use crate::modules::media::{ArtImage, MediaSnapshot};
+use crate::modules::notifications::{History, Toast};
+use crate::modules::quick::{Awake, Quick, SoundView};
 use crate::modules::shelf::ShelfItem;
 use crate::modules::shortcuts::AppShortcut;
+use crate::modules::spotify::CoverImg;
 use crate::modules::stopwatch::Stopwatch;
 use crate::modules::system_events::PowerInfo;
 use crate::modules::tasks::{Repeat, TaskFilter, TaskItem};
@@ -94,6 +97,77 @@ fn agents_of(name: &str, d2d: &D2dRenderer) -> AgentsView {
         more: if name == "ask_long" { 2 } else { 0 },
     });
     v
+}
+
+/// Invented apps and messages for the notification peeks and the list.
+fn sample_toasts(name: &str) -> History {
+    let mut h = History::default();
+    let now = crate::util::unix_now();
+    let all = [
+        (7, "Messages", "Dinner at 7?", "Alex: I booked the usual table", None, 2),
+        (8, "Mail", "Trip to Ella", "The train leaves at half past eight, so let's meet at the station entrance a bit before", None, 14),
+        (9, "Example Bank", "Your security code", "Your code is 482913. Never share it with anyone", Some("482913"), 21),
+        (10, "Messages", "Sam", "Are you coming? \u{1F604}", None, 45),
+        (11, "Messages", "Jordan", "Photo", None, 130),
+        (12, "Mail", "Your order is on its way", "", None, 1600),
+        (13, "Calendar", "Design review", "Tomorrow, 10:00 to 11:00 in the big meeting room on the second floor, bring the printed drawings", None, 1700),
+        (14, "Notes", "Shared with you", "Riley added you to Packing list", None, 9000),
+    ];
+    let n = if name.contains("_none") { 0 } else if name.contains("_few") { 3 } else { all.len() };
+    for (id, app, title, body, code, mins) in all.into_iter().take(n) {
+        h.add(Toast {
+            id,
+            app: app.into(),
+            aumid: format!("sample.{app}"),
+            title: title.into(),
+            body: body.into(),
+            code: code.map(str::to_string),
+            at: now - mins * 60,
+            old: false,
+        });
+    }
+    h
+}
+
+/// A round logo with a white mark in it.
+fn sample_logo(rgb: [u8; 3]) -> CoverImg {
+    let n = 48usize;
+    let mut bgra = vec![0u8; n * n * 4];
+    for (i, p) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i % n) as f32 - 23.5, (i / n) as f32 - 23.5);
+        let a = (24.0 - x.hypot(y)).clamp(0.0, 1.0);
+        let mark = (9.0 - (x * 0.8).hypot(y * 1.2)).clamp(0.0, 1.0);
+        let c = |v: u8| ((v as f32 + (255.0 - v as f32) * mark) * a) as u8;
+        *p = [c(rgb[2]), c(rgb[1]), c(rgb[0]), (a * 255.0) as u8];
+    }
+    CoverImg { w: n as u32, h: n as u32, bgra }
+}
+
+fn sample_quick(name: &str) -> Quick {
+    let dev = |name: &str, current| SoundDevice { id: name.into(), name: name.into(), current };
+    let mut q = Quick {
+        wifi: Some(true),
+        bluetooth: Some(!name.contains("_mic")),
+        mic_muted: Some(name.contains("_mic")),
+        dark: true,
+        outputs: vec![dev("Speakers (High Definition Audio)", false), dev("WH-1000XM5", true), dev("Monitor (HDMI)", false)],
+        mics: vec![dev("Microphone (USB Audio Device)", true), dev("Webcam", false)],
+        ..Default::default()
+    };
+    if name.contains("_output") {
+        q.view = SoundView::Output;
+        q.awake = Some(Awake { until: None });
+    } else if name.contains("_mic") {
+        q.view = SoundView::Mic;
+    } else if name.contains("_awake") {
+        q.view = SoundView::Awake;
+    } else if name.contains("_desktop") {
+        (q.wifi, q.dark) = (None, false);
+    }
+    if name.starts_with("edge_awake") || name.contains("_desktop") {
+        q.awake = Some(Awake::starting(crate::util::unix_now(), 60));
+    }
+    q
 }
 
 fn fake_art() -> Arc<ArtImage> {
@@ -198,6 +272,11 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     sw_run.start();
     let sw_paused = Stopwatch::paused_at(secs(134.37), vec![secs(31.2), secs(58.9), secs(97.4)]);
 
+    // "Notes" has none, so the letter shows too.
+    for (app, rgb) in [("Messages", [64, 160, 255]), ("Mail", [240, 120, 70]), ("Example Bank", [40, 150, 110]), ("Calendar", [150, 100, 240])] {
+        crate::modules::notifications::put_logo(&format!("sample.{app}"), Some(sample_logo(rgb)));
+    }
+
     let mut frame = 0usize;
     let mut render = |name: &str, sm: &IslandStateMachine, cfg: &AppConfig, media: &MediaSnapshot, timer: &TimerState, show_lyrics: bool| {
         let art_bmp = d2d.create_bitmap(art.w, art.h, &art.bgra);
@@ -227,7 +306,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             if name.contains("queue") { Queue } else if name.contains("recent") { Recent } else if name.contains("devices") { Devices } else { Playlists }
         };
         let mut live = LiveInfo {
-            toast_app: "Messages".into(),
+            toasts: sample_toasts(name),
+            quick: sample_quick(name),
             monitors: 2,
             battery_health: Some(0.92),
             find: if name.contains("_find") { "alert".into() } else { String::new() },
@@ -450,6 +530,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("hud_volume", PeekKind::Volume { level: 0.62, muted: false }, "Volume", ""),
         ("hud_brightness", PeekKind::Brightness(0.4), "Brightness", ""),
         ("hud_caps", PeekKind::CapsLock(true), "Caps Lock", ""),
+        ("hud_muted", PeekKind::Mic(true), "Microphone", ""),
+        ("hud_unmuted", PeekKind::Mic(false), "Microphone", ""),
         ("peek_media", PeekKind::Media, "Midnight City Lights", "The Wanderers"),
         ("peek_charging", PeekKind::Charging { pct: 78, plugged: true }, "Charging", "Power adapter connected"),
         ("peek_water", PeekKind::Water, "Time to drink", "1250 of 2500 ml today"),
@@ -474,14 +556,29 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         ("peek_offline", PeekKind::Network { kind: NetKind::Offline, up: false }, "No internet", "Connection lost"),
         ("peek_copied", PeekKind::Copied, "Copied", "1,440.5"),
         ("peek_toast", PeekKind::Toast(7), "Dinner at 7?", "Messages · Alex: I booked the usual table"),
+        ("peek_toast_two", PeekKind::Toast(8), "Trip to Ella", ""),
+        ("peek_toast_code", PeekKind::Toast(9), "Your security code", ""),
+        ("peek_toast_letter", PeekKind::Toast(14), "Shared with you", ""),
         ("peek_info", PeekKind::Info, "Rain soon", "Colombo · in about 2 hours"),
         ("peek_notice", PeekKind::Notice, "Couldn't open", "nosuchapp"),
     ];
     for (name, kind, t, s) in peeks {
         let mut sm = IslandStateMachine::new(&cfg);
-        sm.show_peek(kind, t, s, &cfg);
+        let text = match &kind {
+            PeekKind::Toast(id) => sample_toasts(name).get(*id).map(|t| crate::ui::shell::toast_text(&d2d, &cfg, t)),
+            _ => None,
+        };
+        sm.show_peek(kind, t, text.unwrap_or_else(|| s.into()), &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &media, &stopped, true);
+    }
+
+    // Kept awake: the cup beside the clock, the music and the privacy dots.
+    for (name, width, m) in [("edge_awake", 230.0, &none), ("edge_awake_music", 316.0, &media)] {
+        let mut sm = IslandStateMachine::new(&cfg);
+        sm.set_live_width(Some(width), &cfg);
+        settle(&mut sm);
+        render(name, &sm, &cfg, m, &stopped, false);
     }
 
     // Live activities, hover controls and scrubbing on the resting island.
@@ -537,6 +634,18 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         settle(&mut sm);
         for n in [1, 2, 3, 5] {
             render(&format!("tab_controls_bt{n}"), &sm, &cfg, &media, &stopped, true);
+        }
+        for name in ["output", "mic", "awake", "desktop"] {
+            render(&format!("tab_controls_{name}"), &sm, &cfg, &media, &stopped, true);
+        }
+        let mut c2 = cfg.clone();
+        c2.set_flag(Flag::MirrorToasts, true);
+        render("tab_controls_bell", &sm, &c2, &media, &stopped, true);
+        sm.expanded_h = expanded_height_for(&c2, ExpandedTab::Alerts, true, true, false);
+        sm.expand(ExpandedTab::Alerts, &c2);
+        settle(&mut sm);
+        for name in ["alerts_many", "alerts_few", "alerts_none"] {
+            render(name, &sm, &c2, &media, &stopped, true);
         }
     }
 

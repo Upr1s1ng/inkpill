@@ -19,7 +19,7 @@ If you turn on *Bars follow the sound*, Inkpill measures the loudness of what th
 
 Settings > About shows how much data went to each host since Inkpill started.
 
-If you turn on notification mirroring, Inkpill reads Windows notifications locally to show them. Their text is not saved or sent anywhere.
+If you turn on notification mirroring, Inkpill reads Windows notifications locally to show and list them. The list is kept in memory until you clear it, turn mirroring off or close Inkpill. Nothing of it is saved or sent anywhere. Inkpill also looks for one-time codes in them, on this PC, to offer a *Copy code* button. A code is never logged, and copying marks it so that clipboard histories and other devices leave it out.
 
 If you connect Claude Code or Codex (Settings > Integrations), Inkpill adds hooks to that program's own settings file, after showing you every line and saving a copy. The program then starts `inkpill.exe --hook` at each step and hands it what it hands every hook, which can include your prompts, commands and file contents. Inkpill passes on only the kind of step, the name of the tool and of the project folder, the session's number and which window it runs in, and for a permission request what is being asked, to the island on the same PC. None of it is saved or sent anywhere. *Claude Code limits* reads the percentages Claude Code gives its status line. Inkpill never reads or uses the sign-in of either program.
 

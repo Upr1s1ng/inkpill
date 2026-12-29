@@ -13,6 +13,7 @@ use crate::modules::discord::DiscordVoiceState;
 use crate::modules::lyrics::{active_line_index, LyricsResult};
 use crate::modules::media::MediaSnapshot;
 use crate::modules::privacy::SensorUse;
+use crate::modules::quick::SoundView;
 use crate::modules::shelf::ShelfItem;
 use crate::modules::shortcuts::AppShortcut;
 use crate::modules::stopwatch::{format_centis, format_clock, Stopwatch};
@@ -27,6 +28,7 @@ use crate::ui::theme::*;
 use crate::util::{fmt_duration, local_now, long_date};
 
 mod agent_card;
+mod alerts;
 mod big_lyrics;
 mod collapsed;
 mod ticker;
@@ -41,6 +43,8 @@ mod discord;
 mod settings;
 pub use agent_card::{agent_color, agent_dot_w, agent_live_width, ask_rows, ask_size, ASK_ROWS};
 use agent_card::*;
+pub use alerts::toast_text;
+use alerts::*;
 pub use big_lyrics::draw_big_lyrics;
 pub use collapsed::{draw_game_bar, lyric_ticker_active, slots_width, talkers, BUBBLE};
 use collapsed::*;
@@ -222,9 +226,27 @@ pub enum UiAction {
     Adjust(Knob, i8),
     ToggleFlag(Flag),
     SetPick(Pick, u8),
-    /// The toast on screen: open its app, or never mirror that app again.
-    ToastOpen,
-    ToastMute,
+    /// Mirrored notifications by id: open its app, never mirror that app again, copy the one-time
+    /// code in it, take it off the list.
+    ToastOpen(u32),
+    ToastMute(u32),
+    CopyCode(u32),
+    ToastForget(u32),
+    ToastsClear,
+    /// Windows' own notification settings.
+    WindowsAlerts,
+    /// Switches Wi-Fi (true) or Bluetooth (false).
+    ToggleRadio(bool),
+    MicMute,
+    DarkMode,
+    /// What the lower card of the Controls tab lists.
+    QuickView(SoundView),
+    /// Row n of the outputs / microphones becomes the one Windows uses.
+    UseOutput(u8),
+    UseMic(u8),
+    /// Keep the PC awake for this many minutes (0 = until switched off).
+    KeepAwake(u32),
+    AwakeOff,
     /// Moves a Home card (index into `HOME_CARDS`) one place up.
     RaiseHomeCard(u8),
     /// Opens Home with "set city " typed, ready for a name.
@@ -573,6 +595,7 @@ pub fn expanded_height_for(
         }
         ExpandedTab::Media => 220.0,
         ExpandedTab::Discord => cfg.expanded_height + 64.0,
+        ExpandedTab::HUD => cfg.expanded_height + 46.0,
         ExpandedTab::Today => 116.0 + home_body_h(cfg),
         _ => cfg.expanded_height,
     }
@@ -1243,11 +1266,15 @@ fn tab_tint(tab: ExpandedTab, data: &ShellData<'_>) -> D2D1_COLOR_F {
         ExpandedTab::HUD => rgba(255, 112, 172, 1.0),
         ExpandedTab::Discord => DISCORD_BLURPLE,
         ExpandedTab::Settings => rgba(120, 146, 200, 1.0),
+        ExpandedTab::Alerts => rgba(120, 170, 255, 1.0),
     }
 }
 
 /// Tint at the (fractional) position of the header highlight, so colour glides between tabs.
 fn panel_tint(sm: &IslandStateMachine, data: &ShellData<'_>) -> D2D1_COLOR_F {
+    if sm.active_tab == ExpandedTab::Alerts {
+        return tab_tint(ExpandedTab::Alerts, data);
+    }
     let n = sm.tab_order.len();
     let p = sm.tab_pos.value.clamp(0.0, (n - 1) as f32);
     let a = p.floor() as usize;
@@ -1303,6 +1330,7 @@ pub fn draw_shell(
             Some(_) => EMERALD,
             None if data.discord.in_voice() => EMERALD,
             None if data.live.agents.summary.is_some() => data.live.agents.summary.as_ref().map_or(AMBER, |s| agent_color(s.show)),
+            None if data.live.quick.awake.is_some() => AMBER,
             None => rgba(255, 255, 255, 0.0),
         };
         if dot.a > 0.0 {
@@ -1384,10 +1412,8 @@ pub fn draw_shell(
         IslandState::Peek => {
             let target_h = if sm.peek.as_ref().map(|p| p.kind.is_hud()).unwrap_or(false) {
                 ch + 8.0
-            } else if sm.asking().is_some() {
-                sm.height.target
             } else {
-                cfg.peek_height
+                sm.height.target
             };
             let op = ease((h - ch + 2.0) / (target_h - ch + 2.0).max(1.0));
             let layered = d2d.push_opacity(op);
@@ -1404,7 +1430,9 @@ pub fn draw_shell(
                 // Privacy dots take a slot at the right end, iOS-style.
                 let dots = data.sensors.mic as u8 + data.sensors.camera as u8;
                 let agent_w = agent_dot_w(data.live, &data.stage);
+                let awake_w = awake_mark_w(data.live);
                 let dot_w = agent_w
+                    + awake_w
                     + if dots > 0 {
                         6.0 + 9.0 * dots as f32
                     } else {
@@ -1416,6 +1444,9 @@ pub fn draw_shell(
                 draw_collapsed(d2d, sm, cfg, data, x, y, w - dot_w, h.min(cap), hits);
                 if agent_w > 0.0 {
                     draw_agent_dot(d2d, data, x + w - dot_w + agent_w - 6.0, y + h.min(cap) * 0.5);
+                }
+                if awake_w > 0.0 {
+                    draw_icon_cup(d2d, x + w - dot_w + agent_w + awake_w - 14.0, y + h.min(cap) * 0.5, 5.6, AMBER);
                 }
                 if dots > 0 {
                     let cy = y + h.min(cap) * 0.5;
@@ -1499,6 +1530,11 @@ pub fn draw_shell(
     }
 }
 
+/// Room the "kept awake" cup takes at the right end of the closed island.
+pub fn awake_mark_w(live: &LiveInfo) -> f32 {
+    if live.quick.awake.is_some() { 16.0 } else { 0.0 }
+}
+
 /// Name shown for buttons that are only an icon.
 fn tooltip(act: UiAction) -> Option<&'static str> {
     Some(match act {
@@ -1524,7 +1560,11 @@ fn tooltip(act: UiAction) -> Option<&'static str> {
         UiAction::MediaTogglePlay => "Play or pause",
         UiAction::MediaNext => "Next",
         UiAction::MediaPrev => "Previous",
-        UiAction::ToastMute => "Never mirror this app",
+        UiAction::ToastMute(_) => "Never mirror this app",
+        UiAction::ToastForget(_) => "Remove",
+        UiAction::MicMute => "Mute the microphone",
+        UiAction::DarkMode => "Dark mode",
+        UiAction::AwakeOff => "Let the PC sleep again",
         _ => return None,
     })
 }
@@ -1743,6 +1783,13 @@ fn draw_peek(
             );
             return;
         }
+        PeekKind::Mic(muted) => {
+            let (col, label) = if *muted { (ROSE, "Microphone muted") } else { (EMERALD, "Microphone on") };
+            draw_icon_mic(d2d, x + 24.0, cy, 7.5, if *muted { TEXT_SECONDARY } else { col }, *muted);
+            d2d.draw_text(label, x + 44.0, y, w - 70.0, h, TEXT_PRIMARY, &d2d.font_semibold, 0);
+            d2d.fill_circle(x + w - 24.0, cy, 4.0, col);
+            return;
+        }
         PeekKind::CapsLock(on) => {
             draw_icon_caps(
                 d2d,
@@ -1861,18 +1908,19 @@ fn draw_peek(
             );
             trailing_w = 94.0;
         }
-        PeekKind::Toast(_) => {
-            let col = name_color(&data.live.toast_app);
-            badge(d2d, lead, col);
-            let initial: String =
-                data.live.toast_app.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            d2d.draw_text(&initial, lead.x, lead.y, lead.w, lead.h, lighten(col, 0.45), &d2d.font_title, 1);
-            icon_button(d2d, hits, x + w - 86.0, cy, 13.0, false, UiAction::ToastMute, |d, x, y, c| {
-                draw_icon_speaker(d, x, y, 5.6, c, true)
-            });
-            let open = Rect::new(x + w - 66.0, cy - 14.0, 52.0, 28.0);
-            button(d2d, hits, open, "Open", Btn::Secondary, UiAction::ToastOpen);
-            trailing_w = 104.0;
+        PeekKind::Toast(id) => {
+            hits.push(Rect::new(x, y, w, h), UiAction::SelectTab(ExpandedTab::Alerts));
+            let t = data.live.toasts.get(*id);
+            draw_app_logo(d2d, t.map_or("", |t| &t.app), t.map_or("", |t| &t.aumid), lead);
+            if t.is_some_and(|t| t.code.is_some()) {
+                button(d2d, hits, Rect::new(x + w - 98.0, cy - 14.0, 84.0, 28.0), "Copy code", Btn::Tinted(SKY), UiAction::CopyCode(*id));
+            } else {
+                icon_button(d2d, hits, x + w - 86.0, cy, 13.0, false, UiAction::ToastMute(*id), |d, x, y, c| {
+                    draw_icon_speaker(d, x, y, 5.6, c, true)
+                });
+                button(d2d, hits, Rect::new(x + w - 66.0, cy - 14.0, 52.0, 28.0), "Open", Btn::Secondary, UiAction::ToastOpen(*id));
+            }
+            trailing_w = TOAST_TRAIL;
         }
         PeekKind::Download => {
             badge(d2d, lead, EMERALD);
@@ -1942,26 +1990,20 @@ fn draw_peek(
     }
     let tx = x + 66.0;
     let tw = w - 66.0 - trailing_w;
+    let top = cy - 19.0 - 8.5 * p.subtitle.matches('\n').count() as f32;
     d2d.draw_text(
         &p.title,
         tx,
-        cy - 19.0,
+        top,
         tw,
         20.0,
         TEXT_PRIMARY,
         &d2d.font_bold,
         0,
     );
-    d2d.draw_text(
-        &p.subtitle,
-        tx,
-        cy + 1.0,
-        tw,
-        18.0,
-        TEXT_SECONDARY,
-        &d2d.font_small,
-        0,
-    );
+    for (i, line) in p.subtitle.lines().enumerate() {
+        d2d.draw_text(line, tx, top + 20.0 + 17.0 * i as f32, tw, 18.0, TEXT_SECONDARY, &d2d.font_small, 0);
+    }
 }
 
 // ============================================================================
@@ -1990,7 +2032,9 @@ fn draw_expanded(
     // ---- Header: floating dock with a springy sliding highlight + settings / pin / collapse ----
     let track_y = y + 10.0;
     let track_h = 34.0;
-    let track_w = iw - 112.0;
+    // The bell is there while notifications are mirrored.
+    let bell = cfg.on(Flag::MirrorToasts);
+    let track_w = iw - if bell { 146.0 } else { 112.0 };
     hits.header = Some(Rect::new(ix, track_y, iw, track_h));
     glass(
         d2d,
@@ -2021,10 +2065,12 @@ fn draw_expanded(
         }
         out
     };
+    // Behind the bell no tab is the active one.
+    let in_tabs = sm.active_tab != ExpandedTab::Alerts;
     let active_w = 104.0_f32;
-    let inactive_w = (track_w - 8.0 - active_w) / (n as f32 - 1.0);
+    let inactive_w = if in_tabs { (track_w - 8.0 - active_w) / (n as f32 - 1.0) } else { (track_w - 8.0) / n as f32 };
     // Weight of each tab = how much the sliding highlight sits on it (two neighbours mid-slide).
-    let weight = |i: usize| -> f32 { (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0) };
+    let weight = |i: usize| -> f32 { if in_tabs { (1.0 - (pos - i as f32).abs()).clamp(0.0, 1.0) } else { 0.0 } };
     let widths: Vec<f32> = (0..n)
         .map(|i| inactive_w + (active_w - inactive_w) * weight(i))
         .collect();
@@ -2098,6 +2144,7 @@ fn draw_expanded(
             ExpandedTab::HUD => draw_icon_sliders_hud(d2d, icx, icy, 7.0, col),
             ExpandedTab::Discord => draw_icon_headphones(d2d, icx, icy, 7.0, col, false),
             ExpandedTab::Settings => draw_icon_gear(d2d, icx, icy, 7.0, col),
+            ExpandedTab::Alerts => draw_icon_bell(d2d, icx, icy, 7.0, col),
         }
         if wgt > 0.25 {
             let a = ((wgt - 0.25) / 0.75).clamp(0.0, 1.0);
@@ -2157,6 +2204,14 @@ fn draw_expanded(
         UiAction::SelectTab(ExpandedTab::Settings),
         |d, cx, cy, c| draw_icon_gear(d, cx, cy, 5.8, c),
     );
+    if bell {
+        let cx = bx0 - 102.0;
+        icon_button(d2d, hits, cx, by_btn, 14.0, !in_tabs, UiAction::SelectTab(ExpandedTab::Alerts), |d, cx, cy, c| draw_icon_bell(d, cx, cy, 6.6, c));
+        if in_tabs && data.live.toasts.unseen {
+            d2d.fill_circle(cx + 7.0, by_btn - 7.0, 3.2, rgba(8, 10, 18, 1.0));
+            d2d.fill_circle(cx + 7.0, by_btn - 7.0, 2.6, SKY);
+        }
+    }
 
     // ---- Body ----
     let body = Rect::new(ix, track_y + track_h + 12.0, iw, 0.0);
@@ -2173,6 +2228,7 @@ fn draw_expanded(
         ExpandedTab::Shelf => draw_shelf_tab(d2d, data, body, hits),
         ExpandedTab::HUD => draw_controls_tab(d2d, data, body, hits),
         ExpandedTab::Discord => draw_discord_tab(d2d, data, body, hits),
+        ExpandedTab::Alerts => draw_alerts(d2d, data, body, hits),
         // Settings open in their own window; this tab is never selected.
         ExpandedTab::Settings => {}
     }

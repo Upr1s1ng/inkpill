@@ -18,7 +18,7 @@ use Pick::*;
 const MODULES: &[(&str, Pick, &str)] = &[
     ("activity", Except(&[]), ""),
     ("agents", Except(&[]), ""),
-    ("audio", Only(&["AppAudioSession", "looks_like_headphones"]), ""),
+    ("audio", Only(&["AppAudioSession", "SoundDevice", "looks_like_headphones"]), ""),
     ("bluetooth", Only(&["BtDevice", "LOW"]), ""),
     ("brightness", Only(&["BrightnessState"]), ""),
     ("clipboard", Only(&["ClipEntry", "ClipPic"]), ""),
@@ -36,7 +36,9 @@ const MODULES: &[(&str, Pick, &str)] = &[
         "",
     ),
     ("media", Only(&["ArtImage", "MediaSnapshot", "accent_color"]), ""),
+    ("notifications", Only(&["Toast", "History", "Row", "KEEP"]), "pub fn logo(_: &str) -> Option<Arc<CoverImg>> { None }"),
     ("privacy", Only(&["SensorUse"]), ""),
+    ("quick", Only(&["SoundView", "AWAKE_MINS", "Awake", "Quick"]), ""),
     ("rates", Except(&["ensure_fresh", "is_currency"]), "pub fn is_currency(_: &str) -> bool { false }"),
     ("romanize", Except(&[]), ""),
     ("shelf", Only(&["ShelfItem"]), ""),
@@ -114,6 +116,7 @@ fn foreign(t: &UseTree) -> bool {
         || s.contains("winhttp")
         || s.contains("DeviceEvent")
         || s.contains("screenshot")
+        || s.contains("modules::jobs")
 }
 
 fn slice(file: &str, pick: &Pick, extra: &str) -> String {

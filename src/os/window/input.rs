@@ -216,6 +216,7 @@ impl WindowInner {
                 }
             }
             HOTKEY_MUTE => self.handle_action(UiAction::DiscordMute),
+            HOTKEY_MIC => self.handle_action(UiAction::MicMute),
             HOTKEY_FOCUS => {
                 self.timer.toggle();
                 self.focus_mode = FocusMode::Pomodoro;

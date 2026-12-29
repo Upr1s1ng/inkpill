@@ -79,7 +79,7 @@ use crate::modules::lyrics::{
     active_line_index, fetch_lyrics_async, line_transition_near, LyricsResult,
 };
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
-use crate::modules::notifications::{Toast, ToastFeed};
+use crate::modules::notifications::ToastFeed;
 use crate::modules::privacy::{sensors_in_use, SensorUse};
 use crate::modules::screenshot::{
     clipboard_has_only_image, read_clipboard_image, screenshots_dir, ClipImage,
@@ -142,7 +142,8 @@ const HOTKEY_NEXT_TAB: i32 = 5;
 const HOTKEY_PLAY: i32 = 6;
 const HOTKEY_MUTE: i32 = 7;
 const HOTKEY_FOCUS: i32 = 8;
-const ALL_HOTKEYS: std::ops::RangeInclusive<i32> = HOTKEY_TOGGLE_HIDE..=HOTKEY_FOCUS;
+const HOTKEY_MIC: i32 = 9;
+const ALL_HOTKEYS: std::ops::RangeInclusive<i32> = HOTKEY_TOGGLE_HIDE..=HOTKEY_MIC;
 
 /// (Re)registers the global shortcuts. Returns the ones another app already holds, one bit per
 /// action. `None` for `hwnd` ties them to the calling thread.
@@ -369,8 +370,10 @@ struct WindowInner {
     live: crate::modules::live::LiveFeed,
     live_info: LiveInfo,
     toasts: ToastFeed,
-    /// Recent mirrored toasts, so a peek's buttons know their app.
-    toast_log: Vec<Toast>,
+    /// Until then what Windows says about the radios is older than the user's last click.
+    radio_hold: Instant,
+    /// The Controls tab was open a second ago.
+    quick_open: bool,
     last_download: Option<String>,
     /// Thumbnail of the last clipboard image (fingerprint, pixels) and its device bitmap.
     shot_thumb: Option<(u64, ClipImage)>,
@@ -450,6 +453,7 @@ mod proc;
 mod settings_win;
 mod step_aside;
 mod tray;
+mod quick;
 mod width;
 
 use proc::{win_event_proc, wndproc};
@@ -656,7 +660,8 @@ impl IslandWindow {
             live: crate::modules::live::LiveFeed::spawn(hwnd, WM_LIVE_UPDATE),
             live_info: LiveInfo { monitors: monitor_rects().len(), ..Default::default() },
             toasts,
-            toast_log: Vec::new(),
+            radio_hold: Instant::now(),
+            quick_open: false,
             last_download: None,
             shot_thumb: None,
             shot_cache: None,
@@ -1371,10 +1376,6 @@ impl WindowInner {
         if self.art_swap_progress() >= 1.0 {
             self.prev_art = None;
         }
-        if let Some(PeekKind::Toast(id)) = self.sm.peek.as_ref().map(|p| p.kind.clone()) {
-            let app = self.toast_log.iter().find(|t| t.id == id).map(|t| t.app.clone());
-            self.live_info.toast_app = app.unwrap_or_default();
-        }
         // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
         let tasks_tab =
             self.sm.state == IslandState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
@@ -1660,7 +1661,7 @@ impl WindowInner {
         self.cfg.save();
         self.apply_capture_exclusion();
         self.bind_hotkeys();
-        self.toasts.set_enabled(self.cfg.on(Flag::MirrorToasts));
+        self.mirror_toasts();
         self.updater.set_auto(self.cfg.auto_update);
         self.updater.set_beta(self.cfg.on(Flag::BetaUpdates));
         crate::modules::lyrics::set_lyric_lead_ms(self.cfg.lyric_offset_ms);
@@ -1843,7 +1844,13 @@ impl WindowInner {
             self.check_shelf();
         }
         if tab == ExpandedTab::HUD {
+            self.live_info.quick.view = Default::default();
             self.app_sessions = self.audio.list_app_sessions();
+            self.look_at_quick();
+        }
+        if tab == ExpandedTab::Alerts {
+            self.live_info.toasts.unseen = false;
+            self.sm.drop_toasts(|_| true);
         }
     }
 

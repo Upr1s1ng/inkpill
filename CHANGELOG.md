@@ -2,6 +2,16 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.86
+
+- Notifications show the app's own logo and up to two lines of text
+- One-time codes: when a notification holds one, press Copy code. The code stays out of the clipboard history, here and in Windows, and is never written anywhere
+- A bell in the open island lists what came in, grouped by app, until you clear it or close Inkpill. Click one to open it
+- Quick controls in the Controls tab: Wi-Fi, Bluetooth, microphone mute, dark mode, and keeping the PC awake for a while. A cup on the closed island shows that it is kept awake
+- Pick the sound output and the microphone in Controls
+- New shortcut to mute the microphone (Ctrl+Alt+U, with Extra shortcuts on)
+- Seeing notifications twice? Settings > Alerts opens the page where Windows' own pop-ups can be switched off
+
 ## 0.1.85
 
 - Claude Code and Codex on the island (off until you press Connect in Settings > Integrations): a quiet dot while they work, a clear note when one needs you, is done or has failed. Click it to go to its window

@@ -540,10 +540,15 @@ pub(super) fn settings_island(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellDa
 
 /// A row that opens one of `util::APP_LISTS`.
 fn app_list_row(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, title: &str, desc: &str, list: u8) {
+    button_row(d2d, hits, r, title, desc, "Edit list", UiAction::EditAppList(list));
+}
+
+/// Title, description and one button.
+fn button_row(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, title: &str, desc: &str, label: &str, act: UiAction) {
     note_row(title, desc, r.y);
     d2d.draw_text(title, r.x + 18.0, r.y + 10.0, r.w - 150.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
     d2d.draw_text(desc, r.x + 18.0, r.y + 30.0, r.w - 150.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
-    button(d2d, hits, Rect::new(r.x + r.w - 116.0, r.cy() - 15.0, 100.0, 30.0), "Edit list", Btn::Secondary, UiAction::EditAppList(list));
+    button(d2d, hits, Rect::new(r.x + r.w - 116.0, r.cy() - 15.0, 100.0, 30.0), label, Btn::Secondary, act);
 }
 
 pub(super) fn settings_music_focus(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
@@ -894,7 +899,7 @@ pub(super) fn settings_general(
         b.w,
         &[(
             "Extra shortcuts",
-            "Play or pause, mute Discord, and start or pause focus",
+            "Play or pause, mute Discord or the microphone, and start or pause focus",
             cfg.on(Flag::MediaKeys),
             UiAction::ToggleFlag(Flag::MediaKeys),
         )],
@@ -970,7 +975,7 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellDa
                 if data.live.toast_denied {
                     "Allow Inkpill under Windows Settings > Privacy & security > Notifications"
                 } else {
-                    "Mirror them here with an Open button. They never leave this PC"
+                    "Shows and lists them here. They are read on this PC only and never saved"
                 },
                 cfg.on(Flag::MirrorToasts),
                 UiAction::ToggleFlag(Flag::MirrorToasts),
@@ -1007,7 +1012,18 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellDa
             ),
         ],
     );
-    let qr = Rect::new(b.x, y + 22.0 + tc_h + 10.0, b.w, 56.0);
+    let wr = Rect::new(b.x, y + 22.0 + tc_h + 10.0, b.w, 56.0);
+    glass(d2d, wr, 18.0, 1.0);
+    button_row(
+        d2d,
+        hits,
+        wr,
+        "Windows' own pop-ups",
+        "Seeing everything twice? Switch the banners off in Windows",
+        "Open",
+        UiAction::WindowsAlerts,
+    );
+    let qr = Rect::new(b.x, wr.y + wr.h + 10.0, b.w, 56.0);
     glass(d2d, qr, 18.0, 1.0);
     choice_row(
         d2d,

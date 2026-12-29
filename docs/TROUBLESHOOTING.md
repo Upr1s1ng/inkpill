@@ -8,6 +8,10 @@
 
 **Spotify volume / shuffle / like do nothing.** Connect Spotify in Settings > Integrations (needs your own dashboard app and Premium). After an update that adds scopes, press *Reconnect*.
 
+**Every notification shows twice.** Inkpill can't switch Windows' own pop-ups off for you, because it could not put that back if it were removed. Open Settings > Alerts > *Windows' own pop-ups* and untick *Show notification banners* for the apps you want only on the island. Leave their notifications on, or Inkpill won't see them either.
+
+**The Wi-Fi or Bluetooth switch does nothing.** Windows must allow it: Settings > Privacy & security > Radios > *Let apps control device radios*. The switches are missing when the PC has no such radio.
+
 **Lyrics are out of sync.** Use the Sync -/+ buttons in the lyrics drawer (saved per song), or *Other version*. You can also drop your own file at `%LOCALAPPDATA%\Inkpill\lyrics\Artist - Title.lrc`.
 
 **The open island feels slow, or uses too much processor time.** Settings > Appearance > Drawing > *Graphics card*. It needs about 100 MB more memory. `inkpill.exe --perf` writes the frame rate and frame times to the log every five seconds.

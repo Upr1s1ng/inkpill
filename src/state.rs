@@ -44,10 +44,12 @@ pub enum ExpandedTab {
     HUD,
     Discord,
     Settings,
+    /// The list of mirrored notifications.
+    Alerts,
 }
 
 impl ExpandedTab {
-    /// Tabs shown in the header, in order (Settings lives behind the gear).
+    /// Tabs shown in the header, in order (Settings lives behind the gear, Alerts behind the bell).
     pub const ALL: [Self; 8] = [
         Self::Today,
         Self::Media,
@@ -96,6 +98,7 @@ impl ExpandedTab {
             Self::HUD => "Controls",
             Self::Discord => "Discord",
             Self::Settings => "Settings",
+            Self::Alerts => "Notifications",
         }
     }
 }
@@ -228,6 +231,8 @@ pub enum PeekKind {
     Charging { pct: u8, plugged: bool },
     LowBattery(u8),
     CapsLock(bool),
+    /// The microphone was muted (true) or switched back on.
+    Mic(bool),
     Layout,
     Water,
     Task,
@@ -282,7 +287,7 @@ pub fn quiet_bounds(window: u8) -> (u32, u32) {
 /// How long a peek stays. The "Alerts stay" setting scales every banner (2.5 s = normal), not the HUDs.
 fn peek_secs(kind: &PeekKind, cfg: &AppConfig) -> f32 {
     let base = match kind {
-        PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) => return 1.6,
+        PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) | PeekKind::Mic(_) => return 1.6,
         PeekKind::Ask(_) => return f32::MAX,
         PeekKind::Media | PeekKind::Image => 3.0,
         PeekKind::Water | PeekKind::Task | PeekKind::Timer | PeekKind::LowBattery(_) | PeekKind::DeviceLow(_) => 4.0,
@@ -323,7 +328,7 @@ impl PeekKind {
     pub fn essential(&self) -> bool {
         matches!(
             self,
-            PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) | PeekKind::LowBattery(_) | PeekKind::Media | PeekKind::AudioDevice(_) | PeekKind::Layout | PeekKind::TimerStarted
+            PeekKind::Volume { .. } | PeekKind::Brightness(_) | PeekKind::CapsLock(_) | PeekKind::Mic(_) | PeekKind::LowBattery(_) | PeekKind::Media | PeekKind::AudioDevice(_) | PeekKind::Layout | PeekKind::TimerStarted
         )
     }
 
@@ -339,7 +344,7 @@ impl PeekKind {
     pub fn is_hud(&self) -> bool {
         matches!(
             self,
-            Self::Volume { .. } | Self::Brightness(_) | Self::CapsLock(_)
+            Self::Volume { .. } | Self::Brightness(_) | Self::CapsLock(_) | Self::Mic(_)
         )
     }
 
@@ -359,6 +364,7 @@ impl PeekKind {
 pub struct PeekBanner {
     pub kind: PeekKind,
     pub title: String,
+    /// A line break makes the peek one line taller.
     pub subtitle: String,
     pub started_at: Instant,
     pub duration_secs: f32,
@@ -522,7 +528,8 @@ impl IslandStateMachine {
                     self.corner_radius.set_target(26.0);
                 } else {
                     self.width.set_target(cfg.peek_width);
-                    self.height.set_target(cfg.peek_height);
+                    let more = self.peek.as_ref().map_or(0, |p| p.subtitle.matches('\n').count());
+                    self.height.set_target(cfg.peek_height + 17.0 * more as f32);
                     self.corner_radius.set_target(24.0);
                 }
                 self.top_offset.set_target(top);
@@ -696,6 +703,13 @@ impl IslandStateMachine {
     /// Forgets held low-battery warnings for devices that left or were charged since.
     pub fn check_device_warnings(&mut self, still_low: impl Fn(&str) -> bool) {
         let keep = |p: &PeekBanner| !matches!(p.kind, PeekKind::DeviceLow(_)) || still_low(&p.subtitle);
+        self.away.retain(keep);
+        self.queue.retain(keep);
+    }
+
+    /// Notifications that were dealt with on the list need no alert any more.
+    pub fn drop_toasts(&mut self, seen: impl Fn(u32) -> bool) {
+        let keep = |p: &PeekBanner| !matches!(p.kind, PeekKind::Toast(id) if seen(id));
         self.away.retain(keep);
         self.queue.retain(keep);
     }
@@ -1201,6 +1215,21 @@ mod collapse_tests {
 #[cfg(test)]
 mod away_tests {
     use super::*;
+
+    #[test]
+    fn notifications_seen_on_the_list_are_not_announced_again() {
+        let cfg = AppConfig::default();
+        let mut sm = IslandStateMachine::new(&cfg);
+        sm.expand(ExpandedTab::Today, &cfg);
+        for id in 1..=3 {
+            sm.show_peek(PeekKind::Toast(id), "t", "", &cfg);
+        }
+        assert_eq!(sm.away.len(), 3);
+        sm.drop_toasts(|id| id == 2);
+        assert_eq!(sm.away.len(), 2);
+        sm.drop_toasts(|_| true);
+        assert!(sm.away.is_empty());
+    }
 
     fn machine() -> (IslandStateMachine, AppConfig) {
         let cfg = AppConfig::default();
