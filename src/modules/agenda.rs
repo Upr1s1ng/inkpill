@@ -586,6 +586,18 @@ pub fn next_event(events: &[Event], now: i64) -> Option<(&Event, i64)> {
         .map(|e| (e, e.start - now))
 }
 
+/// Title and time of the next meeting, for its slot on the closed island.
+pub fn next_text() -> Option<(String, String)> {
+    let events = events()?;
+    let (e, secs) = next_event(&events, local_epoch_now())?;
+    let when = if secs < 3600 {
+        crate::util::countdown(secs)
+    } else {
+        crate::util::due_label_of(crate::util::unix_now() + secs as u64)
+    };
+    Some((e.title.clone(), when))
+}
+
 fn summary_of(events: &[Event], now: i64) -> (String, Option<String>) {
     let today = now.div_euclid(DAY);
     let timed = next_event(events, now);

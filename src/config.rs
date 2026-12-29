@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::json_mini::{self, JsonVal};
+use crate::modules::slots::{self, Slot, Slots};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IslandStyle {
@@ -29,36 +30,11 @@ impl IslandStyle {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VisibilityMode {
-    Fixed,
-    Smart,
-    Peek,
-}
-
-impl VisibilityMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Fixed => "fixed",
-            Self::Smart => "smart",
-            Self::Peek => "peek",
-        }
-    }
-
-    pub fn from_str(s: &str) -> Self {
-        match s {
-            "smart" => Self::Smart,
-            "peek" => Self::Peek,
-            _ => Self::Fixed,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub style: IslandStyle,
-    pub visibility_mode: VisibilityMode,
-    pub mascot_enabled: bool,
+    /// What the resting island shows on the left, in the centre and on the right.
+    pub slots: Slots,
     pub exclude_from_capture: bool,
     pub hide_in_fullscreen: bool,
     pub dual_hwnd_glass: bool,
@@ -76,7 +52,6 @@ pub struct AppConfig {
     pub peek_duration_ms: u64,
     pub mascot_idle_secs: u64,
     pub open_click: bool,
-    pub fast_animation: bool,
     pub hotkey_mods: u8,  // 0 = Ctrl+Alt, 1 = Ctrl+Shift, 2 = Win+Alt
     /// Shortcuts recorded by the user; the others use `hotkey_mods` and their own letter.
     pub hotkeys: crate::hotkeys::Custom,
@@ -173,11 +148,15 @@ pub enum Flag {
     TranslateLyrics,
     /// Extra global shortcuts: play/pause, Discord mute, focus timer.
     MediaKeys,
+    /// Auto-hide leaves a thin line on the screen edge.
+    HideLine,
+    /// A thin click-through line over fullscreen games.
+    GameBar,
 }
 
 impl Flag {
     /// (flag, config key, default)
-    pub const ALL: [(Flag, &'static str, bool); 10] = [
+    pub const ALL: [(Flag, &'static str, bool); 12] = [
         (Flag::MirrorToasts, "mirror_toasts", false),
         (Flag::UiSounds, "ui_sounds", false),
         (Flag::LiveSpectrum, "live_spectrum", false),
@@ -188,28 +167,37 @@ impl Flag {
         (Flag::BetaUpdates, "beta_updates", false),
         (Flag::TranslateLyrics, "translate_lyrics", false),
         (Flag::MediaKeys, "media_keys", false),
+        (Flag::HideLine, "hide_line", false),
+        (Flag::GameBar, "game_bar", false),
     ];
 }
 
 /// Small multiple-choice options stored by index (`AppConfig::picks`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick {
-    /// 0 = primary, n = the n-th display from the left.
+    /// 0 = primary, 1-3 = the n-th display from the left, 4 = where the pointer is, 5 = all of them.
     Monitor,
     Font,
     /// Island background: 0 solid, 1 slightly see-through, 2 more.
     Opacity,
     /// Who draws: 0 = the processor (little memory), 1 = the graphics card.
     Renderer,
+    /// When the resting island slides out of view: 0 never, 1 always, 2 over a maximised window,
+    /// 3 over the apps listed in `autohide_apps.txt`.
+    AutoHide,
+    /// Springs: 0 with a little bounce, 1 quick, 2 without any overshoot.
+    Motion,
 }
 
 impl Pick {
     /// (pick, config key, number of choices); the default is always 0.
-    pub const ALL: [(Pick, &'static str, u8); 4] = [
-        (Pick::Monitor, "monitor", 4),
+    pub const ALL: [(Pick, &'static str, u8); 6] = [
+        (Pick::Monitor, "monitor", 5),
         (Pick::Font, "font", 4),
         (Pick::Opacity, "opacity", 3),
         (Pick::Renderer, "renderer", 2),
+        (Pick::AutoHide, "auto_hide", 4),
+        (Pick::Motion, "motion", 3),
     ];
 }
 
@@ -220,8 +208,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             style: IslandStyle::TopEdge,
-            visibility_mode: VisibilityMode::Fixed,
-            mascot_enabled: true,
+            slots: slots::DEFAULT,
             exclude_from_capture: false,
             hide_in_fullscreen: true,
             dual_hwnd_glass: true,
@@ -239,7 +226,6 @@ impl Default for AppConfig {
             peek_duration_ms: 2500,
             mascot_idle_secs: 40,
             open_click: false,
-            fast_animation: false,
             hotkey_mods: 0,
             hotkeys: Default::default(),
             quiet_window: 0,
@@ -333,6 +319,16 @@ impl AppConfig {
         self.picks[p as usize]
     }
 
+    fn set_picks(&mut self, from: &Self, which: &[Pick]) {
+        for p in which {
+            self.picks[*p as usize] = from.pick(*p);
+        }
+    }
+
+    pub fn shows(&self, s: Slot) -> bool {
+        self.slots.contains(&s)
+    }
+
     /// Pushes settings that the renderer reads from globals.
     pub fn apply_globals(&self) {
         use std::sync::atomic::Ordering::Relaxed;
@@ -363,17 +359,22 @@ impl AppConfig {
                 &[Flag::MediaKeys]
             }
             1 => {
+                self.slots = d.slots;
+                self.status_ring = d.status_ring;
+                self.mascot_idle_secs = d.mascot_idle_secs;
+                self.set_picks(&d, &[Pick::AutoHide]);
+                &[Flag::HideLine, Flag::GameBar]
+            }
+            2 => {
                 self.open_click = d.open_click;
                 self.step_aside = d.step_aside;
                 self.hover_expand_delay_ms = d.hover_expand_delay_ms;
                 self.hover_collapse_delay_ms = d.hover_collapse_delay_ms;
                 self.top_margin_px = d.top_margin_px;
-                self.fast_animation = d.fast_animation;
-                self.mascot_enabled = d.mascot_enabled;
-                self.mascot_idle_secs = d.mascot_idle_secs;
+                self.set_picks(&d, &[Pick::Motion]);
                 &[]
             }
-            2 => {
+            3 => {
                 self.peek_duration_ms = d.peek_duration_ms;
                 self.hud_enabled = d.hud_enabled;
                 self.download_alerts = d.download_alerts;
@@ -389,27 +390,25 @@ impl AppConfig {
                 self.speaker_max = d.speaker_max;
                 &[Flag::MirrorToasts, Flag::RainAlerts, Flag::UiSounds, Flag::CallTimer, Flag::DownloadProgress]
             }
-            3 => {
+            4 => {
                 self.style = d.style;
                 self.theme = d.theme;
                 self.accent_theme = d.accent_theme;
                 self.ui_size = d.ui_size;
                 self.roundness = d.roundness;
                 self.h_position = d.h_position;
-                self.status_ring = d.status_ring;
                 self.lyric_size = d.lyric_size;
                 self.romanize_lyrics = d.romanize_lyrics;
                 self.language = d.language;
-                self.mascot_enabled = d.mascot_enabled;
                 self.home_discord = d.home_discord;
                 self.hidden_tabs = d.hidden_tabs;
                 self.tab_order = d.tab_order.clone();
                 self.home_hidden = d.home_hidden;
                 self.home_order = d.home_order.clone();
-                self.picks = d.picks;
+                self.set_picks(&d, &[Pick::Monitor, Pick::Font, Pick::Opacity, Pick::Renderer]);
                 &[Flag::Glow]
             }
-            4 => {
+            5 => {
                 self.lyric_offset_ms = d.lyric_offset_ms;
                 self.daily_goal_ml = d.daily_goal_ml;
                 self.bottle_size_ml = d.bottle_size_ml;
@@ -451,11 +450,11 @@ impl AppConfig {
         if let Some(s) = map.get("style").and_then(JsonVal::as_str) {
             cfg.style = IslandStyle::from_str(s);
         }
-        if let Some(s) = map.get("visibility_mode").and_then(JsonVal::as_str) {
-            cfg.visibility_mode = VisibilityMode::from_str(s);
-        }
-        if let Some(b) = map.get("mascot_enabled").and_then(JsonVal::as_bool) {
-            cfg.mascot_enabled = b;
+        if let Some(v) = map.get("slots").and_then(JsonVal::as_str).and_then(slots::from_text) {
+            cfg.slots = v;
+        } else if map.get("mascot_enabled").and_then(JsonVal::as_bool) == Some(false) {
+            // Until v0.1.83 the eyes were an option of their own.
+            cfg.slots[1] = Slot::Nothing;
         }
         if let Some(b) = map.get("exclude_from_capture").and_then(JsonVal::as_bool) {
             cfg.exclude_from_capture = b;
@@ -530,6 +529,9 @@ impl AppConfig {
                 cfg.picks[p as usize] = (v as u8).min(n - 1);
             }
         }
+        if !map.contains_key("motion") && map.get("fast_animation").and_then(JsonVal::as_bool) == Some(true) {
+            cfg.picks[Pick::Motion as usize] = 1;
+        }
         if let Some(n) = map.get("accent_custom").and_then(JsonVal::as_f64) {
             cfg.accent_custom = n as u32 & 0xFF_FF_FF;
         }
@@ -581,9 +583,6 @@ impl AppConfig {
         }
         if let Some(b) = map.get("open_click").and_then(JsonVal::as_bool) {
             cfg.open_click = b;
-        }
-        if let Some(b) = map.get("fast_animation").and_then(JsonVal::as_bool) {
-            cfg.fast_animation = b;
         }
         if let Some(n) = map.get("hotkey_mods").and_then(JsonVal::as_f64) {
             cfg.hotkey_mods = (n as u8).min(2);
@@ -645,11 +644,7 @@ impl AppConfig {
     pub fn save(&self) {
         let mut map = BTreeMap::new();
         map.insert("style".into(), JsonVal::Str(self.style.as_str().into()));
-        map.insert(
-            "visibility_mode".into(),
-            JsonVal::Str(self.visibility_mode.as_str().into()),
-        );
-        map.insert("mascot_enabled".into(), JsonVal::Bool(self.mascot_enabled));
+        map.insert("slots".into(), JsonVal::Str(slots::to_text(&self.slots)));
         map.insert(
             "exclude_from_capture".into(),
             JsonVal::Bool(self.exclude_from_capture),
@@ -720,7 +715,6 @@ impl AppConfig {
         map.insert("speaker_max".into(), JsonVal::Num(self.speaker_max as f64));
         map.insert("auto_update".into(), JsonVal::Bool(self.auto_update));
         map.insert("open_click".into(), JsonVal::Bool(self.open_click));
-        map.insert("fast_animation".into(), JsonVal::Bool(self.fast_animation));
         map.insert("hotkey_mods".into(), JsonVal::Num(self.hotkey_mods as f64));
         map.insert("hotkeys".into(), JsonVal::Str(crate::hotkeys::save(&self.hotkeys)));
         map.insert(
@@ -848,6 +842,30 @@ mod tests {
         assert_eq!(c.accent_custom, 0xFF0000);
         let d = AppConfig::load_from(&tmp("flags2", r#"{"home_order":"0,0,1,2,3"}"#));
         assert_eq!(d.home_order, [0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn slots_load_and_old_options_carry_over() {
+        let c = AppConfig::load_from(&tmp("slots", r#"{"slots":"date,clock,devices","mascot_enabled":false,"motion":2,"fast_animation":true}"#));
+        assert_eq!(c.slots, [Slot::Date, Slot::Clock, Slot::Devices]);
+        assert_eq!(c.pick(Pick::Motion), 2);
+        let c = AppConfig::load_from(&tmp("slots-bad", r#"{"slots":"date,clock"}"#));
+        assert_eq!(c.slots, slots::DEFAULT);
+        let c = AppConfig::load_from(&tmp("slots-old", r#"{"mascot_enabled":false,"fast_animation":true}"#));
+        assert_eq!(c.slots, [Slot::Clock, Slot::Nothing, Slot::Battery]);
+        assert_eq!(c.pick(Pick::Motion), 1);
+    }
+
+    #[test]
+    fn each_page_restores_only_its_own_settings() {
+        let mut c = AppConfig { picks: [1; Pick::ALL.len()], slots: [Slot::Net; 3], ..Default::default() };
+        c.reset_page(4);
+        assert_eq!((c.pick(Pick::Font), c.pick(Pick::Motion), c.pick(Pick::AutoHide)), (0, 1, 1));
+        c.reset_page(2);
+        assert_eq!((c.pick(Pick::Motion), c.pick(Pick::AutoHide)), (0, 1));
+        assert_eq!(c.slots, [Slot::Net; 3]);
+        c.reset_page(1);
+        assert_eq!((c.pick(Pick::AutoHide), c.slots), (0, slots::DEFAULT));
     }
 
     #[test]

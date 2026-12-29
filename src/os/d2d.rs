@@ -91,8 +91,8 @@ pub struct D2dRenderer {
     hwnd: HWND,
     px_size: Cell<(u32, u32)>,
     dpi: Cell<f32>,
-    /// Incremented every time the device-dependent target is recreated, so
-    /// cached bitmaps know they must be rebuilt.
+    /// Changes every time the device-dependent target is recreated and differs between
+    /// renderers, so cached bitmaps know whose they are.
     pub generation: Cell<u32>,
     solid: RefCell<Option<ID2D1SolidColorBrush>>,
     /// Two-stop gradient collections keyed by colour bits; creating one per draw call was
@@ -123,6 +123,23 @@ fn on_gpu() -> bool {
     FORCED
         .get_or_init(|| std::env::var("INKPILL_RENDER").ok().map(|v| v == "gpu"))
         .unwrap_or_else(|| USE_GPU.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// One factory for all windows, so they share what Direct2D keeps per factory.
+fn shared_factory() -> windows::core::Result<ID2D1Factory> {
+    thread_local!(static FACTORY: std::cell::RefCell<Option<ID2D1Factory>> = const { std::cell::RefCell::new(None) });
+    FACTORY.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.is_none() {
+            *f = Some(unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? });
+        }
+        Ok(f.clone().unwrap())
+    })
+}
+
+fn next_generation() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl D2dRenderer {
@@ -175,8 +192,7 @@ impl D2dRenderer {
     }
 
     fn for_window(hwnd: HWND, width_px: u32, height_px: u32, dpi: f32, gpu: bool) -> windows::core::Result<Self> {
-        let factory: ID2D1Factory =
-            unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        let factory = shared_factory()?;
         let hwt = Self::create_hwnd_target(&factory, hwnd, width_px, height_px, dpi, gpu)?;
         let target: ID2D1RenderTarget = hwt.cast()?;
         let mut me = Self::finish(factory, target, Some(hwt), hwnd, (width_px, height_px), dpi)?;
@@ -262,7 +278,7 @@ impl D2dRenderer {
             hwnd,
             px_size: Cell::new(px),
             dpi: Cell::new(dpi),
-            generation: Cell::new(0),
+            generation: Cell::new(next_generation()),
             solid: RefCell::new(None),
             stops: RefCell::new(HashMap::new()),
             round_cap,
@@ -396,7 +412,7 @@ impl D2dRenderer {
                 self.hwnd_target = Some(hwt);
                 *self.solid.borrow_mut() = None;
                 self.stops.borrow_mut().clear();
-                self.generation.set(self.generation.get().wrapping_add(1));
+                self.generation.set(next_generation());
                 true
             }
             Err(_) => false,

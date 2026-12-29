@@ -66,14 +66,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 use crate::config::{AppConfig, Flag, IslandStyle, Pick};
-use crate::modules::activity::{self, Activity, ActivityKind, LiveInfo};
+use crate::modules::activity::{self, Activity, ActivityKind, Live, LiveInfo, Running, Stage};
 use crate::modules::audio::{looks_like_headphones, AppAudioSession, AudioController};
 use crate::modules::brightness::{BrightnessState, BrightnessWorker};
 use crate::modules::clipboard::{read_clipboard_text, ClipboardHistory};
 use crate::modules::command::{self, CmdKind, Command};
 use crate::modules::bluetooth::{self, BtDevice};
 use crate::modules::devices::{self, DeviceEvent, DeviceMonitor};
-use crate::modules::discord::DiscordController;
+use crate::modules::discord::{DiscordController, DiscordVoiceState};
 use crate::modules::downloads::DownloadWatcher;
 use crate::modules::lyrics::{
     active_line_index, fetch_lyrics_async, line_transition_near, LyricsResult,
@@ -87,17 +87,18 @@ use crate::modules::screenshot::{
 use crate::modules::search::open_google_search;
 use crate::modules::shelf::FileShelf;
 use crate::modules::shortcuts::ShortcutManager;
+use crate::modules::slots::Slot;
 use crate::modules::spotify::SpotifyController;
 use crate::modules::stopwatch::Stopwatch;
 use crate::modules::system_events::{power_info, SysEvent, SystemEventMonitor};
-use crate::modules::tasks::{TaskFilter, TaskManager};
-use crate::modules::timer::{live_timer, TimerState};
+use crate::modules::tasks::{TaskFilter, TaskItem, TaskManager};
+use crate::modules::timer::TimerState;
 use crate::modules::updater::{UpStatus, Updater};
 use crate::modules::water::WaterTracker;
 use crate::os::d2d::D2dRenderer;
 use crate::state::{ExpandedTab, FocusMode, IslandState, IslandStateMachine, PeekKind};
 use crate::ui::shell::{
-    draw_settings_window, draw_shell, expanded_height_for, lyric_ticker_active, ShellData,
+    draw_game_bar, draw_settings_window, draw_shell, expanded_height_for, lyric_ticker_active, ShellData,
     UiAction, UiHitMap, SLIDER_APP, SLIDER_BRIGHTNESS, SLIDER_DC_IN, SLIDER_DC_OUT, SLIDER_DC_USER,
     SLIDER_SEEK, SLIDER_SRC, SLIDER_VOLUME,
 };
@@ -250,6 +251,15 @@ thread_local! {
     static ACTIVE_WINDOW: RefCell<Option<Rc<RefCell<WindowInner>>>> = const { RefCell::new(None) };
 }
 
+struct Frame {
+    art: Option<ID2D1Bitmap>,
+    shot: Option<ID2D1Bitmap>,
+    cmd: Option<Command>,
+    discord: DiscordVoiceState,
+    spotify: crate::modules::spotify::SpotifyState,
+    update: crate::modules::updater::UpdateState,
+}
+
 struct WindowInner {
     hwnd: HWND,
     cfg: AppConfig,
@@ -269,6 +279,12 @@ struct WindowInner {
     /// Left / right edge of the region below the flared ears.
     last_body: (i32, i32),
     aside: step_aside::Aside,
+    tuck: autohide::Tuck,
+    /// Nothing is drawn because auto-hide put the island away.
+    stowed: bool,
+    game: game_bar::GameBar,
+    /// The user's click on the bubble (see `activity::stage`).
+    swap_live: Option<(Live, Live)>,
     last_badge: bool,
     /// Avatar slots drawn right of the island (widens the window region).
     last_slots: usize,
@@ -419,7 +435,10 @@ enum GlideKind {
 }
 
 mod actions;
+mod autohide;
+mod displays;
 mod events;
+mod game_bar;
 mod input;
 mod lyrics_win;
 mod proc;
@@ -564,6 +583,10 @@ impl IslandWindow {
             last_region: (0, 0, 0, 0),
             last_body: (0, 0),
             aside: Default::default(),
+            tuck: Default::default(),
+            stowed: false,
+            game: Default::default(),
+            swap_live: None,
             last_badge: false,
             last_slots: 0,
             visible: false,
@@ -774,12 +797,16 @@ impl WindowInner {
     /// The display picked in Settings, or the main one while that is not connected.
     fn chosen_monitor(&self) -> RECT {
         let n = self.cfg.pick(Pick::Monitor) as usize;
+        if n >= displays::FOLLOW {
+            return displays::under_pointer().unwrap_or_else(primary_monitor_rect);
+        }
         n.checked_sub(1).and_then(|i| monitor_rects().get(i).copied()).unwrap_or_else(primary_monitor_rect)
     }
 
     /// Positions and sizes the window for the chosen monitor and current DPI.
     fn relayout(&mut self) {
         self.mon_rect = self.chosen_monitor();
+        self.over_fullscreen = self.foreground_is_fullscreen();
         self.top_bar = hidden_top_bar(self.mon_rect);
         self.hang_y = self.hang_now();
         let (cw, ch) = self.canvas_dip();
@@ -787,26 +814,18 @@ impl WindowInner {
         let pw = (cw * s).ceil() as i32;
         let ph = (ch * s).ceil() as i32;
         self.canvas_px = (pw, ph);
-        let mon_w = self.mon_rect.right - self.mon_rect.left;
-        let shift = match self.cfg.h_position {
-            1 => -(mon_w as f32 * 0.3) as i32,
-            2 => (mon_w as f32 * 0.3) as i32,
-            _ => 0,
-        };
-        let x = (self.mon_rect.left + (mon_w - pw) / 2 + shift).clamp(
-            self.mon_rect.left,
-            (self.mon_rect.right - pw).max(self.mon_rect.left),
-        );
-        let x = if offscreen() { -30_000 } else { x };
+        let x = if offscreen() { -30_000 } else { self.left_on(self.mon_rect, pw) };
+        // Never climb over a fullscreen app.
+        let (above, keep) = if self.over_fullscreen { (None, SWP_NOZORDER) } else { (Some(HWND_TOPMOST), Default::default()) };
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
-                Some(HWND_TOPMOST),
+                above,
                 x,
                 self.hang_y,
                 pw,
                 ph,
-                SWP_NOACTIVATE,
+                SWP_NOACTIVATE | keep,
             );
         }
         // Moving onto a monitor with other scaling sends WM_DPICHANGED from inside
@@ -819,6 +838,23 @@ impl WindowInner {
         self.d2d
             .resize(pw as u32, ph as u32, self.dpi * self.size_factor());
         self.last_region = (0, 0, 0, 0);
+    }
+
+    /// Left edge of a `pw` wide window on display `m`, at the position picked in Settings.
+    fn left_on(&self, m: RECT, pw: i32) -> i32 {
+        let mon_w = m.right - m.left;
+        let shift = match self.cfg.h_position {
+            1 => -(mon_w as f32 * 0.3) as i32,
+            2 => (mon_w as f32 * 0.3) as i32,
+            _ => 0,
+        };
+        (m.left + (mon_w - pw) / 2 + shift).clamp(m.left, (m.right - pw).max(m.left))
+    }
+
+    /// Who has the closed island and who the bubble beside it.
+    fn stage(&self) -> Stage {
+        let r = Running::now(&self.live_info, &self.media_snap, &self.timer, &self.quick, &self.stopwatch);
+        activity::stage(&r, self.swap_live)
     }
 
     fn hang_now(&self) -> i32 {
@@ -863,7 +899,8 @@ impl WindowInner {
     /// Runs a ~30 fps timer only while something on screen is animating ambiently.
     fn update_ambient(&mut self) {
         let playing = self.media_snap.is_playing && self.media_snap.has_track();
-        let counting = live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running;
+        let stage = self.stage();
+        let ticker = stage.main == Some(Live::Music) && lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing);
         let speakers_fading = self.last_slots > 0
             && self.cfg.speaker_mode == 1
             && crate::ui::shell::speaker_fading(&self.cfg, &self.discord.snapshot());
@@ -876,8 +913,9 @@ impl WindowInner {
                     && self.task_pop_state().is_some())
                 || match self.sm.state {
                     IslandState::Collapsed => {
-                        ((playing && !counting) || self.live_info.main().is_some())
-                            && self.cfg.style != IslandStyle::Minimal
+                        let moves = matches!(stage.main, Some(Live::Music | Live::Call | Live::Job | Live::Download))
+                            || matches!(stage.side, Some(Live::Job | Live::Download));
+                        moves && self.cfg.style != IslandStyle::Minimal && !self.sm.tucked
                     }
                     IslandState::Peek => self
                         .sm
@@ -904,7 +942,7 @@ impl WindowInner {
             && (self.swapping()
                 || self.task_pop_state().is_some()
                 || (self.sm.state == IslandState::Collapsed
-                    && lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
+                    && ticker
                     && line_transition_near(
                         &self.lyrics_res.synced,
                         self.media_snap.live_position_secs(),
@@ -912,7 +950,7 @@ impl WindowInner {
         {
             16
         } else if self.sm.state == IslandState::Collapsed
-            && !lyric_ticker_active(&self.lyrics_res, self.show_lyrics, playing)
+            && !ticker
         {
             // Only the little bars or a ring move.
             50
@@ -939,8 +977,8 @@ impl WindowInner {
         let w = self.sm.width.value.max(self.sm.width.target);
         let h = self.sm.height.value.max(self.sm.height.target);
         // The minimal bar draws neither badge nor avatars: don't reserve (click-blocking) room.
-        let minimal =
-            self.cfg.style == IslandStyle::Minimal && self.sm.state == IslandState::Collapsed;
+        let minimal = (self.cfg.style == IslandStyle::Minimal || self.sm.is_line(&self.cfg))
+            && self.sm.state == IslandState::Collapsed;
         let ear = if minimal { 6.0 } else { 12.0 };
         // Room for the mute / deafen badge on the left.
         let badge = badge && !minimal;
@@ -950,22 +988,23 @@ impl WindowInner {
         let px_r = |v: f32| (v * s).ceil() as i32;
         let (left, right) = ((cw - w) * 0.5, (cw + w) * 0.5);
         // Room for the speaker avatars on the right.
+        let bubble = !minimal && self.sm.state != IslandState::Expanded && self.sm.bubble.value.max(self.sm.bubble.target) > 0.0;
         let right_ear = if slots > 0 {
             ear + 6.0 + slots as f32 * crate::ui::shell::SPEAKER_SLOT
         } else {
             ear
-        };
+        } + if bubble { crate::ui::shell::BUBBLE } else { 0.0 };
         let mut r = (
             px_l(left - left_ear).max(0),
             0,
             px_r(right + right_ear).min(self.canvas_px.0),
-            px_r(self.sm.top_offset.value + h + 2.0).min(self.canvas_px.1),
+            px_r(self.sm.top_offset.value + h + 2.0).clamp(0, self.canvas_px.1),
         );
         // At rest the flared ears only exist in the top few pixels; below them the region hugs
         // the body so clicks beside the island reach whatever is there.
         let mut body = (
             if badge { r.0 } else { px_l(left - 1.0).max(0) },
-            if slots > 0 { r.2 } else { px_r(right + 1.0).min(self.canvas_px.0) },
+            if slots > 0 || bubble { r.2 } else { px_r(right + 1.0).min(self.canvas_px.0) },
         );
         // While springs run, only ever grow the region: resizing it every frame makes
         // the window flicker. It snaps to the exact size once everything settles.
@@ -991,6 +1030,10 @@ impl WindowInner {
         let Some(snap) = self.media.latest() else {
             return;
         };
+        // Off-screen tests of the resting island don't want the user's music.
+        if offscreen() && std::env::var_os("INKPILL_NO_MEDIA").is_some() {
+            return;
+        }
         let key = snap.track_key();
         if snap.has_track() && key != self.last_track_key {
             self.last_track_key = key.clone();
@@ -1206,36 +1249,9 @@ impl WindowInner {
         self.update_ambient();
     }
 
-    fn paint(&mut self) {
-        if self.sm.state == IslandState::Hidden {
-            self.set_visible(false);
-            return;
-        }
-        let began = Instant::now();
-        self.apply_glide();
-        // One snapshot for both the clip region and the draw, so the badge is never clipped.
-        let dc_state = self.discord.snapshot();
-        self.last_badge = crate::ui::shell::voice_badge_visible(&self.cfg, &dc_state);
-        self.last_slots = crate::ui::shell::speaker_slots(&self.cfg, &dc_state);
-        self.update_region(self.last_badge);
-        let art = self.art_bitmap();
-        let shot = self.shot_bitmap();
-        let (swap, art_swap) = (self.swap_progress(), self.art_swap_progress());
-        if art_swap >= 1.0 {
-            self.prev_art = None;
-        }
-        let (cw, _) = self.canvas_dip();
-        let sp_state = self.spotify.snapshot();
-        let up_state = self.updater.snapshot();
-        // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
-        let tasks_tab =
-            self.sm.state == IslandState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
-        let filtered = if tasks_tab {
-            self.tasks.filtered(self.task_filter)
-        } else {
-            Vec::new()
-        };
-        let open = self.tasks.open_count();
+    /// Copies of what other threads own, taken once per frame.
+    fn frame(&mut self) -> Frame {
+        let (art, shot) = (self.art_bitmap(), self.shot_bitmap());
         // Home search doubles as a command bar (maths, units, currency, timers, "open …").
         let cmd: Option<Command> = if self.sm.state == IslandState::Expanded
             && self.sm.active_tab == ExpandedTab::Today
@@ -1248,46 +1264,52 @@ impl WindowInner {
         if cmd.as_ref().is_some_and(|c| c.uses_rates) {
             crate::modules::rates::ensure_fresh(self.hwnd.0 as isize, WM_RATES_READY);
         }
-        if let Some(PeekKind::Toast(id)) = self.sm.peek.as_ref().map(|p| p.kind.clone()) {
-            let app = self.toast_log.iter().find(|t| t.id == id).map(|t| t.app.clone());
-            self.live_info.toast_app = app.unwrap_or_default();
+        Frame {
+            art,
+            shot,
+            cmd,
+            discord: self.discord.snapshot(),
+            spotify: self.spotify.snapshot(),
+            update: self.updater.snapshot(),
         }
+    }
+
+    fn shell_data<'a>(&'a self, f: &'a Frame, tasks: &'a [&'a TaskItem]) -> ShellData<'a> {
         let (ar, ag, ab) = self.accent_rgb();
-        let data = ShellData {
+        let art_swap = self.art_swap_progress();
+        let open = self.tasks.open_count();
+        ShellData {
             live: &self.live_info,
+            stage: self.stage(),
             anim_t: self.started.elapsed().as_secs_f32(),
             media: &self.media_snap,
-            art: art.as_ref(),
-            shot: shot.as_ref(),
+            art: f.art.as_ref(),
+            shot: f.shot.as_ref(),
             lyrics: &self.lyrics_res,
             show_lyrics: self.show_lyrics,
             show_lists: self.show_lists,
             sp_ctl: self.spotify_source(),
             src_vol: self.src_vol,
             settings_page: self.settings_page,
-            prev_art: if art_swap < 1.0 {
-                self.prev_art.as_ref()
-            } else {
-                None
-            },
+            prev_art: self.prev_art.as_ref().filter(|_| art_swap < 1.0),
             art_swap,
             prev_title: &self.prev_title,
             prev_artist: &self.prev_artist,
-            swap,
+            swap: self.swap_progress(),
             seek_preview: self.seek_preview,
             master_vol: self.master_vol,
             master_muted: self.master_muted,
             brightness: self.bright_state,
             app_sessions: &self.app_sessions,
-            discord: &dc_state,
-            spotify: &sp_state,
-            update: &up_state,
+            discord: &f.discord,
+            spotify: &f.spotify,
+            update: &f.update,
             search_text: &self.search_text,
             task_input: &self.task_input,
             app_input: &self.app_input,
             focused_input: self.focused_input,
             task_filter: self.task_filter,
-            tasks: &filtered,
+            tasks,
             open_tasks: open,
             done_tasks: self.tasks.items.len() - open,
             next_task: self.tasks.next_due(),
@@ -1295,7 +1317,7 @@ impl WindowInner {
             quick: &self.quick,
             stopwatch: &self.stopwatch,
             focus_mode: self.focus_mode,
-            command: cmd.as_ref(),
+            command: f.cmd.as_ref(),
             accent: rgba(ar, ag, ab, 1.0),
             shortcuts: &self.shortcuts.items,
             shelf: &self.shelf.items,
@@ -1312,11 +1334,58 @@ impl WindowInner {
             top_proc: self.stats.top.clone(),
             bt_devices: &self.bt_devices,
             task_pop: self.task_pop_state(),
-        };
+        }
+    }
+
+    fn paint(&mut self) {
+        if self.sm.state == IslandState::Hidden {
+            if self.game.on {
+                self.paint_game_bar();
+            } else {
+                self.set_visible(false);
+            }
+            return;
+        }
+        if self.sm.is_away(&self.cfg) {
+            self.stowed = true;
+            self.set_visible(false);
+            return;
+        }
+        let began = Instant::now();
+        self.apply_glide();
+        let f = self.frame();
+        // One snapshot for both the clip region and the draw, so the badge is never clipped.
+        self.last_badge = crate::ui::shell::voice_badge_visible(&self.cfg, &f.discord);
+        self.last_slots = crate::ui::shell::speaker_slots(&self.cfg, &f.discord);
+        self.update_region(self.last_badge);
+        if self.art_swap_progress() >= 1.0 {
+            self.prev_art = None;
+        }
+        if let Some(PeekKind::Toast(id)) = self.sm.peek.as_ref().map(|p| p.kind.clone()) {
+            let app = self.toast_log.iter().find(|t| t.id == id).map(|t| t.app.clone());
+            self.live_info.toast_app = app.unwrap_or_default();
+        }
+        // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
+        let tasks_tab =
+            self.sm.state == IslandState::Expanded && self.sm.active_tab == ExpandedTab::Tasks;
+        let filtered = if tasks_tab { self.tasks.filtered(self.task_filter) } else { Vec::new() };
+        let mut hits = std::mem::take(&mut self.hits);
+        let asked = hits.rest_w;
+        let data = self.shell_data(&f, &filtered);
         self.d2d.begin_draw();
-        draw_shell(&self.d2d, &self.sm, &self.cfg, &data, cw, &mut self.hits);
+        draw_shell(&self.d2d, &self.sm, &self.cfg, &data, self.canvas_dip().0, &mut hits);
         let result = self.d2d.end_draw();
+        drop(data);
         drop(filtered);
+        let resize = (hits.rest_w - asked).abs() > 0.5;
+        self.hits = hits;
+        if resize {
+            // The slots have something else to show now.
+            self.update_live_width();
+            unsafe {
+                let _ = PostMessageW(Some(self.hwnd), WM_ANIM_TICK, WPARAM(4), LPARAM(0));
+            }
+        }
         if let Err(true) = result {
             // GPU device lost (sleep/driver reset): rebuild and draw again next tick.
             self.art_cache = None;
@@ -1395,6 +1464,11 @@ impl WindowInner {
 
     fn tick(&mut self) {
         self.notice_new_peek();
+        if self.stowed && self.sm.state != IslandState::Hidden && !self.sm.is_away(&self.cfg) {
+            // Frames only run while the window shows.
+            self.stowed = false;
+            self.set_visible(true);
+        }
         let want_h = expanded_height_for(
             &self.cfg,
             self.sm.active_tab,
@@ -1407,7 +1481,7 @@ impl WindowInner {
             self.sm.set_expanded_height(want_h, &cfg);
         }
         let out = self.sm.tick(&self.cfg);
-        self.set_anim_timer(out.needs_timer && self.visible);
+        self.set_anim_timer(out.needs_timer && self.visible && self.sm.state != IslandState::Hidden);
         if out.needs_repaint {
             self.paint();
             // Posted messages are dequeued before input, so never chain while input
@@ -1550,7 +1624,10 @@ impl WindowInner {
 
     fn check_fullscreen(&mut self) {
         self.over_fullscreen = self.foreground_is_fullscreen();
-        let fs = self.cfg.hide_in_fullscreen && self.over_fullscreen;
+        let fs = self.over_fullscreen && (self.cfg.hide_in_fullscreen || self.game_in_front());
+        if !fs || !self.game_in_front() {
+            self.end_game_bar();
+        }
         let cfg = self.cfg.clone();
         let was = self.sm.state;
         self.sm.set_fullscreen_hidden(fs, &cfg);
@@ -1558,7 +1635,9 @@ impl WindowInner {
             if self.focused_input.is_some() {
                 self.set_smart_focus(None);
             }
-            self.set_visible(false);
+            if !self.game.on {
+                self.set_visible(false);
+            }
         } else if was == IslandState::Hidden {
             self.tick();
             self.paint();

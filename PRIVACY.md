@@ -20,4 +20,6 @@ Settings > About shows how much data went to each host since Inkpill started.
 
 If you turn on notification mirroring, Inkpill reads Windows notifications locally to show them. Their text is not saved or sent anywhere.
 
+Auto-hide by app and the thin line over games look at the name of the program in front, and at Windows' own list of games. Neither is saved or sent anywhere.
+
 Data stored in `%LOCALAPPDATA%\Inkpill`: config, tasks, shelf, lyric cache, link tokens (encrypted with Windows DPAPI for your user account), copied pictures (`clips`; unpinned ones are deleted at the next start), pinned clipboard entries (encrypted), `crash.log` (panic messages only), `logs/inkpill.log` (warnings only unless started with `--verbose`). Nothing is uploaded automatically.

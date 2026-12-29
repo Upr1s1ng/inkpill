@@ -25,7 +25,8 @@ def check(dirs):
         want = set(got)
         for name, path in got.items():
             colours = Image.open(path).convert("RGB").resize((160, 120)).getcolors(160 * 120)
-            if len(colours) < 40:
+            # The line auto-hide leaves is almost nothing by design.
+            if len(colours) < 40 and name != "edge_line.png":
                 sys.exit(f"{path}: looks blank")
         print(f"{d}: {len(got)} pictures ok")
 

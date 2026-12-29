@@ -8,6 +8,7 @@ Pure Rust on the `windows` crate: Direct2D/DirectWrite drawing, Win32 window, no
 | Window | `src/os/window.rs`, `src/os/window/*.rs` | layered non-activating topmost window, wndproc, timers, worker-message handling; standalone Settings window |
 | Rendering | `src/os/d2d.rs`, `src/ui/shell.rs` (island, peeks, panel frame), `src/ui/shell/*.rs` (one file per tab plus the Settings window), `src/ui/icons.rs`, `src/ui/theme.rs` | Direct2D wrapper, all UI drawing as pure functions of `ShellData` that also fill a `UiHitMap` |
 | State | `src/state.rs` | `IslandState` machine (Hidden/Collapsed/Peek/Expanded), `SpringValue` physics, `PeekKind`, `show_peek` |
+| Closed island | `src/modules/slots.rs`, `src/modules/activity.rs` (`stage`), `src/ui/shell/collapsed.rs`, `src/os/window/{width,autohide,game_bar,displays}.rs` | what its three slots show, which activity takes the island and which the bubble, auto-hide, the line over games, following the pointer |
 | Config | `src/config.rs`, `src/json_mini.rs` | tiny JSON reader/writer, `%LOCALAPPDATA%\Inkpill\config.json` |
 | Modules | `src/modules/*` | one file per feature: media (SMTC), lyrics, Spotify/Discord, audio, brightness, downloads, devices, privacy, live (named pipe), sysstats, … |
 | Snapshots | `src/snapshot.rs` | `inkpill.exe --snapshot <dir>` renders every UI state offscreen to PNG (used for visual QA and README shots) |

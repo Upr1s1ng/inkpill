@@ -6,12 +6,13 @@ use super::*;
 pub const SETTINGS_W: f32 = 760.0;
 pub const SETTINGS_H: f32 = 680.0;
 /// Number of pages in the Settings window (snapshots render each).
-pub const SETTINGS_PAGE_COUNT: usize = 7;
+pub const SETTINGS_PAGE_COUNT: usize = 8;
 pub(super) const SIDEBAR_W: f32 = 196.0;
 
 /// (label, subtitle) of each settings page, in sidebar order.
 pub(super) const SETTINGS_PAGES: [(&str, &str); SETTINGS_PAGE_COUNT] = [
     ("General", "How Inkpill starts, hides and what keys it answers to"),
+    ("Closed island", "What it shows at rest, and when it hides"),
     ("Behaviour", "Timing and placement of the island"),
     ("Alerts", "What pops out of the island, and for how long"),
     ("Appearance", "Make the island look and feel like yours"),
@@ -42,11 +43,12 @@ fn row_matches(query: &str, title: &str, desc: &str) -> bool {
 fn draw_page(d2d: &D2dRenderer, page: usize, cfg: &AppConfig, data: &ShellData<'_>, body: Rect, hits: &mut UiHitMap) {
     match page {
         0 => settings_general(d2d, cfg, data, body, hits),
-        1 => settings_behaviour(d2d, cfg, body, hits),
-        2 => settings_alerts(d2d, cfg, data, body, hits),
-        3 => settings_appearance(d2d, cfg, data, body, hits),
-        4 => settings_music_focus(d2d, cfg, body, hits),
-        5 => settings_integrations(d2d, data, body, hits),
+        1 => settings_island(d2d, cfg, data, body, hits),
+        2 => settings_behaviour(d2d, cfg, body, hits),
+        3 => settings_alerts(d2d, cfg, data, body, hits),
+        4 => settings_appearance(d2d, cfg, data, body, hits),
+        5 => settings_music_focus(d2d, cfg, body, hits),
+        6 => settings_integrations(d2d, data, body, hits),
         _ => settings_about(d2d, cfg, data, body, hits),
     }
 }
@@ -83,11 +85,15 @@ fn draw_search_results(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>,
 pub(super) fn settings_page_icon(page: usize, d2d: &D2dRenderer, cx: f32, cy: f32, col: D2D1_COLOR_F) {
     match page {
         0 => draw_icon_gear(d2d, cx, cy, 7.5, col),
-        1 => draw_icon_sliders_hud(d2d, cx, cy, 7.5, col),
-        2 => draw_icon_timer_dial(d2d, cx, cy, 7.5, col),
-        3 => draw_icon_layers(d2d, cx, cy, 7.5, col),
-        4 => draw_icon_music(d2d, cx, cy, 7.5, col),
-        5 => draw_icon_widgets(d2d, cx, cy, 7.5, col),
+        1 => {
+            d2d.draw_line(cx - 8.0, cy - 5.0, cx + 8.0, cy - 5.0, col, 1.4);
+            d2d.fill_round_rect(cx - 5.5, cy - 5.0, 11.0, 7.0, 3.5, col);
+        }
+        2 => draw_icon_sliders_hud(d2d, cx, cy, 7.5, col),
+        3 => draw_icon_timer_dial(d2d, cx, cy, 7.5, col),
+        4 => draw_icon_layers(d2d, cx, cy, 7.5, col),
+        5 => draw_icon_music(d2d, cx, cy, 7.5, col),
+        6 => draw_icon_widgets(d2d, cx, cy, 7.5, col),
         _ => draw_icon_check(d2d, cx, cy, 7.5, col),
     }
 }
@@ -240,7 +246,7 @@ pub fn draw_settings_window(
         &d2d.font_small,
         0,
     );
-    if page < 5 && find.is_empty() {
+    if page < 6 && find.is_empty() {
         let r = Rect::new(w - 28.0 - 132.0, 26.0, 132.0, 28.0);
         button(d2d, hits, r, "Restore defaults", Btn::Secondary, UiAction::ResetPage(page as u8));
     }
@@ -421,37 +427,123 @@ pub(super) fn settings_behaviour(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hi
     );
     let y = y + 22.0 + h3 + 20.0;
     section_label(d2d, b.x, y, b.w, "MOTION");
-    let h4 = toggle_card(
+    let r = Rect::new(b.x, y + 22.0, b.w, 56.0);
+    glass(d2d, r, 18.0, 1.0);
+    choice_row(
         d2d,
         hits,
-        b.x,
-        y + 22.0,
-        b.w,
-        &[
-            (
-                "Snappy animations",
-                "Shorter, tighter spring motion",
-                cfg.fast_animation,
-                UiAction::ToggleFastAnimation,
-            ),
-            (
-                "Mascot",
-                "A small companion that appears when the island is idle",
-                cfg.mascot_enabled,
-                UiAction::ToggleMascot,
-            ),
-        ],
+        r,
+        "Movement",
+        "Calm glides into place without a bounce",
+        230.0,
+        &["Springy", "Quick", "Calm"],
+        cfg.pick(Pick::Motion) as usize,
+        |i| UiAction::SetPick(Pick::Motion, i as u8),
     );
-    let y = y + 22.0 + h4 + 10.0;
-    stepper_card(
+}
+
+/// The closed island: its three slots with a live preview, auto-hide, and the line over games.
+pub(super) fn settings_island(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+    use crate::modules::slots::{Slot, PLACES};
+    let edit = (data.live.slot_edit as usize).min(2);
+
+    // Preview: the top edge of a screen with the island as it will look.
+    let p = Rect::new(b.x, b.y, b.w, 78.0);
+    d2d.fill_round_rect_v(p.x, p.y, p.w, p.h, 18.0, rgba(74, 92, 138, 1.0), rgba(38, 46, 76, 1.0));
+    let look = (MascotMood::Awake, 0.0);
+    let w = slots_width(d2d, cfg, look, data).max(cfg.collapsed_width).min(p.w - 40.0);
+    let isle = Rect::new(p.cx() - w * 0.5, p.y, w, cfg.collapsed_height);
+    d2d.push_clip(p.x, p.y, p.w, p.h);
+    d2d.fill_round_rect(isle.x, isle.y - 20.0, isle.w, isle.h + 20.0, isle.h * 0.5, BG_TOP);
+    d2d.pop_clip();
+    for (i, r) in draw_slots(d2d, cfg, look, data, isle).into_iter().enumerate() {
+        // An empty slot can still be clicked at its place.
+        let r = match (r.w > 0.0, i) {
+            (true, _) => Rect::new(r.x - 6.0, r.y + 4.0, r.w + 12.0, r.h - 8.0),
+            (false, 0) => Rect::new(isle.x + 8.0, r.y + 4.0, 24.0, r.h - 8.0),
+            (false, 1) => Rect::new(isle.cx() - 12.0, r.y + 4.0, 24.0, r.h - 8.0),
+            (false, _) => Rect::new(isle.x + isle.w - 32.0, r.y + 4.0, 24.0, r.h - 8.0),
+        };
+        if i == edit || hits.hovered(r) {
+            d2d.draw_round_rect(r.x, r.y, r.w, r.h, r.h * 0.5, rgba(255, 255, 255, if i == edit { 0.55 } else { 0.2 }), 1.0);
+        }
+        hits.push(r, UiAction::EditSlot(i as u8));
+    }
+    let note = slot_note(cfg, data, cfg.slots[edit]).unwrap_or("Music, timers and calls take its place while they run");
+    d2d.draw_text(note, p.x + 20.0, p.y + 50.0, p.w - 40.0, 16.0, rgba(255, 255, 255, 0.72), &d2d.font_tiny, 1);
+
+    let r = Rect::new(b.x, p.y + p.h + 10.0, b.w, 52.0);
+    glass(d2d, r, 18.0, 1.0);
+    choice_row(d2d, hits, r, "Slots", "Pick a place, then what it shows", 230.0, &PLACES, edit, |i| UiAction::EditSlot(i as u8));
+    let r = Rect::new(b.x, r.y + r.h + 8.0, b.w, 120.0);
+    chip_card(
         d2d,
         hits,
-        cfg,
+        r,
+        &Slot::ALL.map(|s| s.2),
+        |k| Slot::ALL[k].0 == cfg.slots[edit],
+        |k| UiAction::SetSlot(k as u8),
+    );
+    let r = Rect::new(b.x, r.y + r.h + 10.0, b.w, 56.0);
+    glass(d2d, r, 18.0, 1.0);
+    choice_row(d2d, hits, r, "Ring beside the clock", "Fills up during the day", 230.0, &["Water", "Tasks", "Off"], cfg.status_ring.min(2) as usize, |i| {
+        UiAction::SetStatusRing(i as u8)
+    });
+    let y = r.y + r.h + 10.0;
+    let h = stepper_card(d2d, hits, cfg, b.x, y, b.w, &[("Eyes doze off after", "Time without you near the island", Knob::MascotIdle)]);
+
+    let y = y + h + 20.0;
+    section_label(d2d, b.x, y, b.w, "AUTO-HIDE");
+    let hide = cfg.pick(Pick::AutoHide) as usize;
+    let card = Rect::new(b.x, y + 22.0, b.w, if hide == 3 { 112.0 } else { 56.0 });
+    glass(d2d, card, 18.0, 1.0);
+    let r = Rect::new(card.x, card.y, card.w, 56.0);
+    choice_row(d2d, hits, r, "Slide out of view", "Point at the top edge to see it", 280.0, &["Never", "Always", "Maximised", "Apps"], hide, |i| {
+        UiAction::SetPick(Pick::AutoHide, i as u8)
+    });
+    if hide == 3 {
+        let r = Rect::new(r.x, r.y + r.h, r.w, 56.0);
+        row_divider(d2d, r);
+        app_list_row(d2d, hits, r, "Apps to hide from", "One program name per line, like code.exe", 0);
+    }
+    let y = card.y + card.h + 10.0;
+    let h = toggle_card(
+        d2d,
+        hits,
         b.x,
         y,
         b.w,
-        &[("Mascot wakes after", "Idle time before the mascot shows up", Knob::MascotIdle)],
+        &[("Leave a thin line", "Shows where the island went", cfg.on(Flag::HideLine), UiAction::ToggleFlag(Flag::HideLine))],
     );
+
+    let y = y + h + 20.0;
+    section_label(d2d, b.x, y, b.w, "IN GAMES");
+    let on = cfg.on(Flag::GameBar);
+    let card = Rect::new(b.x, y + 22.0, b.w, if on { 108.0 } else { 52.0 });
+    glass(d2d, card, 18.0, 1.0);
+    let r = Rect::new(card.x, card.y, card.w, 52.0);
+    setting_row(
+        d2d,
+        hits,
+        r,
+        "Thin line over games",
+        "Time, battery and load over borderless games. Any overlay can cost a little speed",
+        on,
+        UiAction::ToggleFlag(Flag::GameBar),
+    );
+    if on {
+        let r = Rect::new(r.x, r.y + r.h, r.w, 56.0);
+        row_divider(d2d, r);
+        app_list_row(d2d, hits, r, "Not recognised as a game?", "Add its program name to the list", 1);
+    }
+}
+
+/// A row that opens one of `util::APP_LISTS`.
+fn app_list_row(d2d: &D2dRenderer, hits: &mut UiHitMap, r: Rect, title: &str, desc: &str, list: u8) {
+    note_row(title, desc, r.y);
+    d2d.draw_text(title, r.x + 18.0, r.y + 10.0, r.w - 150.0, 20.0, TEXT_PRIMARY, &d2d.font_small, 0);
+    d2d.draw_text(desc, r.x + 18.0, r.y + 30.0, r.w - 150.0, 16.0, TEXT_MUTED, &d2d.font_tiny, 0);
+    button(d2d, hits, Rect::new(r.x + r.w - 116.0, r.cy() - 15.0, 100.0, 30.0), "Edit list", Btn::Secondary, UiAction::EditAppList(list));
 }
 
 pub(super) fn settings_music_focus(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hits: &mut UiHitMap) {
@@ -990,6 +1082,14 @@ pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, data: &She
     let monitors: Vec<String> = (1..=data.live.monitors.min(3)).map(|i| i.to_string()).collect();
     let mut monitor_labels = vec!["Main"];
     monitor_labels.extend(monitors.iter().map(String::as_str));
+    // Then the values from 4 up (see `Pick::Monitor`).
+    let last = monitors.len();
+    monitor_labels.push("Pointer");
+    let monitor = match cfg.pick(Pick::Monitor) as usize {
+        p @ 4.. => last + p - 3,
+        p => p.min(last),
+    };
+    let set_monitor = |i: usize| UiAction::SetPick(Pick::Monitor, if i > last { i - last + 3 } else { i } as u8);
     // (title, description, control width, choices, active, action)
     type Row<'a> = (&'a str, &'a str, f32, &'a [&'a str], usize, &'a dyn Fn(usize) -> UiAction);
     let set_style = |i: usize| UiAction::SetStyle(styles[i]);
@@ -1031,7 +1131,6 @@ pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, data: &She
             cfg.pick(Pick::Font) as usize,
             &|i| UiAction::SetPick(Pick::Font, i as u8),
         ),
-        ("Idle ring", "Progress dial beside the clock when idle", 230.0, &["Water", "Tasks", "Off"], cfg.status_ring.min(2) as usize, &|i| UiAction::SetStatusRing(i as u8)),
         ("Lyric text size", "Collapsed ticker and lyrics drawer", 230.0, &["Small", "Regular", "Large"], cfg.lyric_size.min(2) as usize, &|i| UiAction::SetLyricSize(i as u8)),
         ("Lyrics script", "Romanize Japanese kana and Korean (next song)", 230.0, &["Original", "Romanized"], cfg.romanize_lyrics as usize, &|i| UiAction::SetRomanize(i as u8)),
         ("Language", "Interface language", 330.0, &crate::i18n::LANG_CODES, cfg.language.min(7) as usize, &|i| UiAction::SetLanguage(i as u8)),
@@ -1041,11 +1140,11 @@ pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, data: &She
             7,
             (
                 "Display",
-                "Numbered from left to right",
-                230.0,
+                "Numbered from the left. Pointer: the one you use",
+                290.0,
                 &monitor_labels,
-                (cfg.pick(Pick::Monitor) as usize).min(monitor_labels.len() - 1),
-                &|i| UiAction::SetPick(Pick::Monitor, i as u8),
+                monitor,
+                &set_monitor,
             ),
         );
     }
@@ -1067,12 +1166,6 @@ pub(super) fn settings_appearance(d2d: &D2dRenderer, cfg: &AppConfig, data: &She
         y + 10.0,
         b.w,
         &[
-            (
-                "Mascot eyes",
-                "Show the animated eyes on the island",
-                cfg.mascot_enabled,
-                UiAction::ToggleMascot,
-            ),
             (
                 "Glow with the music",
                 "A slow glow in the cover's colour while something plays",

@@ -17,7 +17,7 @@ use Pick::*;
 /// (module, what to take, code that replaces what was left out)
 const MODULES: &[(&str, Pick, &str)] = &[
     ("activity", Except(&[]), ""),
-    ("audio", Only(&["AppAudioSession"]), ""),
+    ("audio", Only(&["AppAudioSession", "looks_like_headphones"]), ""),
     ("bluetooth", Only(&["BtDevice", "LOW"]), ""),
     ("brightness", Only(&["BrightnessState"]), ""),
     ("clipboard", Only(&["ClipEntry", "ClipPic"]), ""),
@@ -39,6 +39,7 @@ const MODULES: &[(&str, Pick, &str)] = &[
     ("rates", Except(&["ensure_fresh", "is_currency"]), "pub fn is_currency(_: &str) -> bool { false }"),
     ("romanize", Except(&[]), ""),
     ("shelf", Only(&["ShelfItem"]), ""),
+    ("slots", Except(&[]), ""),
     ("shortcuts", Only(&["AppShortcut"]), ""),
     ("spectrum", Only(&["ENABLED"]), "pub fn level(_: usize, _: usize) -> Option<f32> { None }"),
     (
@@ -81,7 +82,7 @@ const EXTRA: &str = "
 ";
 
 const STATE: Pick = Except(&["windows_uses_light"]);
-const UTIL: Pick = Except(&["protect_secret", "unprotect_secret", "read_secret", "write_secret", "SECRET_PREFIX", "window_exe_name", "exe_listed", "debug_report"]);
+const UTIL: Pick = Except(&["protect_secret", "unprotect_secret", "read_secret", "write_secret", "SECRET_PREFIX", "window_exe_name", "window_exe_path", "in_app_list", "exe_listed", "debug_report"]);
 
 fn name_of(i: &Item) -> Option<String> {
     Some(match i {

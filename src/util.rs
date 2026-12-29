@@ -120,6 +120,13 @@ pub fn long_date() -> String {
     )
 }
 
+/// "Tue 29 Dec".
+pub fn short_date() -> String {
+    let t = local_now();
+    let (d, m) = (t.wDayOfWeek as usize % 7, (t.wMonth as usize).max(1) - 1);
+    format!("{} {} {}", &WEEKDAYS[d][..3], t.wDay, &MONTHS[m % 12][..3])
+}
+
 /// Formats seconds as M:SS or H:MM:SS.
 pub fn fmt_duration(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
@@ -333,8 +340,22 @@ pub fn exe_listed(list: &str, exe: &str) -> bool {
         && list.lines().map(|l| l.split('#').next().unwrap_or("")).any(|l| !l.trim().is_empty() && norm(l) == want)
 }
 
+/// Lists of program names people edit in Notepad: file in the data folder, and its first lines.
+pub const APP_LISTS: [(&str, &str); 2] = [
+    ("autohide_apps.txt", "# Inkpill slides out of view while one of these programs is in front.\r\n# One name per line, for example:\r\n# code.exe\r\n"),
+    ("games.txt", "# Programs that get Inkpill's thin line when they fill the screen.\r\n# One name per line, for example:\r\n# mygame.exe\r\n"),
+];
+
+pub fn in_app_list(list: usize, exe: &str) -> bool {
+    std::fs::read_to_string(crate::config::app_data_dir().join(APP_LISTS[list].0)).is_ok_and(|t| exe_listed(&t, exe))
+}
+
 /// File name of the executable that owns `hwnd`, if it can be read.
 pub fn window_exe_name(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
+    window_exe_path(hwnd)?.rsplit(['\\', '/']).next().map(str::to_string)
+}
+
+pub fn window_exe_path(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
     use windows::core::PWSTR;
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -352,8 +373,7 @@ pub fn window_exe_name(hwnd: windows::Win32::Foundation::HWND) -> Option<String>
         let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
         let _ = windows::Win32::Foundation::CloseHandle(h);
         r.ok()?;
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        path.rsplit(['\\', '/']).next().map(str::to_string)
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
 }
 

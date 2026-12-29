@@ -2,6 +2,16 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.84
+
+- Choose what the closed island shows on the left, in the centre and on the right: clock, date, battery, device battery, weather, next event, next task, processor, memory, network, water, focus or eyes (Settings > Closed island)
+- Two things at once: the second one, such as a timer while music plays, sits in a small bubble beside the island. Click it to swap them
+- Auto-hide: always, over maximised windows, or over apps you list. Point at the top edge to bring the island back; alerts still show
+- Optional thin line over borderless games with the time, timer, battery, load and who is talking on Discord (off by default)
+- Several displays: the island can follow the pointer
+- Movement can be Springy, Quick or Calm (no bounce)
+- Fixed: a running timer hid the music and calls
+
 ## 0.1.83
 
 - Bluetooth alerts show how full the device's battery is, when the device says

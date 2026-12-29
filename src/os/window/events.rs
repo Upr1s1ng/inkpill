@@ -91,10 +91,16 @@ impl WindowInner {
         if self.sm.state == IslandState::Expanded && (self.sm.active_tab == ExpandedTab::HUD || home_stats) {
             self.stats.sample();
             self.paint();
+        } else if self.game.on || self.cfg.slots.iter().any(|s| s.is_stat()) {
+            self.stats.sample_light(self.game.on);
+        }
+        if self.cfg.shows(Slot::Event) {
+            self.live_info.next_event = crate::modules::agenda::next_text();
         }
         self.poll_volume();
         let cfg = self.cfg.clone();
         self.check_fullscreen();
+        self.game_bar_tick();
         self.follow_taskbar();
         if self.slow_ticks.is_multiple_of(5) {
             self.top_bar = hidden_top_bar(self.mon_rect);
@@ -240,11 +246,7 @@ impl WindowInner {
         {
             self.app_sessions = self.audio.list_app_sessions();
         }
-        let has_live = self.media_snap.is_playing
-            || live_timer(&self.timer, &self.quick).is_some()
-            || self.stopwatch.running
-            || self.live_info.main().is_some();
-        self.sm.update_mascot_idle(&cfg, has_live);
+        self.sm.update_mascot_idle(&cfg, self.stage().main.is_some());
         self.drain_lyrics();
         self.update_live_width();
         self.tick();
@@ -282,6 +284,9 @@ impl WindowInner {
         if self.top_bar.is_some() && self.visible {
             self.follow_taskbar();
         }
+        self.follow_pointer();
+        self.auto_hide();
+        self.game_bar_talkers();
         // Keep the Music tab's app-volume slider in step with Spotify's own volume.
         let mut src_changed = false;
         if self.sm.state == IslandState::Expanded
@@ -411,7 +416,7 @@ impl WindowInner {
         if home_open && self.live_info.battery_health.is_none() && self.cfg.home_hidden & (1 << 8) == 0 {
             self.live_info.battery_health = crate::modules::sysstats::battery_health();
         }
-        if self.settings_hwnd.is_some() && self.settings_page == 6 {
+        if self.settings_hwnd.is_some() && self.settings_page == 7 {
             self.live_info.log_tail = crate::log::tail(8);
             self.live_info.net = crate::modules::net::summary();
         }

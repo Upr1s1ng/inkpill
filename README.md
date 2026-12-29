@@ -34,6 +34,10 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 </table>
 
 - **Collapsed island** shows what matters: the song title or the **current lyric line** (the island resizes to fit each line, in sync with the slide), timer countdowns, clock, battery, privacy dots when a mic or camera is in use.
+- **Your slots:** at rest the island has a left, a centre and a right slot. Pick each one in **Settings > Closed island**: clock, date, battery, device battery, weather, next event, next task, processor, memory, network, water, focus, eyes or nothing.
+- **Two things at once:** the more important one takes the island, the other sits in a small bubble beside it. Click the bubble to swap them.
+- **Auto-hide:** always, over maximised windows, or over apps you list. Point at the top edge to bring the island back; alerts still slide in.
+- **Several displays:** pick one, or let the island follow the pointer.
 - **Your own lyrics**: drop an `Artist - Title.lrc` file into `%LOCALAPPDATA%\Inkpill\lyrics` and it overrides every online source for that song.
 - **Live lyrics** are fetched from [lrclib](https://lrclib.net) with fallbacks (fuzzy matching, then NetEase Music) and cached locally. Lyrics are opt-in (button on the Music tab) and the choice is remembered. A karaoke edge lights each word as it's sung. *Full screen* fills the display with them, and *Translate lyrics* (Settings > Music & Focus) adds your language under each line.
 - **Peeks and HUDs:** volume, brightness, Caps Lock, keyboard layout, charger plugged/unplugged, low battery, audio device switched, finished downloads (with *Open*), copied screenshots (with *Save*), USB / Bluetooth / Wi-Fi / VPN changes, water and task reminders.
@@ -196,12 +200,14 @@ Your secret and token stay in `%LOCALAPPDATA%\Inkpill` (the token is encrypted w
 
 By default Inkpill hides itself while a fullscreen app (a game, a video, a presentation) is in front and returns when you switch away, so it never gets in the way of alt-tabbing. Turn that off with **Settings > Hide in fullscreen apps** if you want it over borderless-window games. Inkpill never takes keyboard focus either way.
 
+**Thin line over games** (Settings > Closed island, off by default) shows one small line at the top of a borderless game instead: time, timer, battery, processor and graphics load, and who is talking on Discord. Clicks go through it. It cannot show over exclusive fullscreen, and like any overlay it can cost a little speed. A game that isn't recognised can be added to a list there.
+
 ## Customise everything
 
 - **Reorder the header tabs** by dragging one sideways; the order is remembered.
 - **Mute / deafen badge**: while you are muted or deafened in a Discord call, a small red mic or headset icon appears just left of the island (**Settings > Mute / deafen badge by island** to turn it off).
 
-Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widget (clock, week strip, task / water / focus gauges, quick launch, player), and the Home layout re-flows to fill the space. **Alerts stay** sets how long banners linger. **Style** switches between Edge (attached to the top edge), floating Pill and Minimal. **Idle ring** picks the small progress dial beside the idle clock (water, tasks or off). Everything is saved to `%LOCALAPPDATA%\Inkpill\config.json`.
+Settings → **Show tabs** hides any tab. **Home shows** toggles each Home widget (clock, week strip, task / water / focus gauges, quick launch, player), and the Home layout re-flows to fill the space. **Alerts stay** sets how long banners linger. **Style** switches between Edge (attached to the top edge), floating Pill and Minimal. **Closed island** has its own page: what each slot shows, the small ring beside the clock (water, tasks or off), and auto-hide. **Movement** is Springy, Quick or Calm. Everything is saved to `%LOCALAPPDATA%\Inkpill\config.json`.
 
 ## Controls & Shortcuts
 

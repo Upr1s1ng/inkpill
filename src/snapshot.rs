@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::config::{AppConfig, IslandStyle};
+use crate::config::{AppConfig, Flag, IslandStyle, Pick};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::bluetooth::BtDevice;
 use crate::modules::brightness::BrightnessState;
@@ -22,9 +22,9 @@ use crate::modules::tasks::{Repeat, TaskFilter, TaskItem};
 use crate::modules::timer::TimerState;
 use crate::modules::water::WaterState;
 use crate::os::d2d::D2dRenderer;
-use crate::modules::activity::{Activity, ActivityKind, LiveInfo};
-use crate::state::{ExpandedTab, FocusMode, IslandStateMachine, PeekKind};
-use crate::ui::shell::{draw_shell, expanded_height_for, ShellData, UiHitMap};
+use crate::modules::activity::{self, Activity, ActivityKind, LiveInfo, Running};
+use crate::state::{ExpandedTab, FocusMode, IslandState, IslandStateMachine, MascotMood, PeekKind};
+use crate::ui::shell::{draw_shell, expanded_height_for, slots_width, ShellData, UiHitMap};
 use crate::ui::theme::{rgba, SKY};
 
 fn settle(sm: &mut IslandStateMachine) {
@@ -117,6 +117,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         input_vol: 80.0,
         output_vol: 100.0,
     };
+    let no_call = DiscordVoiceState::default();
     let shortcuts = vec![AppShortcut { id: 1, name: "Terminal".into(), target: "wt.exe".into() }, AppShortcut { id: 2, name: "Notepad".into(), target: "notepad.exe".into() }];
     let shelf = vec![ShelfItem { path: "C:\\a.pdf".into(), name: "Quarterly report.pdf".into(), size_label: "2.4 MB".into() }, ShelfItem { path: "C:\\b.png".into(), name: "screenshot-2026-12-16.png".into(), size_label: "812 KB".into() }];
     let mut clips = vec![ClipEntry::text("https://github.com/Upr1s1ng/inkpill"), ClipEntry::text("cargo build --release")];
@@ -155,7 +156,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         let bt_devices: Vec<BtDevice> = [("WH-1000XM5", Some(80)), ("MX Master 3", Some(18)), ("Xbox Wireless Controller", None), ("Keyboard K380", Some(55)), ("Pen", None)]
             .into_iter()
             .map(|(n, level)| BtDevice { name: n.into(), level })
-            .take(name.split_once("_bt").and_then(|(_, n)| n.parse().ok()).unwrap_or(0))
+            .take(if name.contains("slots") { 2 } else { name.split_once("_bt").and_then(|(_, n)| n.parse().ok()).unwrap_or(0) })
             .collect();
         let sys_hist: std::collections::VecDeque<(f32, f32)> = (0..60).map(|i| (0.2 + 0.15 * ((i as f32) * 0.4).sin().abs(), 0.55 + 0.02 * (i as f32 / 10.0))).collect();
         let mut spotify = spotify.clone();
@@ -202,8 +203,23 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             a.detail = "1.24 GB · 38.2 MB/s".into();
             live.download = Some(a);
         }
-        let data = ShellData {
+        if name.contains("_event") || name.contains("slots") {
+            live.next_event = Some(("Design review with the whole team".into(), "in 25 min".into()));
+        }
+        if let Some(i) = name.split_once("_edit").and_then(|(_, n)| n.parse().ok()) {
+            live.slot_edit = i;
+        }
+        let quick = if name.contains("quickrun") { &quick_run } else { &quick_idle };
+        let stopwatch = if name.contains("swrun") {
+            &sw_run
+        } else if name.contains("swpaused") {
+            &sw_paused
+        } else {
+            &sw_idle
+        };
+        let mut data = ShellData {
             live: &live,
+            stage: activity::stage(&Running::now(&live, media, timer, quick, stopwatch), None),
             anim_t: 1.3,
             media,
             art: if media.has_track() { art_bmp.as_ref() } else { None },
@@ -237,14 +253,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             done_tasks: 1,
             next_task: tasks.first().copied(),
             timer,
-            quick: if name.contains("quickrun") { &quick_run } else { &quick_idle },
-            stopwatch: if name.contains("swrun") {
-                &sw_run
-            } else if name.contains("swpaused") {
-                &sw_paused
-            } else {
-                &sw_idle
-            },
+            quick,
+            stopwatch,
             focus_mode: if name.contains("swrun") || name.contains("swpaused") || name.contains("swidle") {
                 FocusMode::Stopwatch
             } else if name.contains("quick") {
@@ -260,7 +270,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             water: &water,
             power: Some(PowerInfo { has_battery: true, pct: 78, charging: false, ac: false }),
             autostart: true,
-            scroll: 0,
+            scroll: if name.ends_with("_end") { 99 } else { 0 },
             scroll2: 0,
             drag_active: name.contains("drag"),
             sys: crate::modules::sysstats::SysStats { cpu: 0.27, gpu: 0.41, ram: 0.58, disk: 0.64, net_down: 2_400_000.0, net_up: 180_000.0 },
@@ -270,6 +280,20 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             task_pop: None,
             sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },
         };
+        let mut resized = sm.clone();
+        if name.contains("slots") || name == "game_bar" {
+            // Nothing else going on.
+            (data.discord, data.sensors) = (&no_call, Default::default());
+        }
+        if name.starts_with("slots") {
+            let w = slots_width(&d2d, cfg, (MascotMood::Awake, 0.0), &data);
+            resized.set_live_width(Some(w), cfg);
+            settle(&mut resized);
+        }
+        if sm.state != IslandState::Expanded && data.stage.side.is_some() {
+            resized.bubble.value = 1.0;
+        }
+        let sm = &resized;
         let mut hits = UiHitMap::default();
         if name.contains("_nav") {
             // The ring needs last frame's controls.
@@ -296,6 +320,8 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             crate::ui::shell::draw_big_lyrics(&d2d, media, &l, data.accent, (cw, ch), &mut hits);
         } else if name.starts_with("settings_window") {
             crate::ui::shell::draw_settings_window(&d2d, cfg, &data, crate::ui::shell::SETTINGS_W, crate::ui::shell::SETTINGS_H, &mut hits);
+        } else if name == "game_bar" {
+            crate::ui::shell::draw_game_bar(&d2d, &data, cw);
         } else {
             draw_shell(&d2d, sm, cfg, &data, cw, &mut hits);
         }
@@ -457,6 +483,54 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         render("settings_window_find", &sm, &cfg, &media, &stopped, true);
     }
 
+    // What the closed island can show at rest.
+    {
+        use crate::modules::slots::Slot::*;
+        let mut c2 = cfg.clone();
+        c2.weather_city = "Colombo".into();
+        for (name, slots) in [
+            ("slots_default", [Clock, Eyes, Battery]),
+            ("slots_devices", [Clock, Date, Devices]),
+            ("slots_event", [Clock, Event, Battery]),
+            ("slots_task", [Task, Eyes, Weather]),
+            ("slots_load", [Cpu, Clock, Ram]),
+            ("slots_net", [Net, Clock, Battery]),
+            ("slots_day", [Focus, Water, Weather]),
+            ("slots_two", [Event, Nothing, Battery]),
+            ("slots_right_only", [Nothing, Nothing, Clock]),
+            ("slots_full", [Task, Event, Weather]),
+        ] {
+            c2.slots = slots;
+            c2.style = if name == "slots_net" { IslandStyle::FloatingPill } else { IslandStyle::TopEdge };
+            render(name, &IslandStateMachine::new(&c2), &c2, &none, &stopped, false);
+        }
+        c2.slots = [Clock, Eyes, Devices];
+        render("settings_window_p1_slots_edit2", &IslandStateMachine::new(&c2), &c2, &none, &stopped, false);
+        c2.slots = [Task, Event, Nothing];
+        c2.picks[Pick::AutoHide as usize] = 3;
+        c2.set_flag(Flag::GameBar, true);
+        render("settings_window_p1_slots_edit1", &IslandStateMachine::new(&c2), &c2, &none, &stopped, false);
+        render("settings_window_p1_end", &IslandStateMachine::new(&c2), &c2, &none, &stopped, false);
+        c2.set_flag(Flag::HideLine, true);
+        let mut sm = IslandStateMachine::new(&c2);
+        sm.set_tucked(true, &c2);
+        settle(&mut sm);
+        render("edge_line", &sm, &c2, &none, &stopped, false);
+        render("game_bar", &sm, &c2, &none, &timer, false);
+    }
+    // Two things at once.
+    for (name, width, m, t) in [
+        ("bubble_music_quickrun", 300.0, &media, &stopped),
+        ("bubble_music_swrun", 300.0, &media, &stopped),
+        ("bubble_job_fetching", 232.0, &none, &stopped),
+        ("bubble_job_timer", 232.0, &none, &timer),
+    ] {
+        let mut sm = IslandStateMachine::new(&cfg);
+        sm.set_live_width(Some(width), &cfg);
+        settle(&mut sm);
+        render(name, &sm, &cfg, m, t, false);
+    }
+
     // Pill style expanded: glow must stay inside the rounded corners.
     for tab in [ExpandedTab::Today, ExpandedTab::Media] {
         cfg.style = IslandStyle::FloatingPill;
@@ -572,7 +646,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.expand(ExpandedTab::Media, &cfg);
     for i in 0..30 {
         for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius] {
-            s.step(1.0 / 60.0, cfg.fast_animation);
+            s.step(1.0 / 60.0, cfg.pick(Pick::Motion));
         }
         if i % 3 == 0 {
             render(&format!("anim_expand_{i:02}"), &sm, &cfg, &media, &stopped, true);
@@ -581,7 +655,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
     sm.collapse(&cfg);
     for i in 0..24 {
         for s in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius] {
-            s.step(1.0 / 60.0, cfg.fast_animation);
+            s.step(1.0 / 60.0, cfg.pick(Pick::Motion));
         }
         if i % 3 == 0 {
             render(&format!("anim_collapse_{i:02}"), &sm, &cfg, &none, &stopped, true);

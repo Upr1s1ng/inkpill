@@ -3,7 +3,7 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::config::{AppConfig, Flag, IslandStyle, Pick};
-use crate::modules::activity::{Activity, ActivityKind, LiveInfo};
+use crate::modules::activity::{Activity, ActivityKind, Live, LiveInfo, Stage};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::brightness::BrightnessState;
 use crate::modules::clipboard::ClipEntry;
@@ -27,6 +27,7 @@ use crate::ui::theme::*;
 use crate::util::{fmt_duration, local_now, long_date};
 
 mod big_lyrics;
+mod collapsed;
 mod ticker;
 mod home;
 mod music;
@@ -38,6 +39,8 @@ mod controls;
 mod discord;
 mod settings;
 pub use big_lyrics::draw_big_lyrics;
+pub use collapsed::{draw_game_bar, lyric_ticker_active, slots_width, talkers, BUBBLE};
+use collapsed::*;
 pub use ticker::{fit_text, wrap_lyric};
 use ticker::*;
 use home::*;
@@ -81,7 +84,13 @@ pub enum UiAction {
     TogglePin,
     SelectTab(ExpandedTab),
     SetStyle(IslandStyle),
-    ToggleMascot,
+    /// What the slot being edited in Settings shows (index into `Slot::ALL`), and which one that is.
+    SetSlot(u8),
+    EditSlot(u8),
+    /// Click on the bubble: it trades places with the island.
+    SwapActivity,
+    /// Opens a list of apps in Notepad (see `util::APP_LISTS`).
+    EditAppList(u8),
     ToggleTabVisible(usize),
     ToggleHomeItem(usize),
     DiscordSetup,
@@ -191,7 +200,6 @@ pub enum UiAction {
     WaterSnooze(u32),
     ToggleOpenClick,
     ToggleStepAside,
-    ToggleFastAnimation,
     SetStatusRing(u8),
     SetAccentTheme(u8),
     SetQuietWindow(u8),
@@ -283,6 +291,8 @@ pub struct UiHitMap {
     pub tip_on: bool,
     /// Keyboard focus: index into `nav_items`.
     pub nav: Option<usize>,
+    /// Width the slots of the closed island asked for when they were last drawn.
+    pub rest_w: f32,
 }
 
 impl UiHitMap {
@@ -427,6 +437,8 @@ mod play_mode_tests {
 
 pub struct ShellData<'a> {
     pub live: &'a LiveInfo,
+    /// Who has the closed island and who the bubble.
+    pub stage: Stage,
     /// Monotonic seconds, drives ambient animation (EQ bars, pulses).
     pub anim_t: f32,
     pub media: &'a MediaSnapshot,
@@ -1254,10 +1266,10 @@ pub fn draw_shell(
     let y = sm.top_offset.value;
     let r = sm.corner_radius.value * crate::state::radius_scale();
 
-    // Minimal style collapses to a thin bezel bar with a status dot.
-    if cfg.style == IslandStyle::Minimal
+    // Minimal style and a hidden island that left its line: a thin bezel bar with a status dot.
+    if (cfg.style == IslandStyle::Minimal || sm.is_line(cfg))
         && sm.state == IslandState::Collapsed
-        && h < cfg.collapsed_height
+        && h < cfg.collapsed_height * 0.7
     {
         d2d.draw_top_edge_island(
             x,
@@ -1270,21 +1282,17 @@ pub fn draw_shell(
             BG_MINIMAL,
             rgba(0, 0, 0, 0.0),
         );
-        let dot = if live_timer(data.timer, data.quick).is_some() {
-            SKY
-        } else if data.stopwatch.running {
-            AMBER
-        } else if data.live.call.is_some() {
-            EMERALD
-        } else if data.media.is_playing {
-            data.accent()
-        } else if data.discord.in_voice() {
-            EMERALD
-        } else {
-            rgba(255, 255, 255, 0.0)
+        let dot = match data.stage.main {
+            Some(Live::Timer) => SKY,
+            Some(Live::Stopwatch) => AMBER,
+            Some(Live::Music) => data.accent(),
+            Some(Live::Job) => VIOLET,
+            Some(_) => EMERALD,
+            None if data.discord.in_voice() => EMERALD,
+            None => rgba(255, 255, 255, 0.0),
         };
         if dot.a > 0.0 {
-            d2d.fill_circle(x + w * 0.5, y + h * 0.5, 2.0, dot);
+            d2d.fill_circle(x + w * 0.5, y + h * 0.5, 2.0_f32.min(h * 0.32), dot);
         }
         hits.push(
             Rect::new(x - 6.0, y, w + 12.0, h + 6.0),
@@ -1460,9 +1468,13 @@ pub fn draw_shell(
         }
     }
 
-    // Who is talking in the call, right of the island.
+    // The second activity, then who is talking in the call, right of the island.
     if sm.state != IslandState::Expanded && sm.state != IslandState::Hidden {
-        draw_speakers(d2d, cfg, data.discord, x + w, y + cfg.collapsed_height * 0.5);
+        let (p, cy) = (sm.bubble.value, y + cfg.collapsed_height * 0.5);
+        if p > 0.02 {
+            draw_bubble(d2d, data, x + w, cy, p, hits);
+        }
+        draw_speakers(d2d, cfg, data.discord, x + w + BUBBLE * p, cy);
     }
 }
 
@@ -1629,376 +1641,6 @@ fn draw_speakers(d2d: &D2dRenderer, cfg: &AppConfig, dc: &DiscordVoiceState, x_r
         d2d.fill_circle(cx, cy, r, rgba(30, 34, 50, 0.97));
         d2d.draw_circle(cx, cy, r + 0.5, rgba(255, 255, 255, 0.18), 1.0);
         d2d.draw_text(&format!("+{extra}"), cx - r, cy - r, r * 2.0, r * 2.0, TEXT_PRIMARY, &d2d.font_small, 1);
-    }
-}
-
-// ============================================================================
-// Collapsed island + live activities
-// ============================================================================
-
-fn draw_collapsed(
-    d2d: &D2dRenderer,
-    sm: &IslandStateMachine,
-    cfg: &AppConfig,
-    data: &ShellData<'_>,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    hits: &mut UiHitMap,
-) {
-    let cy = y + h * 0.5;
-    hits.push(Rect::new(x, y, w, h), UiAction::ToggleExpand);
-
-    // Live activity: a countdown (whichever of focus / quick ends first)
-    if let Some(t) = live_timer(data.timer, data.quick) {
-        let frac = t.progress();
-        let rc = x + 22.0;
-        let col = if t.is_break {
-            EMERALD
-        } else if t.quick {
-            VIOLET
-        } else {
-            SKY
-        };
-        d2d.draw_circle(rc, cy, 7.5, rgba(255, 255, 255, 0.15), 2.2);
-        d2d.draw_arc_ring(rc, cy, 7.5, -90.0, (1.0 - frac) * 360.0, col, 2.2);
-        d2d.draw_text(
-            &t.label,
-            x + 36.0,
-            y,
-            w * 0.5 - 36.0,
-            h,
-            TEXT_SECONDARY,
-            &d2d.font_small,
-            0,
-        );
-        d2d.draw_text(
-            &t.formatted_remaining(),
-            x + w * 0.5,
-            y,
-            w * 0.5 - 16.0,
-            h,
-            col,
-            &d2d.font_semibold,
-            2,
-        );
-        return;
-    }
-
-    // Live activity: stopwatch (the ring sweeps once a minute)
-    if data.stopwatch.running {
-        let rc = x + 22.0;
-        let el = data.stopwatch.elapsed();
-        let sweep = (el.as_secs_f32() % 60.0) / 60.0;
-        d2d.draw_circle(rc, cy, 7.5, rgba(255, 255, 255, 0.15), 2.2);
-        d2d.draw_arc_ring(rc, cy, 7.5, -90.0, sweep * 360.0, AMBER, 2.2);
-        d2d.draw_text(
-            "Stopwatch",
-            x + 36.0,
-            y,
-            w * 0.5 - 36.0,
-            h,
-            TEXT_SECONDARY,
-            &d2d.font_small,
-            0,
-        );
-        d2d.draw_text(
-            &format_clock(el),
-            x + w * 0.5,
-            y,
-            w * 0.5 - 16.0,
-            h,
-            AMBER,
-            &d2d.font_semibold,
-            2,
-        );
-        return;
-    }
-
-    let playing = data.media.has_track() && data.media.is_playing;
-    // A call outranks music; scripts and downloads only take the island while nothing plays.
-    if let Some(a) = data.live.main().filter(|a| a.kind == ActivityKind::Call || !playing) {
-        draw_activity(d2d, a, data.anim_t, x, y, w, h);
-        return;
-    }
-
-    // Dragging along the bar scrubs the song.
-    if let (Some(r), true) = (data.seek_preview, data.media.has_track()) {
-        let at = fmt_duration(data.media.duration_secs * r as f64);
-        d2d.draw_text(&at, x + 14.0, y, 50.0, h, TEXT_PRIMARY, &d2d.font_semibold, 0);
-        let bar = Rect::new(x + 66.0, cy - 2.5, w - 132.0, 5.0);
-        d2d.fill_round_rect(bar.x, bar.y, bar.w, bar.h, 2.5, rgba(255, 255, 255, 0.16));
-        d2d.fill_round_rect(bar.x, bar.y, (bar.w * r).max(5.0), bar.h, 2.5, data.accent());
-        let total = fmt_duration(data.media.duration_secs);
-        d2d.draw_text(&total, x + w - 64.0, y, 50.0, h, TEXT_MUTED, &d2d.font_small, 2);
-        return;
-    }
-
-    // Click-to-open leaves hover free: it offers the transport instead.
-    if cfg.open_click && sm.hover_active && data.media.has_track() {
-        draw_art(d2d, data, Rect::new(x + 10.0, cy - 11.0, 22.0, 22.0), 8.0);
-        let mid = x + w * 0.5;
-        for (dx, act) in [(-40.0, UiAction::MediaPrev), (0.0, UiAction::MediaTogglePlay), (40.0, UiAction::MediaNext)] {
-            let r = Rect::new(mid + dx - 16.0, cy - 13.0, 32.0, 26.0);
-            let hov = hits.hovered(r);
-            if hov {
-                d2d.fill_round_rect(r.x, r.y, r.w, r.h, 13.0, rgba(255, 255, 255, 0.12));
-            }
-            let col = if hov { TEXT_PRIMARY } else { TEXT_SECONDARY };
-            match act {
-                UiAction::MediaPrev => draw_icon_prev(d2d, r.cx(), cy, 5.5, col),
-                UiAction::MediaNext => draw_icon_next(d2d, r.cx(), cy, 5.5, col),
-                _ if data.media.is_playing => draw_icon_pause(d2d, r.cx(), cy, 6.0, col),
-                _ => draw_icon_play(d2d, r.cx() + 1.0, cy, 6.0, col),
-            }
-            hits.push_priority(r, act);
-        }
-        return;
-    }
-
-    // Live activity: music
-    if playing {
-        let art = Rect::new(x + 10.0, cy - 11.0, 22.0, 22.0);
-        // A soft halo of the cover colour behind the art.
-        d2d.fill_glow(
-            art.cx(),
-            art.cy(),
-            20.0,
-            14.0,
-            with_alpha(data.accent(), 0.28),
-        );
-        draw_art(d2d, data, art, 8.0);
-        // Same gutter on both sides so the text is centred on the island.
-        const GUTTER: f32 = 46.0;
-        let tw = w - 2.0 * GUTTER;
-        if !draw_lyric_ticker(
-            d2d,
-            data,
-            x + GUTTER,
-            y,
-            tw,
-            h,
-            {
-                let m = f32::from_bits(
-                    crate::state::MAX_ISLAND_W.load(std::sync::atomic::Ordering::Relaxed),
-                );
-                let full = cfg.expanded_width + 36.0;
-                (if m >= 252.0 { m.min(full) } else { full }) - 2.0 * GUTTER - 10.0
-            },
-        ) {
-            draw_swap_text(
-                d2d,
-                data,
-                &data.media.title,
-                data.prev_title,
-                x + GUTTER,
-                y,
-                tw,
-                h,
-                TEXT_PRIMARY,
-                d2d.lyric_font(),
-                1,
-            );
-        }
-        // A running job or download shrinks to a ring in the spectrum's place.
-        if let Some(a) = data.live.background() {
-            draw_activity_ring(d2d, a, data.anim_t, x + w - 26.0, cy);
-            return;
-        }
-        draw_spectrum(
-            d2d,
-            x + w - 38.0,
-            cy,
-            5,
-            2.8,
-            2.2,
-            14.0,
-            data.anim_t,
-            true,
-            data.accent(),
-        );
-        return;
-    }
-
-    // Idle: clock | mascot or status ring | battery / discord
-    d2d.draw_text(
-        &clock_hhmm(),
-        x + 16.0,
-        y,
-        60.0,
-        h,
-        TEXT_PRIMARY,
-        &d2d.font_semibold,
-        0,
-    );
-
-    let mcx = x + w * 0.5;
-    // With the mascot in the centre, the progress ring sits small beside the clock.
-    let (rcx, rr) = if cfg.mascot_enabled {
-        (x + 70.0, 6.0)
-    } else {
-        (mcx, 11.0)
-    };
-    match cfg.status_ring {
-        0 => {
-            let ratio =
-                (data.water.taken_ml as f32 / data.water.goal_ml.max(1) as f32).clamp(0.0, 1.0);
-            if ratio > 0.0 {
-                d2d.draw_circle(rcx, cy, rr, rgba(255, 255, 255, 0.10), 1.6);
-                d2d.draw_arc_ring(rcx, cy, rr, -90.0, ratio * 360.0, WATER_CYAN, 1.6);
-            }
-        }
-        1 => {
-            let total = data.open_tasks + data.done_tasks;
-            if total > 0 {
-                let ratio = data.done_tasks as f32 / total as f32;
-                d2d.draw_circle(rcx, cy, rr, rgba(255, 255, 255, 0.10), 1.6);
-                d2d.draw_arc_ring(rcx, cy, rr, -90.0, ratio * 360.0, EMERALD, 1.6);
-            }
-        }
-        _ => {}
-    }
-    if cfg.mascot_enabled {
-        draw_mascot_eyes(d2d, mcx, cy, sm.mascot_mood, sm.look_x);
-    }
-
-    if data.discord.in_voice() {
-        let c = if data.discord.muted { ROSE } else { EMERALD };
-        draw_icon_mic(d2d, x + w - 24.0, cy, 6.5, c, data.discord.muted);
-    } else if let Some(p) = data.power {
-        d2d.draw_text(
-            &format!("{}%", p.pct),
-            x + w - 78.0,
-            y,
-            40.0,
-            h,
-            TEXT_SECONDARY,
-            &d2d.font_small,
-            2,
-        );
-        draw_battery_glyph(d2d, x + w - 36.0, cy, 20.0, p.pct, p.charging);
-    } else if data.media.has_track() {
-        // Paused track: tiny art so music is one hover away.
-        draw_art(
-            d2d,
-            data,
-            Rect::new(x + w - 32.0, cy - 9.0, 18.0, 18.0),
-            5.0,
-        );
-    }
-}
-
-fn activity_color(kind: ActivityKind) -> D2D1_COLOR_F {
-    match kind {
-        ActivityKind::Call | ActivityKind::Download => EMERALD,
-        ActivityKind::Job => VIOLET,
-    }
-}
-
-/// Progress ring, or a slowly turning arc while the total is unknown.
-fn draw_activity_ring(d2d: &D2dRenderer, a: &Activity, t: f32, cx: f32, cy: f32) {
-    let col = activity_color(a.kind);
-    d2d.draw_circle(cx, cy, 7.5, rgba(255, 255, 255, 0.15), 2.2);
-    match a.frac {
-        Some(f) => d2d.draw_arc_ring(cx, cy, 7.5, -90.0, f.clamp(0.0, 1.0) * 360.0, col, 2.2),
-        None => d2d.draw_arc_ring(cx, cy, 7.5, (t * 120.0) % 360.0, 100.0, col, 2.2),
-    }
-}
-
-/// Icon or ring | what it is | how far along it is.
-fn draw_activity(d2d: &D2dRenderer, a: &Activity, t: f32, x: f32, y: f32, w: f32, h: f32) {
-    let col = activity_color(a.kind);
-    let cy = y + h * 0.5;
-    if a.kind == ActivityKind::Call {
-        draw_icon_mic(d2d, x + 22.0, cy, 6.5, col, false);
-    } else {
-        draw_activity_ring(d2d, a, t, x + 22.0, cy);
-    }
-    let detail = if a.detail.is_empty() { format_clock(a.since.elapsed()) } else { a.detail.clone() };
-    let dw = d2d.measure_text(&detail, &d2d.font_semibold) + 4.0;
-    let label = fit_text(d2d, &a.label, &d2d.font_small, w - 36.0 - dw - 24.0);
-    d2d.draw_text(&label, x + 36.0, y, w - 36.0 - dw - 20.0, h, TEXT_SECONDARY, &d2d.font_small, 0);
-    d2d.draw_text(&detail, x + w - 16.0 - dw, y, dw, h, col, &d2d.font_semibold, 2);
-}
-
-/// Whether the collapsed bar should show the live lyric line.
-pub fn lyric_ticker_active(data_lyrics: &LyricsResult, show: bool, playing: bool) -> bool {
-    show && playing && !data_lyrics.synced.is_empty()
-}
-
-fn draw_mascot_eyes(d2d: &D2dRenderer, cx: f32, cy: f32, mood: MascotMood, look_x: f32) {
-    let offset = 7.5;
-    let pupil_dx = look_x * 1.4;
-    match mood {
-        MascotMood::Awake => {
-            d2d.fill_round_rect(
-                cx - offset - 2.6 + pupil_dx,
-                cy - 4.2,
-                5.2,
-                8.4,
-                2.6,
-                PILL_WHITE,
-            );
-            d2d.fill_round_rect(
-                cx + offset - 2.6 + pupil_dx,
-                cy - 4.2,
-                5.2,
-                8.4,
-                2.6,
-                PILL_WHITE,
-            );
-        }
-        MascotMood::Doze => {
-            d2d.draw_line(
-                cx - offset - 3.0,
-                cy + 1.0,
-                cx - offset + 3.0,
-                cy + 1.0,
-                TEXT_MUTED,
-                1.8,
-            );
-            d2d.draw_line(
-                cx + offset - 3.0,
-                cy + 1.0,
-                cx + offset + 3.0,
-                cy + 1.0,
-                TEXT_MUTED,
-                1.8,
-            );
-            d2d.draw_text(
-                "z",
-                cx + offset + 5.0,
-                cy - 9.0,
-                10.0,
-                10.0,
-                TEXT_MUTED,
-                &d2d.font_tiny,
-                0,
-            );
-        }
-        MascotMood::Blink => {
-            d2d.draw_line(
-                cx - offset - 2.6,
-                cy,
-                cx - offset + 2.6,
-                cy,
-                PILL_WHITE,
-                2.0,
-            );
-            d2d.draw_line(
-                cx + offset - 2.6,
-                cy,
-                cx + offset + 2.6,
-                cy,
-                PILL_WHITE,
-                2.0,
-            );
-        }
-        MascotMood::Wave => {
-            d2d.draw_arc_ring(cx - offset, cy + 2.0, 3.6, 200.0, 140.0, PILL_WHITE, 2.0);
-            d2d.draw_arc_ring(cx + offset, cy + 2.0, 3.6, 200.0, 140.0, PILL_WHITE, 2.0);
-        }
     }
 }
 

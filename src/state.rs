@@ -2,7 +2,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use crate::config::{AppConfig, IslandStyle};
+use crate::config::{AppConfig, Flag, IslandStyle, Pick};
 use crate::modules::devices::NetKind;
 
 /// Which tool the Focus tab is showing.
@@ -173,23 +173,25 @@ impl SpringValue {
         (self.value - self.target).abs() > 0.08 || self.velocity.abs() > 0.15
     }
 
-    pub fn step(&mut self, dt: f32, fast: bool) -> bool {
-        self.step_motion(dt, fast, REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed))
+    /// `motion` is `Pick::Motion`.
+    pub fn step(&mut self, dt: f32, motion: u8) -> bool {
+        self.step_motion(dt, motion, REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// `reduced` (Windows "animation effects" off) jumps straight to the target.
-    pub fn step_motion(&mut self, dt: f32, fast: bool, reduced: bool) -> bool {
+    pub fn step_motion(&mut self, dt: f32, motion: u8, reduced: bool) -> bool {
         if reduced {
             self.value = self.target;
             self.velocity = 0.0;
             return false;
         }
         let dt = dt.clamp(0.001, 0.05);
-        let (stiffness, damping) = if fast {
-            (540.0_f32, 40.0_f32)
-        } else {
+        let (stiffness, damping) = match motion {
+            1 => (540.0_f32, 40.0_f32),
+            // Critically damped: it never goes past where it is heading.
+            2 => (300.0, 35.0),
             // Slightly under-damped (zeta ~0.78): a subtle settle-bounce like iOS.
-            (380.0_f32, 30.0_f32)
+            _ => (380.0, 30.0),
         };
         let sub_dt = 0.004166_f32;
         let mut remaining = dt;
@@ -210,6 +212,8 @@ impl SpringValue {
     }
 }
 
+/// Height of the line auto-hide may leave.
+const LINE_H: f32 = 3.0;
 /// Most peeks kept waiting at once.
 const PEEK_QUEUE: usize = 4;
 /// Most alerts remembered while the island could not show them.
@@ -363,6 +367,7 @@ pub struct TickOutcome {
     pub needs_repaint: bool,
 }
 
+#[derive(Clone)]
 pub struct IslandStateMachine {
     pub state: IslandState,
     pub active_tab: ExpandedTab,
@@ -394,6 +399,10 @@ pub struct IslandStateMachine {
     pub expanded_h: f32,
     /// While true the owner drives `width.value` itself (text-synced glide) and the spring sits out.
     pub width_glide: bool,
+    /// Slid out of view until the pointer reaches the screen edge (`Pick::AutoHide`).
+    pub tucked: bool,
+    /// 0..1, how far the second activity's bubble has come out beside the island.
+    pub bubble: SpringValue,
     /// 0..1 crossfade used when switching expanded tabs.
     pub tab_fade: SpringValue,
     /// Fractional tab index the header's sliding highlight is at (springs between tabs).
@@ -434,6 +443,8 @@ impl IslandStateMachine {
             live_tall: false,
             expanded_h: cfg.expanded_height,
             width_glide: false,
+            tucked: false,
+            bubble: SpringValue::new(0.0),
             tab_fade: SpringValue::new(1.0),
             tab_pos: SpringValue::new(0.0),
             tab_order: ExpandedTab::ALL.to_vec(),
@@ -476,6 +487,14 @@ impl IslandStateMachine {
                 self.height.set_target(h);
                 self.top_offset.set_target(top);
                 self.corner_radius.set_target(rad);
+                if self.is_line(cfg) {
+                    self.width.set_target(cfg.minimal_width);
+                    self.height.set_target(LINE_H);
+                    self.top_offset.set_target(0.0);
+                    self.corner_radius.set_target(LINE_H);
+                } else if self.state == IslandState::Collapsed && self.tucked {
+                    self.top_offset.set_target(-(h + 14.0));
+                }
             }
             IslandState::Peek => {
                 let top = if cfg.style == IslandStyle::FloatingPill {
@@ -507,6 +526,32 @@ impl IslandStateMachine {
                 self.corner_radius.set_target(34.0);
             }
         }
+    }
+
+    /// Hidden by auto-hide, with a line left on the screen edge.
+    pub fn is_line(&self, cfg: &AppConfig) -> bool {
+        self.tucked && self.state == IslandState::Collapsed && cfg.on(Flag::HideLine)
+    }
+
+    /// Hidden by auto-hide, nothing left to draw.
+    pub fn is_away(&self, cfg: &AppConfig) -> bool {
+        self.tucked
+            && self.state == IslandState::Collapsed
+            && !cfg.on(Flag::HideLine)
+            && !self.top_offset.is_moving()
+    }
+
+    pub fn set_tucked(&mut self, tucked: bool, cfg: &AppConfig) {
+        if self.tucked != tucked {
+            self.tucked = tucked;
+            // The pointer that called it back has only just met the island.
+            self.hover_since = self.hover_since.map(|_| Instant::now());
+            self.apply_targets(cfg);
+        }
+    }
+
+    pub fn set_bubble(&mut self, out: bool) {
+        self.bubble.set_target(if out { 1.0 } else { 0.0 });
     }
 
     /// Changes the panel height the expanded state aims for; springs there smoothly.
@@ -840,7 +885,7 @@ impl IslandStateMachine {
     }
 
     pub fn update_mascot_idle(&mut self, cfg: &AppConfig, has_live_activity: bool) {
-        if !cfg.mascot_enabled || has_live_activity || self.state != IslandState::Collapsed {
+        if !cfg.shows(crate::modules::slots::Slot::Eyes) || has_live_activity || self.state != IslandState::Collapsed {
             self.mascot_mood = MascotMood::Awake;
             return;
         }
@@ -886,7 +931,7 @@ impl IslandStateMachine {
             }
         }
 
-        if self.state == IslandState::Collapsed && self.hover_active && !cfg.open_click {
+        if self.state == IslandState::Collapsed && self.hover_active && !cfg.open_click && !self.tucked {
             if let Some(since) = self.hover_since {
                 if now.duration_since(since).as_millis() as u64 >= cfg.hover_expand_delay_ms {
                     self.expand(self.active_tab, cfg);
@@ -909,14 +954,15 @@ impl IslandStateMachine {
             }
         }
 
-        let fast = cfg.fast_animation;
-        let mw = if self.width_glide { false } else { self.width.step(dt, fast) };
-        let mh = self.height.step(dt, fast);
-        let mt = self.top_offset.step(dt, fast);
-        let mr = self.corner_radius.step(dt, fast);
-        let mf = self.tab_fade.step(dt, true);
-        let mp = self.tab_pos.step(dt, false);
-        let anim = mw || mh || mt || mr || mf || mp;
+        let motion = cfg.pick(Pick::Motion);
+        let mw = if self.width_glide { false } else { self.width.step(dt, motion) };
+        let mh = self.height.step(dt, motion);
+        let mt = self.top_offset.step(dt, motion);
+        let mr = self.corner_radius.step(dt, motion);
+        let mf = self.tab_fade.step(dt, 1);
+        let mp = self.tab_pos.step(dt, motion & 2);
+        let mb = self.bubble.step(dt, motion);
+        let anim = mw || mh || mt || mr || mf || mp || mb;
         let pending = self.hover_since.is_some()
             || self.leave_since.is_some()
             || self.collapse_deadline.is_some()
@@ -938,12 +984,28 @@ mod motion_tests {
     fn reduced_motion_snaps() {
         let mut s = SpringValue::new(0.0);
         s.set_target(100.0);
-        assert!(!s.step_motion(0.016, false, true));
+        assert!(!s.step_motion(0.016, 0, true));
         assert_eq!(s.value, 100.0);
         let mut m = SpringValue::new(0.0);
         m.set_target(100.0);
-        assert!(m.step_motion(0.016, false, false));
+        assert!(m.step_motion(0.016, 0, false));
         assert!(m.value < 100.0);
+    }
+
+    #[test]
+    fn calm_never_overshoots_and_all_presets_settle() {
+        for (motion, hz) in [(0u8, 60.0), (0, 144.0), (1, 60.0), (1, 144.0), (2, 60.0), (2, 144.0), (2, 30.0)] {
+            let mut s = SpringValue::new(214.0);
+            s.set_target(620.0);
+            let (mut top, mut t) = (0.0f32, 0.0);
+            while s.step_motion(1.0 / hz, motion, false) {
+                top = top.max(s.value);
+                t += 1.0 / hz;
+                assert!(t < 1.0, "motion {motion} at {hz} Hz does not settle");
+            }
+            assert_eq!(s.value, 620.0);
+            assert_eq!(top > 620.5, motion == 0 || motion == 1, "motion {motion} at {hz} Hz reached {top}");
+        }
     }
 }
 
@@ -954,6 +1016,37 @@ mod queue_tests {
     fn machine() -> (IslandStateMachine, AppConfig) {
         let cfg = AppConfig::default();
         (IslandStateMachine::new(&cfg), cfg)
+    }
+
+    fn settle(sm: &mut IslandStateMachine) {
+        for v in [&mut sm.width, &mut sm.height, &mut sm.top_offset, &mut sm.corner_radius] {
+            (v.value, v.velocity) = (v.target, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_tucked_island_leaves_but_alerts_still_show() {
+        let (mut sm, mut cfg) = machine();
+        sm.set_tucked(true, &cfg);
+        assert!(!sm.is_away(&cfg), "still sliding out");
+        settle(&mut sm);
+        assert!(sm.is_away(&cfg) && sm.top_offset.value < -cfg.collapsed_height);
+        assert!(sm.show_peek(PeekKind::Message, "hi", "", &cfg));
+        assert!(!sm.is_away(&cfg));
+        assert_eq!(sm.top_offset.target, 0.0);
+        sm.dismiss_peek(&cfg);
+        settle(&mut sm);
+        assert!(sm.is_away(&cfg));
+        sm.expand(ExpandedTab::Today, &cfg);
+        assert_eq!((sm.state, sm.top_offset.target), (IslandState::Expanded, 0.0));
+        sm.collapse(&cfg);
+        cfg.set_flag(Flag::HideLine, true);
+        sm.apply_targets(&cfg);
+        settle(&mut sm);
+        assert!(sm.is_line(&cfg) && !sm.is_away(&cfg));
+        assert_eq!((sm.top_offset.value, sm.height.value), (0.0, LINE_H));
+        sm.set_tucked(false, &cfg);
+        assert_eq!(sm.height.target, cfg.collapsed_height);
     }
 
     fn title(sm: &IslandStateMachine) -> &str {

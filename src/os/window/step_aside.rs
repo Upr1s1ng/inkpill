@@ -20,7 +20,7 @@ const PROBE_EVERY: Duration = Duration::from_millis(30);
 const EDGE_DWELL: Duration = Duration::from_millis(500);
 
 pub(super) struct Aside {
-    on: bool,
+    pub(super) on: bool,
     alpha: f32,
     edge: Option<(Instant, i32)>,
     last_probe: Option<Instant>,
@@ -140,7 +140,7 @@ impl WindowInner {
         true
     }
 
-    fn set_click_through(&self, on: bool) {
+    pub(super) fn set_click_through(&self, on: bool) {
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             let bit = WS_EX_TRANSPARENT.0 as isize;

@@ -2,6 +2,86 @@
 
 use std::time::{Duration, Instant};
 
+use crate::modules::media::MediaSnapshot;
+use crate::modules::stopwatch::Stopwatch;
+use crate::modules::timer::{live_timer, TimerState};
+
+/// What can take the closed island.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Live {
+    Call,
+    Timer,
+    Music,
+    Job,
+    Download,
+    Stopwatch,
+}
+
+/// A countdown this close to its end (seconds) goes before music.
+const ENDING: f64 = 60.0;
+
+/// What is going on right now.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Running {
+    pub call: bool,
+    /// Seconds left on the running countdown.
+    pub timer: Option<f64>,
+    pub music: bool,
+    pub job: bool,
+    pub download: bool,
+    pub stopwatch: bool,
+}
+
+impl Running {
+    pub fn now(live: &LiveInfo, media: &MediaSnapshot, timer: &TimerState, quick: &TimerState, sw: &Stopwatch) -> Self {
+        Self {
+            call: live.call.is_some(),
+            timer: live_timer(timer, quick).map(|t| t.remaining_secs),
+            music: media.is_playing && media.has_track(),
+            job: live.job.is_some(),
+            download: live.download.is_some(),
+            stopwatch: sw.running,
+        }
+    }
+
+    /// Most important first.
+    fn ranked(&self) -> impl Iterator<Item = Live> {
+        let ending = self.timer.is_some_and(|s| s <= ENDING);
+        [
+            (Live::Call, self.call),
+            (Live::Timer, ending),
+            (Live::Music, self.music),
+            (Live::Job, self.job),
+            (Live::Download, self.download),
+            (Live::Timer, self.timer.is_some() && !ending),
+            (Live::Stopwatch, self.stopwatch),
+        ]
+        .into_iter()
+        .filter(|(_, on)| *on)
+        .map(|(l, _)| l)
+    }
+}
+
+/// Who has the closed island, and who sits in the bubble beside it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stage {
+    pub main: Option<Live>,
+    pub side: Option<Live>,
+}
+
+/// The two most important activities. `swap` is the user's click on the bubble, `(over, chosen)`:
+/// `chosen` stays in front for as long as `over` is what would otherwise be there.
+pub fn stage(r: &Running, swap: Option<(Live, Live)>) -> Stage {
+    let mut it = r.ranked();
+    let (main, side) = (it.next(), it.next());
+    if let Some((over, chosen)) = swap {
+        if main == Some(over) && over != chosen && r.ranked().any(|l| l == chosen) {
+            return Stage { main: Some(chosen), side: main };
+        }
+    }
+    Stage { main, side }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityKind {
     Call,
@@ -42,6 +122,10 @@ pub struct LiveInfo {
     pub toast_denied: bool,
     pub monitors: usize,
     pub weather: Option<crate::modules::weather::Report>,
+    /// Next meeting and when, for its slot on the closed island.
+    pub next_event: Option<(String, String)>,
+    /// Slot being changed in Settings: 0 left, 1 centre, 2 right.
+    pub slot_edit: u8,
     pub battery_health: Option<f32>,
     /// Shortcuts another app holds, one bit per action (see `hotkeys`).
     pub keys_taken: u16,
@@ -57,14 +141,14 @@ pub struct LiveInfo {
 }
 
 impl LiveInfo {
-    /// The activity for the island's main slot, by priority.
-    pub fn main(&self) -> Option<&Activity> {
-        self.call.as_ref().or(self.background())
-    }
-
-    /// The one that shrinks to a ring beside the music.
-    pub fn background(&self) -> Option<&Activity> {
-        self.job.as_ref().or(self.download.as_ref())
+    /// The call, job or download behind `l`.
+    pub fn activity(&self, l: Live) -> Option<&Activity> {
+        match l {
+            Live::Call => self.call.as_ref(),
+            Live::Job => self.job.as_ref(),
+            Live::Download => self.download.as_ref(),
+            _ => None,
+        }
     }
 
     pub fn expire(&mut self) {
@@ -108,13 +192,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn calls_come_first_and_stale_jobs_go() {
-        let mut l = LiveInfo { download: Some(Activity::new(ActivityKind::Download, "a.zip".into())), ..Default::default() };
-        assert_eq!(l.main().unwrap().kind, ActivityKind::Download);
-        l.job = Some(Activity::new(ActivityKind::Job, "Build".into()));
-        l.call = Some(Activity::new(ActivityKind::Call, "Zoom".into()));
-        assert_eq!(l.main().unwrap().kind, ActivityKind::Call);
-        assert_eq!(l.background().unwrap().kind, ActivityKind::Job);
+    fn the_two_most_important_things_show() {
+        let all = Running { call: true, timer: Some(600.0), music: true, job: true, download: true, stopwatch: true };
+        let two = |r: Running| {
+            let s = stage(&r, None);
+            (s.main, s.side)
+        };
+        assert_eq!(two(Running::default()), (None, None));
+        assert_eq!(two(all), (Some(Live::Call), Some(Live::Music)));
+        let r = Running { call: false, ..all };
+        assert_eq!(two(r), (Some(Live::Music), Some(Live::Job)));
+        assert_eq!(two(Running { timer: Some(59.0), ..r }), (Some(Live::Timer), Some(Live::Music)));
+        let r = Running { music: false, ..r };
+        assert_eq!(two(r), (Some(Live::Job), Some(Live::Download)));
+        let r = Running { job: false, download: false, ..r };
+        assert_eq!(two(r), (Some(Live::Timer), Some(Live::Stopwatch)));
+        assert_eq!(two(Running { timer: None, ..r }), (Some(Live::Stopwatch), None));
+    }
+
+    #[test]
+    fn a_swap_lasts_until_something_more_important_happens() {
+        let r = Running { music: true, timer: Some(600.0), ..Default::default() };
+        let swap = Some((Live::Music, Live::Timer));
+        assert_eq!(stage(&r, swap), Stage { main: Some(Live::Timer), side: Some(Live::Music) });
+        // A call comes in: it takes the island, whatever was chosen before.
+        let c = Running { call: true, ..r };
+        assert_eq!(stage(&c, swap).main, Some(Live::Call));
+        // The chosen one ended.
+        assert_eq!(stage(&Running { timer: None, ..r }, swap), Stage { main: Some(Live::Music), side: None });
+        // Two countdown ranks never put the timer in both places.
+        let e = Running { timer: Some(10.0), ..r };
+        assert_eq!(stage(&e, swap), Stage { main: Some(Live::Timer), side: Some(Live::Music) });
+    }
+
+    #[test]
+    fn stale_jobs_go() {
+        let mut l = LiveInfo { job: Some(Activity::new(ActivityKind::Job, "Build".into())), ..Default::default() };
+        l.expire();
+        assert!(l.activity(Live::Job).is_some());
         if let Some(old) = Instant::now().checked_sub(JOB_STALE * 2) {
             l.job.as_mut().unwrap().updated = old;
             l.expire();

@@ -61,21 +61,27 @@ impl WindowInner {
             let cfg = self.cfg.clone();
             self.sm.set_live_width(None, &cfg);
             self.sm.set_live_tall(false, &cfg);
+            self.sm.set_bubble(false);
             return;
         }
         let old_idx = self.ticker_idx;
         let mut tall = false;
-        let playing = self.media_snap.is_playing && self.media_snap.has_track();
-        // Same priority as `draw_collapsed`.
-        let live = self.live_info.main().filter(|a| a.kind == ActivityKind::Call || !playing);
-        let w = if live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running {
+        let stage = self.stage();
+        self.sm.set_bubble(stage.side.is_some());
+        // Keep the mic badge, the bubble and the speaker avatars inside the window: the island
+        // may not grow so wide that their ears fall outside the canvas.
+        let left: f32 = if self.last_badge { 44.0 } else { 12.0 };
+        let right = if stage.side.is_some() { crate::ui::shell::BUBBLE } else { 0.0 }
+            + if self.last_slots > 0 { 18.0 + self.last_slots as f32 * crate::ui::shell::SPEAKER_SLOT } else { 12.0 };
+        let max_w = (self.cfg.expanded_width + 36.0).min(self.canvas_dip().0 - 2.0 * left.max(right)).max(252.0);
+        let w = if matches!(stage.main, Some(Live::Timer | Live::Stopwatch)) {
             Some(250.0)
-        } else if let Some(a) = live {
+        } else if let Some(a) = stage.main.and_then(|l| self.live_info.activity(l)) {
             let tw = self.d2d.measure_text(&a.label, &self.d2d.font_small);
             let dw = if a.detail.is_empty() { 44.0 } else { self.d2d.measure_text(&a.detail, &self.d2d.font_semibold) };
             // Whole steps, so a changing number does not make the island tremble.
             Some(((tw + dw + 82.0) / 12.0).ceil().mul_add(12.0, 0.0).clamp(220.0, 400.0))
-        } else if self.media_snap.is_playing && self.media_snap.has_track() {
+        } else if stage.main == Some(Live::Music) {
             // The island hugs whatever it shows: the sung lyric line, else the title, and
             // springs to the new width whenever that text changes.
             let text = if lyric_ticker_active(&self.lyrics_res, self.show_lyrics, true) {
@@ -98,17 +104,6 @@ impl WindowInner {
                 self.ticker_idx = (None, None);
                 self.media_snap.title.clone()
             };
-            // Keep the mic badge / speaker avatars inside the window: the island may not
-            // grow so wide that their ears fall outside the canvas.
-            let left: f32 = if self.last_badge { 44.0 } else { 12.0 };
-            let right = if self.last_slots > 0 {
-                18.0 + self.last_slots as f32 * crate::ui::shell::SPEAKER_SLOT
-            } else {
-                12.0
-            };
-            let max_w = (self.cfg.expanded_width + 36.0)
-                .min(self.canvas_dip().0 - 2.0 * left.max(right))
-                .max(252.0);
             crate::state::MAX_ISLAND_W
                 .store(max_w.to_bits(), std::sync::atomic::Ordering::Relaxed);
             let max_text = max_w - 2.0 * 46.0 - 10.0;
@@ -121,7 +116,8 @@ impl WindowInner {
                 .max(l2.map_or(0.0, |s| self.d2d.measure_text(&s, self.d2d.lyric_font())));
             Some((tw + 2.0 * 46.0 + 10.0).clamp(252.0, max_w))
         } else {
-            None
+            // The slots, measured when they were last drawn.
+            Some(self.hits.rest_w.ceil().min(max_w)).filter(|w| *w > self.cfg.collapsed_width)
         };
         // Room for the privacy dots.
         let dots = self.sensors.mic as u8 + self.sensors.camera as u8;

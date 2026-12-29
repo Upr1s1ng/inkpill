@@ -95,7 +95,15 @@ pub fn cpu_load(prev: (u64, u64), now: (u64, u64)) -> f32 {
 }
 
 impl StatsSampler {
-    pub fn sample(&mut self) -> SysStats {
+    /// Only processor, memory and network, for the closed island: a fraction of a full sample.
+    pub fn sample_light(&mut self, gpu: bool) {
+        if gpu {
+            self.last.gpu = self.gpu.poll();
+        }
+        self.sample_basics();
+    }
+
+    fn sample_basics(&mut self) {
         let (mut i, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
         if unsafe { GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u)) }.is_ok() {
             // Kernel time already contains idle time.
@@ -105,7 +113,6 @@ impl StatsSampler {
             }
             self.prev = Some(now);
         }
-        self.last.gpu = self.gpu.poll();
         let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
         if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() {
             self.last.ram = m.dwMemoryLoad as f32 / 100.0;
@@ -119,6 +126,11 @@ impl StatsSampler {
             }
             self.net_prev = Some((rx, tx, now));
         }
+    }
+
+    pub fn sample(&mut self) -> SysStats {
+        self.sample_basics();
+        self.last.gpu = self.gpu.poll();
         let now_t = std::time::Instant::now();
         let procs = process_times();
         if let Some(t) = self.proc_t {

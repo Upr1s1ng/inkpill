@@ -4,7 +4,7 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 use crate::os::d2d::D2dRenderer;
-use crate::ui::theme::ROSE;
+use crate::ui::theme::{rgba, AMBER, BG_TOP, ROSE, SKY};
 
 pub fn draw_icon_play(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
     d2d.fill_triangle(
@@ -168,6 +168,52 @@ pub fn draw_icon_speaker(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_
     } else {
         d2d.draw_arc_ring(cx + r * 0.18, cy, r * 0.38, -50.0, 100.0, col, 1.4);
         d2d.draw_arc_ring(cx + r * 0.18, cy, r * 0.64, -50.0, 100.0, col, 1.4);
+    }
+}
+
+/// The sky for a WMO weather code (see `weather::code_text`).
+pub fn draw_icon_weather(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, code: i64, night: bool) {
+    let cloud = |x: f32, y: f32, r: f32, col| {
+        d2d.fill_circle(x - r * 0.45, y + r * 0.12, r * 0.42, col);
+        d2d.fill_circle(x + r * 0.12, y - r * 0.18, r * 0.55, col);
+        d2d.fill_round_rect(x - r * 0.86, y - r * 0.02, r * 1.78, r * 0.58, r * 0.29, col);
+    };
+    let clear = |x: f32, y: f32, r: f32| {
+        if night {
+            d2d.fill_circle(x, y, r * 0.72, AMBER);
+            d2d.fill_circle(x + r * 0.36, y - r * 0.26, r * 0.62, BG_TOP);
+        } else {
+            draw_icon_sun(d2d, x, y, r, AMBER);
+        }
+    };
+    let white = rgba(226, 232, 250, 1.0);
+    match code {
+        0 => clear(cx, cy, r),
+        1 | 2 => {
+            clear(cx + r * 0.42, cy - r * 0.32, r * 0.72);
+            cloud(cx - r * 0.12, cy + r * 0.28, r * 0.82, white);
+        }
+        45 | 48 => {
+            for (i, w) in [0.75, 1.0, 0.6].into_iter().enumerate() {
+                let y = cy + (i as f32 - 1.0) * r * 0.55;
+                d2d.draw_line(cx - r * w, y, cx + r * w, y, white, 1.5);
+            }
+        }
+        51..=99 => {
+            cloud(cx, cy - r * 0.25, r, white);
+            let snow = matches!(code, 71..=77 | 85 | 86);
+            for i in 0..3 {
+                let (x, y) = (cx + (i as f32 - 1.0) * r * 0.5, cy + r * 0.62);
+                if snow {
+                    d2d.fill_circle(x, y + r * 0.12, 1.1, white);
+                } else if code >= 95 && i == 1 {
+                    d2d.draw_polyline(&[(x + r * 0.18, y - r * 0.1), (x - r * 0.1, y + r * 0.2), (x + r * 0.14, y + r * 0.2), (x - r * 0.12, y + r * 0.52)], AMBER, 1.4);
+                } else {
+                    d2d.draw_line(x + r * 0.08, y - r * 0.02, x - r * 0.08, y + r * 0.34, SKY, 1.4);
+                }
+            }
+        }
+        _ => cloud(cx, cy, r, white),
     }
 }
 

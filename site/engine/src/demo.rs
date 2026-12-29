@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{AppConfig, IslandStyle};
 use crate::covers;
-use crate::modules::activity::{Activity, ActivityKind, LiveInfo};
+use crate::modules::activity::{self, Activity, ActivityKind, Live, LiveInfo, Running, Stage};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::brightness::BrightnessState;
 use crate::modules::clipboard::ClipEntry;
@@ -25,7 +25,7 @@ use crate::modules::stopwatch::Stopwatch;
 use crate::modules::sysstats::SysStats;
 use crate::modules::system_events::PowerInfo;
 use crate::modules::tasks::{TaskFilter, TaskManager};
-use crate::modules::timer::{live_timer, TimerState};
+use crate::modules::timer::TimerState;
 use crate::modules::updater::UpdateState;
 use crate::modules::water::WaterTracker;
 use crate::os::d2d::{Bitmap, D2dRenderer};
@@ -150,6 +150,7 @@ pub struct Island {
     accent_t0: Instant,
     glide: Option<Glide>,
     ticker_idx: (Option<usize>, Option<usize>),
+    swap_live: Option<(Live, Live)>,
     live: LiveInfo,
     timer: TimerState,
     quick: TimerState,
@@ -234,6 +235,7 @@ impl Island {
             accent_t0: now,
             glide: None,
             ticker_idx: (None, None),
+            swap_live: None,
             live: LiveInfo { monitors: 1, ..Default::default() },
             timer: TimerState::default(),
             quick: TimerState::new_quick(),
@@ -475,18 +477,22 @@ impl Island {
         (active_line_index(l, pos), active_line_index(l, pos + LOOKAHEAD))
     }
 
+    fn stage(&self) -> Stage {
+        activity::stage(&Running::now(&self.live, &self.media, &self.timer, &self.quick, &self.stopwatch), self.swap_live)
+    }
+
     fn update_live_width(&mut self) {
         let old_idx = self.ticker_idx;
         let mut tall = false;
-        let playing = self.media.is_playing && self.media.has_track();
-        let live = self.live.main().filter(|a| a.kind == ActivityKind::Call || !playing);
-        let w = if live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running {
+        let stage = self.stage();
+        self.sm.set_bubble(stage.side.is_some());
+        let w = if matches!(stage.main, Some(Live::Timer | Live::Stopwatch)) {
             Some(250.0)
-        } else if let Some(a) = live {
+        } else if let Some(a) = stage.main.and_then(|l| self.live.activity(l)) {
             let tw = self.d2d.measure_text(&a.label, &self.d2d.font_small);
             let dw = if a.detail.is_empty() { 44.0 } else { self.d2d.measure_text(&a.detail, &self.d2d.font_semibold) };
             Some((((tw + dw + 82.0) / 12.0).ceil() * 12.0).clamp(220.0, 400.0))
-        } else if playing {
+        } else if stage.main == Some(Live::Music) {
             let text = if lyric_ticker_active(&self.lyrics, self.show_lyrics, true) {
                 self.ticker_idx = self.lyric_key();
                 let text_of = |i: Option<usize>| match i.map(|i| self.lyrics.synced[i].text.trim()) {
@@ -500,14 +506,14 @@ impl Island {
                 self.ticker_idx = (None, None);
                 self.media.title.clone()
             };
-            let max_w = self.cfg.expanded_width + 24.0;
+            let max_w = self.cfg.expanded_width + 24.0 - if stage.side.is_some() { 2.0 * shell::BUBBLE } else { 0.0 };
             crate::state::MAX_ISLAND_W.store(max_w.to_bits(), Relaxed);
             let (l1, l2) = shell::wrap_lyric(&self.d2d, &text, self.d2d.lyric_font(), max_w - 102.0);
             tall = l2.is_some();
             let m = |t: &str| self.d2d.measure_text(t, self.d2d.lyric_font());
             Some((m(&l1).max(l2.map_or(0.0, |s| m(&s))) + 102.0).clamp(252.0, max_w))
         } else {
-            None
+            Some(self.hits.rest_w).filter(|w| *w > self.cfg.collapsed_width)
         };
         let to = w.map_or(self.cfg.collapsed_width, |v| v.max(self.cfg.collapsed_width));
         let line_changed = self.ticker_idx != old_idx && self.ticker_idx.1.is_some();
@@ -693,6 +699,11 @@ impl Island {
             Collapse => {
                 self.focus(None);
                 self.close();
+            }
+            SwapActivity => {
+                let s = self.stage();
+                self.swap_live = if self.swap_live.is_some_and(|(over, _)| s.side == Some(over)) { None } else { s.main.zip(s.side) };
+                self.update_live_width();
             }
             TogglePin => self.sm.pinned_open = !self.sm.pinned_open,
             SelectTab(ExpandedTab::Settings) => self.only_in_app("Settings has its own window"),
@@ -1054,8 +1065,8 @@ impl Island {
         let cfg = self.cfg.clone();
         self.sm.set_expanded_height(want, &cfg);
         let playing = self.media.is_playing && self.media.has_track();
-        let counting = live_timer(&self.timer, &self.quick).is_some() || self.stopwatch.running;
-        self.sm.update_mascot_idle(&cfg, playing || counting || self.live.main().is_some());
+        let main = self.stage().main;
+        self.sm.update_mascot_idle(&cfg, main.is_some());
         let out = self.sm.tick(&cfg);
         self.apply_glide();
         if !self.hits.tip_on && self.hits.mouse.is_some() && self.sm.state == IslandState::Expanded && self.rested.elapsed().as_millis() > 450 {
@@ -1075,8 +1086,8 @@ impl Island {
                 ExpandedTab::Timer if self.stopwatch.running => 33,
                 _ => 250,
             },
-            _ if playing && lyric_ticker_active(&self.lyrics, self.show_lyrics, true) => 16,
-            _ if playing || self.live.main().is_some() => 50,
+            _ if main == Some(Live::Music) && lyric_ticker_active(&self.lyrics, self.show_lyrics, true) => 16,
+            _ if main.is_some() => 50,
             _ => 120,
         }
     }
@@ -1094,6 +1105,7 @@ impl Island {
         let (r, g, b) = self.accent();
         let data = ShellData {
             live: &self.live,
+            stage: self.stage(),
             anim_t: self.started.elapsed().as_secs_f32(),
             media: &self.media,
             art: self.art.as_ref(),

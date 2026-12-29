@@ -142,9 +142,28 @@ impl WindowInner {
                 let cfg = self.cfg.clone();
                 self.sm.apply_targets(&cfg);
             }
-            UiAction::ToggleMascot => {
-                self.cfg.mascot_enabled = !self.cfg.mascot_enabled;
+            UiAction::EditSlot(i) => self.live_info.slot_edit = i,
+            UiAction::SetSlot(k) => {
+                let place = self.live_info.slot_edit.min(2) as usize;
+                self.cfg.slots[place] = Slot::ALL[k as usize % Slot::ALL.len()].0;
                 self.cfg.save();
+                self.live_info.next_event = crate::modules::agenda::next_text();
+            }
+            UiAction::SwapActivity => {
+                let s = self.stage();
+                self.swap_live = if self.swap_live.is_some_and(|(over, _)| s.side == Some(over)) {
+                    None
+                } else {
+                    s.main.zip(s.side)
+                };
+            }
+            UiAction::EditAppList(i) => {
+                let (file, head) = crate::util::APP_LISTS[i as usize % 2];
+                let path = crate::config::app_data_dir().join(file);
+                if !path.exists() {
+                    let _ = std::fs::write(&path, head);
+                }
+                crate::modules::command::launch(&path.to_string_lossy());
             }
             UiAction::TogglePrivacy => self.toggle_privacy(),
             UiAction::ToggleHideFullscreen => {
@@ -264,6 +283,8 @@ impl WindowInner {
                     Flag::UiSounds if on => crate::os::sounds::peek(),
                     // Fetch this song's lyrics again, now with (or without) a translation.
                     Flag::TranslateLyrics => self.last_track_key.clear(),
+                    Flag::HideLine => self.sm.apply_targets(&self.cfg),
+                    Flag::GameBar => self.check_fullscreen(),
                     _ => {}
                 }
             }
@@ -275,7 +296,7 @@ impl WindowInner {
                     Pick::Font => self.reload_fonts(),
                     Pick::Monitor => self.relayout(),
                     Pick::Renderer => self.reload_renderer(),
-                    Pick::Opacity => {}
+                    Pick::Opacity | Pick::Motion | Pick::AutoHide => {}
                 }
             }
             UiAction::ToastOpen | UiAction::ToastMute => {
@@ -387,7 +408,7 @@ impl WindowInner {
             UiAction::StopwatchReset => self.stopwatch.reset(),
             UiAction::SettingsPage(i) => {
                 self.live_info.find.clear();
-                if i == 6 {
+                if i == 7 {
                     self.live_info.log_tail = crate::log::tail(8);
                     self.live_info.net = crate::modules::net::summary();
                 }
@@ -686,10 +707,6 @@ impl WindowInner {
             }
             UiAction::ToggleStepAside => {
                 self.cfg.step_aside = !self.cfg.step_aside;
-                self.cfg.save();
-            }
-            UiAction::ToggleFastAnimation => {
-                self.cfg.fast_animation = !self.cfg.fast_animation;
                 self.cfg.save();
             }
             UiAction::SetHotkeyMods(i) => {

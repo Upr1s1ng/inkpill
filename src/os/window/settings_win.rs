@@ -77,68 +77,23 @@ impl WindowInner {
         if self.settings_d2d.is_none() || unsafe { IsIconic(h).as_bool() } {
             return;
         }
-        let dc_state = self.discord.snapshot();
-        let sp_state = self.spotify.snapshot();
-        let up_state = self.updater.snapshot();
+        let f = self.frame();
+        let mut hits = std::mem::take(&mut self.settings_hits);
+        // The pictures belong to the island's renderer.
         let data = ShellData {
-            live: &self.live_info,
-            anim_t: self.started.elapsed().as_secs_f32(),
-            media: &self.media_snap,
             art: None,
-            shot: None,
-            lyrics: &self.lyrics_res,
-            show_lyrics: self.show_lyrics,
-            show_lists: false,
-            sp_ctl: false,
-            src_vol: None,
-            settings_page: self.settings_page,
             prev_art: None,
-            art_swap: 1.0,
-            prev_title: "",
-            prev_artist: "",
-            swap: 1.0,
-            seek_preview: None,
-            master_vol: self.master_vol,
-            master_muted: self.master_muted,
-            brightness: self.bright_state,
-            app_sessions: &[],
-            discord: &dc_state,
-            spotify: &sp_state,
-            update: &up_state,
-            search_text: "",
-            task_input: "",
-            app_input: "",
-            focused_input: None,
-            task_filter: self.task_filter,
-            tasks: &[],
-            open_tasks: 0,
-            done_tasks: 0,
-            next_task: None,
-            timer: &self.timer,
-            quick: &self.quick,
-            stopwatch: &self.stopwatch,
-            focus_mode: self.focus_mode,
-            command: None,
+            shot: None,
             accent: rgba(132, 118, 255, 1.0),
-            shortcuts: &[],
-            shelf: &[],
-            clips: &[],
-            water: &self.water.state,
-            power: None,
-            autostart: self.autostart,
             scroll: self.settings_scroll,
-            scroll2: 0,
-            drag_active: false,
-            sensors: self.sensors,
-            sys: self.stats.last,
-            sys_hist: &self.stats.hist,
-            top_proc: None,
-            bt_devices: &[],
-            task_pop: None,
+            ..self.shell_data(&f, &[])
         };
         let Some(d2d) = self.settings_d2d.as_ref() else { return };
         d2d.begin_draw();
-        draw_settings_window(d2d, &self.cfg, &data, SET_W, SET_H, &mut self.settings_hits);
+        draw_settings_window(d2d, &self.cfg, &data, SET_W, SET_H, &mut hits);
+        drop(data);
+        self.settings_hits = hits;
+        let d2d = self.settings_d2d.as_ref().unwrap();
         let over = self.settings_scroll > self.settings_hits.scroll_max;
         if over {
             self.settings_scroll = self.settings_hits.scroll_max;
