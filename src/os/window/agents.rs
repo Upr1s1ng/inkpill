@@ -3,11 +3,13 @@
 //! "pass", after which the agent asks in its own way.
 
 use super::*;
-use crate::modules::agent_pipe::{AgentFeed, Answer, Msg};
+use crate::modules::activity::Card;
+use crate::modules::agent_pipe::{AgentFeed, Answer, Door, Msg};
 use crate::modules::agent_setup as setup;
 use crate::modules::agents::{
     Agent, Ask, Event, Kind, Limits, Link, Session, Tracker, ASK_GUARD, HOLD_SECS,
 };
+use crate::modules::question::Question;
 use crate::modules::winlist;
 use std::collections::VecDeque;
 
@@ -21,6 +23,25 @@ struct Request {
     hold: Duration,
     until: Instant,
 }
+
+/// A script that waits for an answer.
+struct Asked {
+    id: u32,
+    question: Question,
+    answer: Sender<Answer>,
+    until: Instant,
+}
+
+/// Questions of scripts. Unlike the requests of agents, which go back to the agent, these wait
+/// until the island is free.
+#[derive(Default)]
+pub(super) struct Questions {
+    feed: Option<AgentFeed>,
+    waiting: VecDeque<Asked>,
+}
+
+/// More than this at once is a script gone wrong.
+const MAX_QUESTIONS: usize = 8;
 
 #[derive(Default)]
 pub(super) struct Agents {
@@ -113,17 +134,137 @@ impl WindowInner {
             self.live_info.agents.limits = Limits::default();
             self.show_agents();
         } else if self.agents.feed.is_none() {
-            self.agents.feed = Some(AgentFeed::spawn(self.hwnd, WM_AGENTS));
+            self.agents.feed = Some(AgentFeed::spawn(self.hwnd, WM_AGENTS, Door::Agents));
         }
     }
 
-    pub(super) fn on_agents(&mut self) {
-        let Some(msgs) = self.agents.feed.as_ref().map(AgentFeed::drain) else {
+    pub(super) fn start_questions(&mut self) {
+        self.questions.feed = Some(AgentFeed::spawn(self.hwnd, WM_AGENTS, Door::Scripts));
+    }
+
+    fn take_questions(&mut self) {
+        let msgs = self
+            .questions
+            .feed
+            .as_ref()
+            .map(AgentFeed::drain)
+            .unwrap_or_default();
+        for m in msgs {
+            match m {
+                Msg::Question(question, id, answer) => {
+                    let wait = Duration::from_secs(question.secs as u64);
+                    let room = self.questions.waiting.len() < MAX_QUESTIONS;
+                    if room && answer.send(Answer::Hold(wait.as_millis() as u32)).is_ok() {
+                        self.questions.waiting.push_back(Asked {
+                            id,
+                            question,
+                            answer,
+                            until: Instant::now() + wait,
+                        });
+                    }
+                }
+                Msg::Gone { id, .. } => self.questions.waiting.retain(|a| a.id != id),
+                _ => {}
+            }
+        }
+    }
+
+    /// Before the agents' card: what became of the question on screen.
+    fn check_question(&mut self) {
+        let up = self.live_info.question.as_ref().map(|c| c.id);
+        if up.is_some() && self.sm.asking() != up {
+            self.live_info.question = None;
+            // Swept away. Otherwise the island was opened or hidden, and it comes back after that.
+            if matches!(self.sm.state, IslandState::Collapsed | IslandState::Peek) {
+                self.questions.waiting.retain(|a| {
+                    let swept = Some(a.id) == up;
+                    if swept {
+                        let _ = a.answer.send(Answer::Pass);
+                    }
+                    !swept
+                });
+            }
+        }
+        let now = Instant::now();
+        self.questions.waiting.retain(|a| {
+            let left = a.until > now;
+            if !left {
+                let _ = a.answer.send(Answer::Pass);
+            }
+            left
+        });
+    }
+
+    /// Puts the first waiting question up, if nothing speaks against it.
+    fn show_question(&mut self) {
+        let up = self.live_info.question.as_ref().map(|c| c.id);
+        let more = self.questions.waiting.len().saturating_sub(1);
+        match self.questions.waiting.front() {
+            Some(a) if Some(a.id) == up => {
+                if let Some(c) = &mut self.live_info.question {
+                    c.more = more;
+                }
+            }
+            Some(a) if self.can_ask() => {
+                let rows = crate::ui::shell::question_rows(&self.d2d, &a.question.text);
+                let size = crate::ui::shell::question_size(rows.len());
+                let (id, title) = (a.id, a.question.text.clone());
+                let sub = a.question.buttons.join(", ");
+                self.live_info.question = Some(Card {
+                    id,
+                    rows,
+                    buttons: a.question.buttons.clone(),
+                    shown: Instant::now(),
+                    more,
+                });
+                let cfg = self.cfg.clone();
+                self.sm.show_ask(id, title, sub, size, &cfg);
+            }
+            _ => {
+                self.live_info.question = None;
+                if self.sm.asking().is_some() {
+                    let cfg = self.cfg.clone();
+                    self.sm.dismiss_peek(&cfg);
+                }
+            }
+        }
+    }
+
+    pub(super) fn answer_question(&mut self, id: u32, button: u8) {
+        let Some(card) = self
+            .live_info
+            .question
+            .as_ref()
+            .filter(|c| c.id == id && self.sm.asking() == Some(id))
+        else {
             return;
         };
+        if self
+            .agents
+            .pressed
+            .is_none_or(|t| t < card.shown + ASK_GUARD)
+        {
+            return;
+        }
+        if let Some(a) = self.questions.waiting.pop_front_if(|a| a.id == id) {
+            let _ = a.answer.send(Answer::Pick(button));
+        }
+        self.live_info.question = None;
+        self.show_agents();
+    }
+
+    pub(super) fn on_agents(&mut self) {
+        self.take_questions();
+        let msgs = self
+            .agents
+            .feed
+            .as_ref()
+            .map(AgentFeed::drain)
+            .unwrap_or_default();
         let now = Instant::now();
         for m in msgs {
             match m {
+                Msg::Question(..) => {}
                 Msg::Limits(l) => self.agents.limits = l,
                 Msg::Event(e) => {
                     let asking =
@@ -202,6 +343,7 @@ impl WindowInner {
     /// Brings the card in line with the requests: the first one shows, expired ones go, and if
     /// the card was put away all of them go back to their agents.
     fn sync_card(&mut self) {
+        self.check_question();
         let now = Instant::now();
         let up = self.live_info.agents.ask.as_ref().map(|a| a.id);
         if up.is_some() && self.sm.asking() != up {
@@ -226,9 +368,7 @@ impl WindowInner {
         match self.agents.asks.front() {
             None => {
                 self.live_info.agents.ask = None;
-                if self.sm.asking().is_some() {
-                    self.sm.dismiss_peek(&cfg);
-                }
+                self.show_question();
             }
             Some(r) if Some(r.id) == up => {
                 if let Some(a) = &mut self.live_info.agents.ask {
@@ -236,6 +376,8 @@ impl WindowInner {
                 }
             }
             Some(r) => {
+                // It comes back after the agents.
+                self.live_info.question = None;
                 let (e, id) = (&r.event, r.id);
                 let rows = crate::ui::shell::ask_rows(&self.d2d, &e.text);
                 let size = crate::ui::shell::ask_size(rows.len());
@@ -274,10 +416,22 @@ impl WindowInner {
 
     /// Every 100 ms, while a request waits.
     pub(super) fn agents_fast(&mut self) {
-        if !self.agents.asks.is_empty() {
-            let before = self.live_info.agents.ask.as_ref().map(|a| a.id);
+        let up = |l: &LiveInfo| {
+            (
+                l.agents.ask.as_ref().map(|a| a.id),
+                l.question.as_ref().map(|c| c.id),
+            )
+        };
+        if !self.agents.asks.is_empty() || !self.questions.waiting.is_empty() {
+            let before = up(&self.live_info);
             self.sync_card();
-            if before != self.live_info.agents.ask.as_ref().map(|a| a.id) {
+            // The buttons light up once they can be pressed.
+            let woke = self
+                .live_info
+                .question
+                .as_ref()
+                .is_some_and(|c| (400..600).contains(&c.shown.elapsed().as_millis()));
+            if woke || before != up(&self.live_info) {
                 self.show_agents();
             }
         }

@@ -1,6 +1,7 @@
 //! The two-way pipe between the island and the hooks that agents run (`agent_hook`). Unlike
 //! `live`, which only listens, this one answers, so only programs of the same Windows user can
 //! open it, none from other computers, and it exists only while an agent is connected in Settings.
+//! Questions of scripts (`question`) come in through a second one that is always there.
 //!
 //! A hook writes one line and is done. For a permission request it stays:
 //!
@@ -8,7 +9,7 @@
 //! hook    {"kind":"ask", ...}
 //! island  hold 8000            the card is on screen (or "pass": it isn't)
 //! hook    y                    read that in time
-//! island  allow | deny | pass
+//! island  allow | deny | pass | pick 1
 //! ```
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst};
@@ -41,6 +42,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use super::agents::{Event, Kind, Limits};
+use super::question::Question;
 
 /// A request may be 48 KB long before its quotes are escaped.
 const MAX_LINE: usize = 512 * 1024;
@@ -55,12 +57,15 @@ pub enum Answer {
     Pass,
     Allow,
     Deny,
+    /// The button of a script's question.
+    Pick(u8),
 }
 
 pub enum Msg {
     Event(Event),
     /// A permission request: its number, and where the answer goes.
     Ask(Event, u32, Sender<Answer>),
+    Question(Question, u32, Sender<Answer>),
     /// The hook of request `id` is gone: answered in the agent, or (`!heard`) it gave up before
     /// it knew about the card.
     Gone {
@@ -105,24 +110,37 @@ pub fn account(pid: Option<u32>) -> Option<String> {
     }
 }
 
+/// Who a pipe is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Door {
+    Agents,
+    Scripts,
+}
+
 /// Each Windows user has their own; off-screen test copies too.
-pub fn pipe_name(account: &str) -> String {
+pub fn pipe_name(account: &str, door: Door) -> String {
+    let door = match door {
+        Door::Agents => "agents",
+        Door::Scripts => "ask",
+    };
     let test = if std::env::var_os("INKPILL_OFFSCREEN").is_some() {
         "-test"
     } else {
         ""
     };
-    format!(r"\\.\pipe\inkpill-agents{test}-{account}")
+    format!(r"\\.\pipe\inkpill-{door}{test}-{account}")
 }
 
 pub struct AgentFeed {
     rx: Receiver<Msg>,
     stop: Arc<AtomicBool>,
+    door: Door,
 }
 
 /// What each connection needs.
 #[derive(Clone)]
 struct Desk {
+    door: Door,
     tx: Sender<Msg>,
     hwnd: isize,
     msg: u32,
@@ -218,8 +236,13 @@ impl Pipe {
             Answer::Pass => "pass\n".into(),
             Answer::Allow => "allow\n".into(),
             Answer::Deny => "deny\n".into(),
+            Answer::Pick(i) => format!("pick {i}\n"),
         };
         unsafe { WriteFile(self.0, Some(s.as_bytes()), None, None).is_ok() }
+    }
+
+    fn skip(&self) -> bool {
+        unsafe { ReadFile(self.0, Some(&mut [0u8; 64]), Some(&mut 0), None) }.is_ok()
     }
 
     /// Bytes waiting to be read; `None` once the other side is gone.
@@ -233,20 +256,28 @@ impl Pipe {
 fn serve(pipe: Pipe, desk: &Desk) {
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let Some(line) = pipe.line() else { return };
-    if let Some(l) = Limits::from_line(&line) {
-        desk.post(Msg::Limits(l));
-        return;
-    }
-    let Some(e) = Event::from_line(&line) else {
-        return;
-    };
-    if e.kind != Kind::Ask || e.there {
-        desk.post(Msg::Event(e));
-        return;
-    }
     let id = NEXT.fetch_add(1, SeqCst);
     let (tx, rx) = mpsc::channel();
-    if !desk.post(Msg::Ask(e, id, tx)) {
+    let msg = if desk.door == Door::Scripts {
+        let Some(q) = Question::from_line(&line) else {
+            return;
+        };
+        Msg::Question(q, id, tx)
+    } else {
+        if let Some(l) = Limits::from_line(&line) {
+            desk.post(Msg::Limits(l));
+            return;
+        }
+        let Some(e) = Event::from_line(&line) else {
+            return;
+        };
+        if e.kind != Kind::Ask || e.there {
+            desk.post(Msg::Event(e));
+            return;
+        }
+        Msg::Ask(e, id, tx)
+    };
+    if !desk.post(msg) {
         return;
     }
     let mut heard = false;
@@ -267,7 +298,9 @@ fn serve(pipe: Pipe, desk: &Desk) {
                 return;
             }
             Err(RecvTimeoutError::Timeout) => match pipe.waiting() {
-                Some(n) => heard |= n > 0,
+                Some(0) => {}
+                // Taken out, because what is left unread hides that the other side is gone.
+                Some(_) => heard |= pipe.skip(),
                 None => break,
             },
             Err(RecvTimeoutError::Disconnected) => return,
@@ -277,10 +310,11 @@ fn serve(pipe: Pipe, desk: &Desk) {
 }
 
 impl AgentFeed {
-    pub fn spawn(hwnd: HWND, msg: u32) -> Self {
+    pub fn spawn(hwnd: HWND, msg: u32, door: Door) -> Self {
         let (tx, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let desk = Desk {
+            door,
             tx,
             hwnd: hwnd.0 as isize,
             msg,
@@ -291,12 +325,12 @@ impl AgentFeed {
             .stack_size(128 * 1024)
             .spawn(move || {
                 let Some(account) = account(None) else { return };
-                let name = pipe_name(&account);
+                let name = pipe_name(&account, door);
                 let busy = Arc::new(AtomicUsize::new(0));
                 while !off.load(SeqCst) {
                     let Some(mut pipe) = Pipe::open(&name, &account, true) else {
                         // Somebody holds the name. Try again, for as long as we are wanted.
-                        crate::log::warn("agents: the pipe is taken");
+                        crate::log::warn(&format!("{name} is taken"));
                         std::thread::sleep(Duration::from_secs(10));
                         continue;
                     };
@@ -325,7 +359,7 @@ impl AgentFeed {
                     }
                 }
             });
-        Self { rx, stop }
+        Self { rx, stop, door }
     }
 
     pub fn drain(&self) -> Vec<Msg> {
@@ -341,7 +375,7 @@ impl Drop for AgentFeed {
             let _ = std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
-                .open(pipe_name(&a));
+                .open(pipe_name(&a, self.door));
         }
     }
 }

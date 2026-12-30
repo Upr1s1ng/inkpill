@@ -110,7 +110,7 @@ pub(super) fn draw_collapsed(
             ring(d2d, x + 22.0, cy, 7.5, once_a_minute(el), AMBER, 2.2);
             draw_counter(d2d, "Stopwatch", &format_clock(el), AMBER, x, y, w, h);
         }
-        Some(Live::Music) => draw_music(d2d, cfg, data, x, y, w, h),
+        Some(Live::Music) => draw_music(d2d, cfg, data, x, y, w, h, hits),
         Some(Live::Agent) => {
             if let Some(s) = &data.live.agents.summary {
                 draw_agent_live(d2d, s, x, y, w, h);
@@ -186,6 +186,7 @@ fn draw_counter(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_music(
     d2d: &D2dRenderer,
     cfg: &AppConfig,
@@ -194,6 +195,7 @@ fn draw_music(
     y: f32,
     w: f32,
     h: f32,
+    hits: &mut UiHitMap,
 ) {
     let cy = y + h * 0.5;
     let art = Rect::new(x + 10.0, cy - 11.0, 22.0, 22.0);
@@ -209,12 +211,14 @@ fn draw_music(
     // Same gutter on both sides so the text is centred on the island.
     const GUTTER: f32 = 46.0;
     let tw = w - 2.0 * GUTTER;
-    if !draw_lyric_ticker(d2d, data, x + GUTTER, y, tw, h, {
-        let m =
-            f32::from_bits(crate::state::MAX_ISLAND_W.load(std::sync::atomic::Ordering::Relaxed));
-        let full = cfg.expanded_width + 36.0;
-        (if m >= 252.0 { m.min(full) } else { full }) - 2.0 * GUTTER - 10.0
-    }) {
+    let m = f32::from_bits(crate::state::MAX_ISLAND_W.load(std::sync::atomic::Ordering::Relaxed));
+    let full = cfg.expanded_width + 36.0;
+    let max_w = (if m >= 252.0 { m.min(full) } else { full }) - 2.0 * GUTTER - 10.0;
+    if data.still.is_some() {
+        hits.moving = Some(Moving { text: Rect::new(x + GUTTER, y, tw, h), max_w, bars: (x + w - 38.0, cy) });
+        return;
+    }
+    if !draw_lyric_ticker(d2d, data, x + GUTTER, y, tw, h, max_w) {
         draw_swap_text(
             d2d,
             data,
@@ -229,14 +233,15 @@ fn draw_music(
             1,
         );
     }
+    let (n, bar_w, gap, max_h) = BARS;
     draw_spectrum(
         d2d,
         x + w - 38.0,
         cy,
-        5,
-        2.8,
-        2.2,
-        14.0,
+        n,
+        bar_w,
+        gap,
+        max_h,
         data.anim_t,
         true,
         data.accent(),

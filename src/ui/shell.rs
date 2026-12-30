@@ -31,6 +31,8 @@ mod agent_card;
 mod alerts;
 mod big_lyrics;
 mod collapsed;
+mod question_card;
+mod setup;
 mod ticker;
 mod home;
 mod music;
@@ -48,7 +50,7 @@ use alerts::*;
 pub use big_lyrics::draw_big_lyrics;
 pub use collapsed::{draw_game_bar, lyric_ticker_active, slots_width, talkers, BUBBLE};
 use collapsed::*;
-pub use ticker::{fit_text, wrap_lyric};
+pub use ticker::{draw_line_alone, fit_text, slide_at, sung_rows, wrap_lyric, SungRow, SLIDE, UNSUNG};
 use ticker::*;
 use home::*;
 pub use music::drop_pictures;
@@ -60,9 +62,10 @@ use shelf::*;
 use controls::*;
 use discord::*;
 pub use home::FIND_ROW;
+pub use question_card::{question_rows, question_size};
 pub use settings::{draw_settings_window, settings_index, SETTINGS_H, SETTINGS_PAGE_COUNT, SETTINGS_W};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Rect {
     pub x: f32,
     pub y: f32,
@@ -210,7 +213,8 @@ pub enum UiAction {
     ToggleStepAside,
     SetStatusRing(u8),
     SetAccentTheme(u8),
-    SetQuietWindow(u8),
+    /// Go to a step of the setup (1-3); 0 ends it.
+    Setup(u8),
     SetSpeakerMode(u8),
     SetSpeakerMax(u8),
     SetHotkeyMods(u8),
@@ -263,6 +267,8 @@ pub enum UiAction {
     OpenChangelog,
     /// Allow (true) or deny the permission request with this number.
     AgentAnswer(u32, bool),
+    /// A button of a script's question.
+    AnswerQuestion(u32, u8),
     /// Brings the agent's own window forward.
     AgentOpen,
     /// Shows what connecting an agent (or, with true, its limits) would write.
@@ -310,6 +316,8 @@ pub enum Knob {
     FocusMins,
     BreakMins,
     LyricOffset,
+    QuietFrom,
+    QuietTo,
 }
 
 /// Slider ids: 0 = seek, 1 = master volume, 2 = brightness, 3 = app volume (id = pid).
@@ -323,6 +331,15 @@ pub const SLIDER_SRC: u8 = 4;
 pub const SLIDER_DC_USER: u8 = 5;
 pub const SLIDER_DC_IN: u8 = 6;
 pub const SLIDER_DC_OUT: u8 = 7;
+
+/// The parts of the closed island that move while music plays: its text and the bars.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Moving {
+    pub text: Rect,
+    pub max_w: f32,
+    /// Left edge of the first bar and the middle of all.
+    pub bars: (f32, f32),
+}
 
 #[derive(Default)]
 pub struct UiHitMap {
@@ -347,6 +364,8 @@ pub struct UiHitMap {
     pub nav: Option<usize>,
     /// Width the slots of the closed island asked for when they were last drawn.
     pub rest_w: f32,
+    /// Where the closed island's music has its moving parts, when it was drawn without them.
+    pub moving: Option<Moving>,
 }
 
 impl UiHitMap {
@@ -359,6 +378,7 @@ impl UiHitMap {
         self.scroll_max = 0;
         self.scroll_area2 = None;
         self.scroll_max2 = 0;
+        self.moving = None;
     }
 
     pub fn push(&mut self, rect: Rect, action: UiAction) {
@@ -495,6 +515,9 @@ pub struct ShellData<'a> {
     pub stage: Stage,
     /// Monotonic seconds, drives ambient animation (EQ bars, pulses).
     pub anim_t: f32,
+    /// Strength of the glow (0..1) for a picture of the closed island without its text and bars,
+    /// which are then put on top without drawing all of it again.
+    pub still: Option<f32>,
     pub media: &'a MediaSnapshot,
     pub art: Option<&'a Bitmap>,
     /// Thumbnail of the last image copied to the clipboard.
@@ -622,6 +645,45 @@ pub fn expanded_height_for(
     }
 }
 
+/// Header, gap and margins of the open island, around the tab itself.
+const AROUND: f32 = 10.0 + 34.0 + 12.0 + 14.0;
+
+/// What the tabs with lists have to show right now.
+pub struct Lists<'a> {
+    pub live: &'a LiveInfo,
+    pub tasks: usize,
+    pub files: usize,
+    pub clips: usize,
+    pub apps: usize,
+    pub bluetooth: usize,
+}
+
+/// Height of the open island on a tab that is as tall as its list; `None` for the others.
+pub fn list_height(cfg: &AppConfig, tab: ExpandedTab, l: &Lists<'_>) -> Option<f32> {
+    let rows = |n: usize, least: usize, most: usize| n.clamp(least, most) as f32;
+    let body = match tab {
+        ExpandedTab::Tasks => 80.0 + 34.0 * rows(l.tasks, 2, 8),
+        // A file's actions and the code for the phone need the room.
+        ExpandedTab::Shelf if l.live.phone.is_some() || l.live.shelf_menu.is_some() => return Some(cfg.expanded_height),
+        ExpandedTab::Shelf => {
+            let note = if l.live.shelf_note.is_empty() { 0.0 } else { 32.0 };
+            46.0 + 32.0 * rows(l.files.max(l.clips), 4, 8) + note
+        }
+        ExpandedTab::HUD => {
+            let q = &l.live.quick;
+            let list = match q.view {
+                SoundView::Awake => 108.0,
+                SoundView::Apps => 58.0 + 32.0 * rows(l.apps, 2, 5),
+                SoundView::Output => 58.0 + 32.0 * rows(q.outputs.len(), 2, 5),
+                SoundView::Mic => 58.0 + 32.0 * rows(q.mics.len(), 2, 5),
+            };
+            102.0 + if l.bluetooth > 0 { 46.0 } else { 0.0 } + list
+        }
+        _ => return None,
+    };
+    Some(AROUND + body)
+}
+
 /// Height of the Home card area (below search row) that fits exactly what is switched on.
 fn home_body_h(cfg: &AppConfig) -> f32 {
     let show = |i: usize| cfg.home_hidden & (1 << i) == 0;
@@ -684,7 +746,7 @@ fn draw_swap_text(
 // ============================================================================
 
 /// Lighter version of a colour (towards white).
-fn lighten(c: D2D1_COLOR_F, amt: f32) -> D2D1_COLOR_F {
+pub fn lighten(c: D2D1_COLOR_F, amt: f32) -> D2D1_COLOR_F {
     mix(c, rgba(255, 255, 255, c.a), amt)
 }
 
@@ -1135,6 +1197,31 @@ fn badge(d2d: &D2dRenderer, r: Rect, col: D2D1_COLOR_F) {
 }
 
 /// Spectrum-style bars: rounded, gradient, with a soft glow underneath.
+/// Weakest glow behind the music on the closed island; the strongest is 1.
+pub const BREATH_LOW: f32 = 0.6;
+
+/// How strong that glow is right now.
+pub fn breath(t: f32) -> f32 {
+    0.8 + 0.2 * (t * 1.5).sin()
+}
+
+pub fn bar_height(i: usize, n: usize, max_h: f32, t: f32, playing: bool) -> f32 {
+    let fi = i as f32;
+    if !playing {
+        max_h * 0.16
+    } else if let Some(v) = crate::modules::spectrum::level(i, n) {
+        (0.12 + 0.88 * v) * max_h
+    } else {
+        let a = (t * 6.1 + fi * 1.9).sin() * 0.5 + 0.5;
+        let b = (t * 3.7 + fi * 2.3).sin() * 0.5 + 0.5;
+        let c = (t * 9.3 + fi * 0.7).sin() * 0.5 + 0.5;
+        (0.2 + 0.8 * (a * 0.45 + b * 0.35 + c * 0.2)) * max_h
+    }
+}
+
+/// The bars of the closed island: how many, their width, the gap, and how tall they get.
+pub const BARS: (usize, f32, f32, f32) = (5, 2.8, 2.2, 14.0);
+
 fn draw_spectrum(
     d2d: &D2dRenderer,
     x: f32,
@@ -1149,16 +1236,7 @@ fn draw_spectrum(
 ) {
     for i in 0..n {
         let fi = i as f32;
-        let h = if !playing {
-            max_h * 0.16
-        } else if let Some(v) = crate::modules::spectrum::level(i, n) {
-            (0.12 + 0.88 * v) * max_h
-        } else {
-            let a = (t * 6.1 + fi * 1.9).sin() * 0.5 + 0.5;
-            let b = (t * 3.7 + fi * 2.3).sin() * 0.5 + 0.5;
-            let c = (t * 9.3 + fi * 0.7).sin() * 0.5 + 0.5;
-            (0.2 + 0.8 * (a * 0.45 + b * 0.35 + c * 0.2)) * max_h
-        };
+        let h = bar_height(i, n, max_h, t, playing);
         let bx = x + fi * (bw + gap);
         d2d.fill_round_rect_v(bx, cy - h * 0.5, bw, h, bw * 0.5, lighten(col, 0.35), col);
     }
@@ -1419,7 +1497,7 @@ pub fn draw_shell(
             } else if live_music && cfg.on(Flag::Glow) {
                 // Breathes slowly unless Windows animations are off.
                 let still = crate::state::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed);
-                let breath = if still { 1.0 } else { 0.8 + 0.2 * (data.anim_t * 1.5).sin() };
+                let breath = data.still.unwrap_or_else(|| if still { 1.0 } else { breath(data.anim_t) });
                 d2d.glow_in_edge(
                     outline,
                     (x + 26.0, y + h * 0.5, w * 0.55, h * 1.6),
@@ -1749,9 +1827,14 @@ fn draw_peek(
     };
     let cy = y + h * 0.5;
 
-    if let PeekKind::Ask(_) = p.kind {
-        if let Some(a) = &data.live.agents.ask {
-            draw_ask(d2d, a, Rect::new(x, y, w, sm.height.target), hits);
+    if let PeekKind::Ask(id) = p.kind {
+        let r = Rect::new(x, y, w, sm.height.target);
+        if let Some(a) = data.live.agents.ask.as_ref().filter(|a| a.id == id) {
+            draw_ask(d2d, a, r, hits);
+        } else if let Some(q) = data.live.question.as_ref().filter(|q| q.id == id) {
+            // A click beside the buttons does nothing.
+            hits.clear();
+            question_card::draw_question(d2d, q, r, hits);
         }
         return;
     }
@@ -2165,7 +2248,7 @@ fn draw_expanded(
         let icx = r.cx() + (r.x + 19.0 - r.cx()) * wgt;
         let icy = r.cy();
         match tab {
-            ExpandedTab::Today => draw_icon_today(d2d, icx, icy, 7.0, col),
+            ExpandedTab::Today => draw_icon_home(d2d, icx, icy, 7.0, col),
             ExpandedTab::Media => draw_icon_music(d2d, icx, icy, 7.0, col),
             ExpandedTab::Water => draw_icon_water(d2d, icx, icy, 7.0, col),
             ExpandedTab::Timer => draw_icon_timer_dial(d2d, icx, icy, 7.0, col),

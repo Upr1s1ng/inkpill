@@ -17,7 +17,41 @@ const SET_H: f32 = crate::ui::shell::SETTINGS_H;
 const TIMER_SETTINGS: usize = 77;
 
 impl WindowInner {
+    /// Step 1-3 of the setup, or its end with 0.
+    pub(super) fn go_to_setup(&mut self, step: u8) {
+        if step > 0 {
+            self.live_info.setup = step.min(3);
+            self.live_info.find.clear();
+            self.settings_scroll = 0;
+            self.settings_hits.nav = None;
+        } else if let Some(h) = self.settings_hwnd {
+            // Not right here: closing it needs what is borrowed for this click.
+            let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
+    /// The first run. The window comes up without taking the keyboard from anybody.
+    pub(super) fn open_setup(&mut self) {
+        self.live_info.setup = 1;
+        self.show_settings_window(false);
+    }
+
+    fn setup_ended(&mut self) {
+        if std::mem::take(&mut self.live_info.setup) == 0 {
+            return;
+        }
+        let keys = crate::hotkeys::combo(&self.cfg, crate::hotkeys::SEARCH).text();
+        let how = if self.cfg.open_click { "Click the island to open it" } else { "Rest the pointer on the island to open it" };
+        let cfg = self.cfg.clone();
+        self.sm.show_peek(PeekKind::Info, "All set", format!("{}\n{}: {keys}", crate::i18n::tr(how), crate::i18n::tr("Search")), &cfg);
+        self.tick();
+    }
+
     pub(super) fn open_settings_window(&mut self) {
+        self.show_settings_window(true);
+    }
+
+    fn show_settings_window(&mut self, activate: bool) {
         unsafe {
             if let Some(h) = self.settings_hwnd {
                 if IsWindow(Some(h)).as_bool() {
@@ -66,8 +100,10 @@ impl WindowInner {
             // Another app may have taken or freed a shortcut since the start.
             self.bind_hotkeys();
             SetTimer(Some(h), TIMER_SETTINGS, 400, None);
-            let _ = ShowWindow(h, if offscreen() { SW_SHOWNOACTIVATE } else { SW_SHOW });
-            take_foreground(h);
+            let _ = ShowWindow(h, if offscreen() || !activate { SW_SHOWNOACTIVATE } else { SW_SHOW });
+            if activate {
+                take_foreground(h);
+            }
             self.paint_settings();
         }
     }
@@ -176,7 +212,7 @@ impl WindowInner {
     }
 
     fn settings_resize(&mut self) {
-        let (Some(h), Some(d)) = (self.settings_hwnd, self.settings_d2d.as_ref()) else { return };
+        let (Some(h), Some(d)) = (self.settings_hwnd, self.settings_d2d.as_mut()) else { return };
         unsafe {
             let mut rc = RECT::default();
             if GetClientRect(h, &mut rc).is_ok() && rc.right > 0 && rc.bottom > 0 {
@@ -279,6 +315,7 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                     w.settings_key(wparam.0 as u16);
                     return LRESULT(0);
                 }
+                WM_CHAR if w.live_info.setup > 0 => return LRESULT(0),
                 WM_CHAR => {
                     let find = &mut w.live_info.find;
                     match char::from_u32(wparam.0 as u32) {
@@ -301,6 +338,7 @@ unsafe extern "system" fn settings_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                     w.stop_recording();
                     w.settings_hwnd = None;
                     w.settings_d2d = None;
+                    w.setup_ended();
                     return LRESULT(0);
                 }
                 _ => {}

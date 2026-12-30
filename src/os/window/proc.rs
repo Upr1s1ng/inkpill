@@ -71,8 +71,9 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
     };
 
     if msg == TASKBAR_CREATED.load(Ordering::Relaxed) && msg != 0 {
-        // Explorer restarted: the tray icon is gone, add it back.
+        // Explorer restarted: the tray icon is gone, add it back. The taskbar may sit elsewhere.
         w.add_tray_icon();
+        w.on_display_change();
         return LRESULT(0);
     }
 
@@ -679,9 +680,9 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             LRESULT(1)
         }
         WM_POWERBROADCAST => {
-            // Resume from sleep: re-check fullscreen state and redraw.
+            // Resume from sleep: a screen may have been unplugged meanwhile without a word.
             w.check_fullscreen();
-            w.paint();
+            w.on_display_change();
             LRESULT(1)
         }
         WM_PAINT => {

@@ -26,6 +26,7 @@ pub mod media;
 pub mod activity;
 pub mod notifications;
 pub mod otp;
+pub mod question;
 pub mod quick;
 pub mod phone;
 pub mod privacy;

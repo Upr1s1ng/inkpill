@@ -265,6 +265,35 @@ struct WorkerState {
     next_art_id: u64,
 }
 
+/// Off-screen measurements need the same song every time: `INKPILL_SONG=1` plays one that makes no
+/// sound, in place of the user's own. The real players are still read, as they would be.
+fn test_song() -> Option<MediaSnapshot> {
+    use std::sync::OnceLock;
+    static SONG: OnceLock<Option<(Instant, Arc<ArtImage>)>> = OnceLock::new();
+    const LEN: f64 = 600.0;
+    let (t0, art) = SONG
+        .get_or_init(|| {
+            std::env::var_os("INKPILL_OFFSCREEN").and(std::env::var_os("INKPILL_SONG"))?;
+            let px = |i: u32| [90 + (i % 96) as u8, 60, 220 - (i / 96) as u8, 255];
+            let bgra = (0..96 * 96).flat_map(px).collect();
+            Some((Instant::now(), Arc::new(ArtImage { w: 96, h: 96, bgra, accent: (214, 96, 140), id: u64::MAX })))
+        })
+        .as_ref()?;
+    Some(MediaSnapshot {
+        has_session: true,
+        source_app_id: "test".into(),
+        source_name: "Player".into(),
+        session_count: 1,
+        title: "Paper Boats".into(),
+        artist: "Nobody".into(),
+        is_playing: true,
+        position_secs: t0.elapsed().as_secs_f64() % LEN,
+        duration_secs: LEN,
+        art: Some(art.clone()),
+        ..Default::default()
+    })
+}
+
 fn worker_main(cmd_rx: Receiver<MediaCmd>, snap_tx: Sender<MediaSnapshot>, hwnd_raw: isize, msg: u32) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -312,6 +341,7 @@ fn worker_main(cmd_rx: Receiver<MediaCmd>, snap_tx: Sender<MediaSnapshot>, hwnd_
             Err(RecvTimeoutError::Disconnected) => break,
         }
         let snap = st.read_snapshot();
+        let snap = test_song().unwrap_or(snap);
         let changed = match &last_sent {
             None => true,
             Some(prev) => {

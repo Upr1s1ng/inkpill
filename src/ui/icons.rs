@@ -107,7 +107,7 @@ pub fn draw_icon_headphones(
     col: D2D1_COLOR_F,
     deafened: bool,
 ) {
-    d2d.draw_arc_ring(cx, cy + r * 0.05, r * 0.65, 190.0, 160.0, col, 1.6);
+    d2d.draw_arc_ring(cx, cy + r * 0.05, r * 0.65, 190.0, 160.0, col, LINE);
     d2d.fill_round_rect(cx - r * 0.78, cy - r * 0.02, r * 0.32, r * 0.64, 2.0, col);
     d2d.fill_round_rect(cx + r * 0.46, cy - r * 0.02, r * 0.32, r * 0.64, 2.0, col);
     if deafened {
@@ -407,15 +407,27 @@ pub fn draw_icon_widgets(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_
     d2d.fill_round_rect(cx + gap * 0.5, cy + gap * 0.5, sz, sz, 1.8, col);
 }
 
+/// The tab icons share one grid, 16 units wide with `r` = 8 of them to each side, and this line.
+const LINE: f32 = 1.5;
+
+fn grid(cx: f32, cy: f32, r: f32) -> impl Fn(f32, f32) -> (f32, f32) {
+    move |x, y| (cx + (x - 8.0) * r / 8.0, cy + (y - 8.0) * r / 8.0)
+}
+
+/// A house: roof, walls and door.
+pub fn draw_icon_home(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
+    let g = grid(cx, cy, r);
+    d2d.draw_polyline(&[g(1.2, 7.9), g(8.0, 1.8), g(14.8, 7.9)], col, LINE);
+    d2d.draw_polyline(&[g(3.2, 6.6), g(3.2, 14.2), g(12.8, 14.2), g(12.8, 6.6)], col, LINE);
+    d2d.draw_line(cx, g(0.0, 14.2).1, cx, g(0.0, 10.4).1, col, LINE);
+}
+
 pub fn draw_icon_music(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
-    let n1x = cx - r * 0.35;
-    let n2x = cx + r * 0.35;
-    let ny = cy + r * 0.35;
-    d2d.fill_circle(n1x, ny, r * 0.28, col);
-    d2d.fill_circle(n2x, ny, r * 0.28, col);
-    d2d.draw_line(n1x + r * 0.22, ny, n1x + r * 0.22, cy - r * 0.55, col, 1.6);
-    d2d.draw_line(n2x + r * 0.22, ny, n2x + r * 0.22, cy - r * 0.55, col, 1.6);
-    d2d.draw_line(n1x + r * 0.22, cy - r * 0.55, n2x + r * 0.22, cy - r * 0.55, col, 2.2);
+    let g = grid(cx, cy, r);
+    for (x, y) in [g(4.2, 12.2), g(11.6, 11.0)] {
+        d2d.fill_circle(x, y, r * 0.27, col);
+    }
+    d2d.draw_polyline(&[g(5.6, 12.2), g(5.6, 3.6), g(13.0, 2.2), g(13.0, 11.0)], col, LINE);
 }
 
 pub fn draw_icon_today(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
@@ -428,30 +440,29 @@ pub fn draw_icon_today(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_CO
 }
 
 pub fn draw_icon_timer_dial(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
-    d2d.draw_circle(cx, cy + r * 0.1, r * 0.62, col, 1.5);
-    d2d.draw_line(cx, cy - r * 0.55, cx, cy - r * 0.75, col, 1.6);
-    d2d.draw_line(cx, cy + r * 0.1, cx, cy - r * 0.25, col, 1.6);
-    d2d.draw_line(cx, cy + r * 0.1, cx + r * 0.3, cy + r * 0.1, col, 1.6);
+    let g = grid(cx, cy, r);
+    let c = g(8.0, 9.0);
+    d2d.draw_circle(c.0, c.1, r * 0.7, col, LINE);
+    d2d.draw_polyline(&[g(8.0, 6.0), c, g(10.2, 10.2)], col, LINE);
+    d2d.draw_polyline(&[g(6.4, 1.2), g(9.6, 1.2)], col, LINE);
 }
 
+/// A ticked box.
 pub fn draw_icon_tasks_list(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
-    let x0 = cx - r * 0.65;
-    let w = r * 1.3;
-    for i in 0..3 {
-        let y = cy - r * 0.45 + (i as f32) * r * 0.45;
-        d2d.fill_circle(x0 + 2.0, y + 2.0, 1.8, col);
-        d2d.draw_line(x0 + 7.0, y + 2.0, x0 + w, y + 2.0, col, 1.4);
-    }
+    let g = grid(cx, cy, r);
+    let (x, y) = g(2.0, 2.0);
+    d2d.draw_round_rect(x, y, r * 1.5, r * 1.5, r * 0.42, col, LINE);
+    d2d.draw_polyline(&[g(5.0, 8.3), g(7.2, 10.5), g(11.1, 5.9)], col, LINE);
 }
 
+/// A folder.
 pub fn draw_icon_shelf_folder(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
-    let w = r * 1.35;
-    let h = r * 0.95;
-    let x = cx - w * 0.5;
-    let y = cy - h * 0.45;
-    d2d.draw_round_rect(x, y, w, h, 2.5, col, 1.4);
-    d2d.draw_line(x, y + h * 0.35, x + w * 0.35, y + h * 0.35, col, 1.2);
-    d2d.draw_line(x + w * 0.35, y + h * 0.35, x + w * 0.48, y, col, 1.2);
+    let g = grid(cx, cy, r);
+    d2d.draw_polyline(
+        &[g(1.6, 6.6), g(14.4, 6.6), g(14.4, 13.4), g(1.6, 13.4), g(1.6, 2.8), g(6.2, 2.8), g(8.0, 4.9), g(14.4, 4.9), g(14.4, 6.6)],
+        col,
+        LINE,
+    );
 }
 
 /// Arrow into a tray.
@@ -468,21 +479,16 @@ pub fn draw_icon_download(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1
 }
 
 pub fn draw_icon_sliders_hud(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
-    let left = cx - r * 0.55;
-    let mid = cx;
-    let right = cx + r * 0.55;
-    let top = cy - r * 0.65;
-    let bot = cy + r * 0.65;
-    d2d.draw_line(left, top, left, bot, col, 1.2);
-    d2d.draw_line(mid, top, mid, bot, col, 1.2);
-    d2d.draw_line(right, top, right, bot, col, 1.2);
-    d2d.fill_circle(left, cy - r * 0.2, 2.4, col);
-    d2d.fill_circle(mid, cy + r * 0.25, 2.4, col);
-    d2d.fill_circle(right, cy - r * 0.1, 2.4, col);
+    let g = grid(cx, cy, r);
+    for (x, knob) in [(3.0, 5.8), (8.0, 10.6), (13.0, 7.0)] {
+        d2d.draw_polyline(&[g(x, 1.8), g(x, 14.2)], col, LINE);
+        let (kx, ky) = g(x, knob);
+        d2d.fill_circle(kx, ky, r * 0.31, col);
+    }
 }
 
 pub fn draw_icon_gear(d2d: &D2dRenderer, cx: f32, cy: f32, r: f32, col: D2D1_COLOR_F) {
-    d2d.draw_circle(cx, cy, r * 0.65, col, 1.4);
+    d2d.draw_circle(cx, cy, r * 0.65, col, LINE);
     d2d.fill_circle(cx, cy, r * 0.25, col);
     for i in 0..6 {
         let angle = (i as f32) * std::f32::consts::PI / 3.0;

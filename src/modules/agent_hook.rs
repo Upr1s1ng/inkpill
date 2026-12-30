@@ -37,7 +37,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindowVisible, GA_ROOTOWNER};
 
-use super::agent_pipe::{account, pipe_name};
+use super::agent_pipe::{account, pipe_name, Door};
 use super::agents::{Agent, Event, Kind, Limits};
 
 /// From the start of the process to its end when nobody answers. The rest of the 200 ms is for
@@ -65,24 +65,26 @@ fn born(h: HANDLE) -> Option<u64> {
     Some(ticks(c))
 }
 
-fn quit(code: u32) -> ! {
+/// Ends this process at once.
+pub(super) fn give_up(code: u32) -> ! {
     unsafe {
         let _ = TerminateProcess(GetCurrentProcess(), code);
     }
     std::process::exit(code as i32)
 }
 
-fn give_up_in(ms: u64) {
+pub(super) fn give_up_in(ms: u64) {
     DEADLINE.store(now() + ms * 10_000, SeqCst);
 }
 
-fn watch_the_clock() {
+/// Ends this process with `code` when its time is up.
+pub(super) fn watch_the_clock(code: u32) {
     let _ = std::thread::Builder::new()
         .stack_size(64 * 1024)
-        .spawn(|| loop {
+        .spawn(move || loop {
             let left = DEADLINE.load(SeqCst).saturating_sub(now()) / 10_000;
             if left == 0 {
-                quit(0);
+                give_up(code);
             }
             // Short steps: the deadline moves.
             std::thread::sleep(Duration::from_millis(left.min(50)));
@@ -90,8 +92,8 @@ fn watch_the_clock() {
 }
 
 /// The island's pipe, if one of this user's own programs is behind it.
-fn call(account: &str) -> Option<std::fs::File> {
-    let name = HSTRING::from(pipe_name(account));
+pub(super) fn call(account: &str, door: Door) -> Option<std::fs::File> {
+    let name = HSTRING::from(pipe_name(account, door));
     unsafe {
         // The island may learn who we are but not act for us.
         let open = || {
@@ -123,15 +125,15 @@ fn call(account: &str) -> Option<std::fs::File> {
 
 /// Runs one hook. Never returns.
 pub fn run(agent: Agent) -> ! {
-    std::panic::set_hook(Box::new(|_| quit(0)));
+    std::panic::set_hook(Box::new(|_| give_up(0)));
     let start = born(unsafe { GetCurrentProcess() }).unwrap_or_else(now);
     DEADLINE.store(
         (start + BUDGET_MS * 10_000).max(now() + 20 * 10_000),
         SeqCst,
     );
-    watch_the_clock();
+    watch_the_clock(0);
     let _ = work(agent, start);
-    quit(0)
+    give_up(0)
 }
 
 fn work(agent: Agent, start: u64) -> Option<()> {
@@ -143,7 +145,7 @@ fn work(agent: Agent, start: u64) -> Option<()> {
     let mut e = Event::from_hook(agent, std::str::from_utf8(&input).ok()?)?;
     drop(input);
     e.stamp = start;
-    let mut pipe = call(&account(None)?)?;
+    let mut pipe = call(&account(None)?, Door::Agents)?;
     if e.kind != Kind::Tool {
         // These come at every step, and the island knows the session by then.
         e.pids = family();
@@ -153,10 +155,7 @@ fn work(agent: Agent, start: u64) -> Option<()> {
     if e.kind != Kind::Ask || e.there {
         return None;
     }
-    let mut lines = Lines {
-        from: pipe.try_clone().ok()?,
-        rest: Vec::new(),
-    };
+    let mut lines = Lines::new(pipe.try_clone().ok()?);
     let hold: u64 = lines.next()?.strip_prefix("hold ")?.parse().ok()?;
     give_up_in(hold + MARGIN_MS);
     pipe.write_all(b"y").ok()?;
@@ -173,13 +172,20 @@ fn work(agent: Agent, start: u64) -> Option<()> {
     None
 }
 
-struct Lines {
+pub(super) struct Lines {
     from: std::fs::File,
     rest: Vec<u8>,
 }
 
 impl Lines {
-    fn next(&mut self) -> Option<String> {
+    pub(super) fn new(from: std::fs::File) -> Self {
+        Self {
+            from,
+            rest: Vec::new(),
+        }
+    }
+
+    pub(super) fn next(&mut self) -> Option<String> {
         loop {
             if let Some(i) = self.rest.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = self.rest.drain(..=i).collect();
@@ -270,7 +276,7 @@ fn console_window() -> isize {
 
 /// Runs the status line. `inner` is the command it stands in front of, encoded.
 pub fn status_line(inner: Option<&str>) -> ! {
-    std::panic::set_hook(Box::new(|_| quit(0)));
+    std::panic::set_hook(Box::new(|_| give_up(0)));
     let mut input = Vec::new();
     let _ = std::io::stdin().take(MAX_INPUT).read_to_end(&mut input);
     let limits = std::str::from_utf8(&input)
@@ -278,7 +284,7 @@ pub fn status_line(inner: Option<&str>) -> ! {
         .and_then(Limits::from_status);
     let tell = std::thread::spawn(move || {
         if let Some(l) = limits {
-            if let Some(mut p) = account(None).and_then(|a| call(&a)) {
+            if let Some(mut p) = account(None).and_then(|a| call(&a, Door::Agents)) {
                 let _ = p.write_all(l.to_line().as_bytes());
             }
         }
@@ -293,7 +299,7 @@ pub fn status_line(inner: Option<&str>) -> ! {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    quit(code.unwrap_or(0) as u32)
+    give_up(code.unwrap_or(0) as u32)
 }
 
 /// Runs a command in the shell this one was run in, with the same input. Its output is ours.

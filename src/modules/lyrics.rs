@@ -198,19 +198,6 @@ pub fn active_line_index(lines: &[LrcLine], pos_secs: f64) -> Option<usize> {
     Some(idx)
 }
 
-/// True while a line change is animating (or about to start), i.e. when the
-/// collapsed ticker needs 60 fps; between changes 30 fps is plenty.
-pub fn line_transition_near(lines: &[LrcLine], pos_secs: f64) -> bool {
-    let lead = pos_secs + lyric_lead();
-    let Some(idx) = active_line_index(lines, pos_secs) else {
-        // Intro: the first line is about to land.
-        return lines.first().is_some_and(|l| l.time_secs - lead < 0.05);
-    };
-    let since = lead - lines[idx].time_secs;
-    let until_next = lines.get(idx + 1).map(|l| l.time_secs - lead).unwrap_or(f64::MAX);
-    (0.0..0.45).contains(&since) || until_next < 0.5
-}
-
 /// Keep only the `max` most recently written cache files.
 fn evict_cache(dir: Option<&std::path::Path>, max: usize) {
     let Some(dir) = dir else { return };

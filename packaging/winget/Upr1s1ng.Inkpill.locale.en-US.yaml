@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
+
+PackageIdentifier: Upr1s1ng.Inkpill
+PackageVersion: 0.1.87
+PackageLocale: en-US
+Publisher: Upr1s1ng
+PublisherUrl: https://github.com/Upr1s1ng
+PublisherSupportUrl: https://github.com/Upr1s1ng/inkpill/issues
+PackageName: Inkpill
+PackageUrl: https://github.com/Upr1s1ng/inkpill
+License: MIT
+LicenseUrl: https://github.com/Upr1s1ng/inkpill/blob/main/LICENSE
+PrivacyUrl: https://github.com/Upr1s1ng/inkpill/blob/main/PRIVACY.md
+ShortDescription: A small Dynamic Island for the top of your screen, written in Rust.
+Description: |-
+  Shows the song and its lyrics, timers, meetings, volume, batteries and what your scripts and AI agents are up to at the top edge of the screen.
+  Opens into music controls, tasks, a focus timer, a file shelf, clipboard history and search.
+  Made with AI assistance (Claude).
+Moniker: inkpill
+Tags:
+- clipboard-history
+- dynamic-island
+- lyrics
+- media-controls
+- overlay
+- pomodoro
+- rust
+ReleaseNotesUrl: https://github.com/Upr1s1ng/inkpill/releases/tag/v0.1.87
+ManifestType: defaultLocale
+ManifestVersion: 1.28.0

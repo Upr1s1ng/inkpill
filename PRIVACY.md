@@ -10,6 +10,7 @@ Inkpill runs locally and has no telemetry, accounts or analytics. It makes only 
 | `geocoding-api.open-meteo.com`, `api.open-meteo.com` | You type `weather <city>`, or set a city for the Home weather card (then refreshed in the background) | The city name and the coordinates it resolves to |
 | local pipe `\\.\pipe\inkpill` | Other programs push peeks (`--notify`, `--progress`, `--status`, `--clear`) | Inbound only, local user, no remote clients |
 | local pipe `\\.\pipe\inkpill-agents-<your account>` | Only while Claude Code or Codex is connected (off by default) | See below. Only programs of your Windows account can open it; nothing leaves the PC |
+| local pipe `\\.\pipe\inkpill-ask-<your account>` | A script asks a question with `--ask` | The question and the buttons to the island, your choice back. Only programs of your Windows account can open it; nothing leaves the PC or is saved |
 | `api.github.com`, `github.com` | Update check (every 12 h, can be turned off) and update download | Nothing personal; asset hash is verified |
 | `api.spotify.com`, `accounts.spotify.com` | Only if you link Spotify | OAuth (PKCE) tokens, playback commands |
 | The server in your calendar link (for example `calendar.google.com`) | Only if you paste a link in Settings > Integrations, then every 15 minutes | The request for that link, nothing else |

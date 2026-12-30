@@ -654,7 +654,16 @@ impl Island {
     }
 
     fn want_height(&self, tab: ExpandedTab) -> f32 {
-        expanded_height_for(&self.cfg, tab, self.media.has_session, self.drawer_open(), self.show_lists)
+        let lists = shell::Lists {
+            live: &self.live,
+            tasks: self.tasks.filtered(self.task_filter).len(),
+            files: self.shelf.len(),
+            clips: self.clips.len(),
+            apps: self.sessions.len(),
+            bluetooth: self.bt_devices.len(),
+        };
+        shell::list_height(&self.cfg, tab, &lists)
+            .unwrap_or_else(|| expanded_height_for(&self.cfg, tab, self.media.has_session, self.drawer_open(), self.show_lists))
     }
 
     fn close(&mut self) {
@@ -1193,6 +1202,7 @@ impl Island {
             live: &self.live,
             stage: self.stage(),
             anim_t: self.started.elapsed().as_secs_f32(),
+            still: None,
             media: &self.media,
             art: self.art.as_ref(),
             shot: None,

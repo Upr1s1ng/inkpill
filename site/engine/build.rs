@@ -37,7 +37,7 @@ const MODULES: &[(&str, Pick, &str)] = &[
     ),
     (
         "lyrics",
-        Only(&["LrcLine", "LyricsResult", "parse_stamp", "split_word_stamps", "parse_lrc", "LEAD_MS", "lyric_lead", "set_lyric_lead_ms", "active_line_index", "line_transition_near", "is_long_form"]),
+        Only(&["LrcLine", "LyricsResult", "parse_stamp", "split_word_stamps", "parse_lrc", "LEAD_MS", "lyric_lead", "set_lyric_lead_ms", "active_line_index", "is_long_form"]),
         "",
     ),
     ("file_actions", Only(&["Action", "is_picture", "offered"]), ""),

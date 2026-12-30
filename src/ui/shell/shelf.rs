@@ -117,30 +117,20 @@ fn draw_files(d2d: &D2dRenderer, data: &ShellData<'_>, left: Rect, phone: bool, 
                 rgba(255, 255, 255, 0.03),
                 rgba(255, 255, 255, 0.14),
                 TEXT_MUTED,
-                "Drop files on the island",
+                "Drop files here, drag them out later",
             )
         };
         d2d.fill_round_rect(dz.x, dz.y, dz.w, dz.h, 14.0, fill);
         d2d.draw_round_rect(dz.x, dz.y, dz.w, dz.h, 14.0, edge, 1.4);
-        draw_icon_shelf_folder(d2d, dz.cx(), dz.cy() - 16.0, 11.0, icon);
+        draw_icon_shelf_folder(d2d, dz.cx(), dz.cy() - 11.0, 11.0, icon);
         d2d.draw_text(
             line1,
             dz.x,
-            dz.cy() + 2.0,
+            dz.cy() + 7.0,
             dz.w,
             18.0,
             TEXT_SECONDARY,
             &d2d.font_small,
-            1,
-        );
-        d2d.draw_text(
-            "Kept as links · drag out to share",
-            dz.x,
-            dz.cy() + 20.0,
-            dz.w,
-            16.0,
-            TEXT_MUTED,
-            &d2d.font_tiny,
             1,
         );
     } else {
@@ -296,26 +286,7 @@ fn draw_clips(d2d: &D2dRenderer, data: &ShellData<'_>, right: Rect, hits: &mut U
         right.h - 46.0,
     );
     if data.clips.is_empty() {
-        d2d.draw_text(
-            "Copied text and pictures appear here",
-            cr.x,
-            cr.y + 30.0,
-            cr.w,
-            18.0,
-            TEXT_MUTED,
-            &d2d.font_small,
-            1,
-        );
-        d2d.draw_text(
-            "Click pastes one, Shift+click only copies it",
-            cr.x,
-            cr.y + 48.0,
-            cr.w,
-            16.0,
-            TEXT_MUTED,
-            &d2d.font_tiny,
-            1,
-        );
+        d2d.draw_text("Copy something, then click it here to paste it", cr.x, cr.cy() - 13.0, cr.w, 18.0, TEXT_MUTED, &d2d.font_small, 1);
         return;
     }
     let row_h = 32.0;

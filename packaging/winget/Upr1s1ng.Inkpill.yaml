@@ -1,24 +1,7 @@
-# Singleton manifest for a winget-pkgs submission. release.yml fills in version and hash
-# (packaging/fill_manifests.py). Validate with `winget validate` and submit a PR to
-# microsoft/winget-pkgs under manifests/u/Upr1s1ng/Inkpill/<version>/.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.28.0.schema.json
+
 PackageIdentifier: Upr1s1ng.Inkpill
 PackageVersion: 0.1.87
-PackageLocale: en-US
-Publisher: Upr1s1ng
-PackageName: Inkpill
-License: MIT
-ShortDescription: Ultra-lightweight Dynamic Island for Windows 10/11, pure Rust.
-PackageUrl: https://github.com/Upr1s1ng/inkpill
-Moniker: inkpill
-Tags: [dynamic-island, widget, media, lyrics, productivity]
-Installers:
-  - Architecture: x64
-    InstallerType: zip
-    NestedInstallerType: portable
-    NestedInstallerFiles:
-      - RelativeFilePath: inkpill.exe
-        PortableCommandAlias: inkpill
-    InstallerUrl: https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.87/inkpill-portable-x64.zip
-    InstallerSha256: 8929da5524dbb25403eec630b759790a1f16dbd32b00be79c386b74c61065c5e
-ManifestType: singleton
-ManifestVersion: 1.6.0
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.28.0

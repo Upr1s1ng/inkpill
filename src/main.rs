@@ -59,6 +59,7 @@ fn main() {
             let agent = args.get(2).and_then(|a| modules::agents::Agent::from_key(a));
             modules::agent_hook::run(agent.unwrap_or_default())
         }
+        Some("--ask") => modules::question::run(&args[1..]),
         Some("--statusline") => modules::agent_hook::status_line(args.get(2).map(String::as_str)),
         _ => {}
     }

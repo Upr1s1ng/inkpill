@@ -751,12 +751,15 @@ impl DiscordController {
                 while !stop.load(Ordering::Relaxed) {
                     let pids = discord_pids();
                     let running = !pids.is_empty();
-                    let in_call = running && en.as_ref().map(|e| has_active_capture(e, &pids)).unwrap_or(false);
+                    // Discord itself says it once it is linked.
+                    let linked = st.lock().is_ok_and(|g| g.rpc == RpcStatus::Ready);
+                    let in_call = running && !linked && en.as_ref().is_some_and(|e| has_active_capture(e, &pids));
                     if let Ok(mut g) = st.lock() {
                         g.discord_running = running;
                         g.in_call = in_call;
                     }
-                    std::thread::sleep(Duration::from_millis(1500));
+                    // Looking at every process and microphone was half of the idle processor time.
+                    std::thread::sleep(Duration::from_secs(5));
                 }
             })
             .ok();

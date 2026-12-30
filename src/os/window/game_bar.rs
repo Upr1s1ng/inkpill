@@ -83,6 +83,7 @@ impl WindowInner {
         let b = draw_game_bar(&self.d2d, &data, self.canvas_dip().0);
         let lost = matches!(self.d2d.end_draw(), Err(true));
         drop(data);
+        self.last_part = (0, 0, self.canvas_px.0, self.canvas_px.1);
         if lost {
             self.d2d.recreate();
         }

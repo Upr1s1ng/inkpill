@@ -76,7 +76,7 @@ use crate::modules::devices::{self, DeviceEvent, DeviceMonitor};
 use crate::modules::discord::{DiscordController, DiscordVoiceState};
 use crate::modules::downloads::DownloadWatcher;
 use crate::modules::lyrics::{
-    active_line_index, fetch_lyrics_async, line_transition_near, LyricsResult,
+    active_line_index, fetch_lyrics_async, LyricsResult,
 };
 use crate::modules::media::{MediaCmd, MediaSnapshot, MediaWorker};
 use crate::modules::notifications::ToastFeed;
@@ -280,6 +280,13 @@ struct WindowInner {
     over_fullscreen: bool,
     canvas_px: (i32, i32),
     last_region: (i32, i32, i32, i32),
+    /// The part of the window the last frame drew.
+    last_part: (i32, i32, i32, i32),
+    /// The closed island without its moving parts, while only those move.
+    rest: Option<resting::Rest>,
+    rest_frame: u32,
+    /// First run: the setup opens as soon as nothing covers the screen.
+    setup_due: bool,
     /// Left / right edge of the region below the flared ears.
     last_body: (i32, i32),
     aside: step_aside::Aside,
@@ -288,6 +295,7 @@ struct WindowInner {
     stowed: bool,
     game: game_bar::GameBar,
     agents: agents::Agents,
+    questions: agents::Questions,
     /// The user's click on the bubble (see `activity::stage`).
     swap_live: Option<(Live, Live)>,
     last_badge: bool,
@@ -350,6 +358,8 @@ struct WindowInner {
     big_hits: UiHitMap,
     /// `--perf`: frames, their total and longest time, and when counting began.
     perf: Option<(u32, Duration, Duration, Instant)>,
+    /// Frames that drew all of the island, and how long they took.
+    perf_whole: (u32, Duration),
     seek_preview: Option<f32>,
     pending_surrogate: Option<u16>,
     scroll: usize,
@@ -462,6 +472,7 @@ mod settings_win;
 mod step_aside;
 mod tray;
 mod quick;
+mod resting;
 mod width;
 
 use proc::{win_event_proc, wndproc};
@@ -598,12 +609,17 @@ impl IslandWindow {
             over_fullscreen: false,
             canvas_px: (1, 1),
             last_region: (0, 0, 0, 0),
+            last_part: (0, 0, 0, 0),
+            rest: None,
+            rest_frame: 0,
+            setup_due: false,
             last_body: (0, 0),
             aside: Default::default(),
             tuck: Default::default(),
             stowed: false,
             game: Default::default(),
             agents: Default::default(),
+            questions: Default::default(),
             swap_live: None,
             last_badge: false,
             last_slots: 0,
@@ -648,6 +664,7 @@ impl IslandWindow {
             big_d2d: None,
             big_hits: UiHitMap::default(),
             perf: std::env::args().any(|a| a == "--perf").then_some((0, Duration::ZERO, Duration::ZERO, now)),
+            perf_whole: Default::default(),
             seek_preview: None,
             pending_surrogate: None,
             scroll: 0,
@@ -732,6 +749,7 @@ impl IslandWindow {
             w.add_tray_icon();
             w.relayout();
             w.start_agents();
+            w.start_questions();
             // Respect a fullscreen app that is already running at launch.
             w.check_fullscreen();
             w.paint();
@@ -944,7 +962,12 @@ impl WindowInner {
                         .sm
                         .peek
                         .as_ref()
-                        .map(|p| matches!(p.kind, PeekKind::Media | PeekKind::Ask(_)))
+                        .map(|p| match p.kind {
+                            PeekKind::Media => true,
+                            // Only this one counts down.
+                            PeekKind::Ask(_) => self.live_info.agents.ask.is_some(),
+                            _ => false,
+                        })
                         .unwrap_or(false),
                     IslandState::Expanded => match self.sm.active_tab {
                         ExpandedTab::Media | ExpandedTab::Today => {
@@ -966,10 +989,11 @@ impl WindowInner {
                 || self.task_pop_state().is_some()
                 || (self.sm.state == IslandState::Collapsed
                     && ticker
-                    && line_transition_near(
-                        &self.lyrics_res.synced,
-                        self.media_snap.live_position_secs(),
-                    )))
+                    && (self.glide.is_some()
+                        || resting::line_sliding(
+                            &self.lyrics_res.synced,
+                            self.media_snap.live_position_secs(),
+                        ))))
         {
             16
         } else if self.sm.asking().is_some() {
@@ -979,7 +1003,7 @@ impl WindowInner {
             && !ticker
         {
             // Only the little bars or a ring move.
-            50
+            66
         } else {
             33
         };
@@ -1000,7 +1024,9 @@ impl WindowInner {
     fn update_region(&mut self, badge: bool) {
         let (cw, _) = self.canvas_dip();
         let s = self.scale();
-        let w = self.sm.width.value.max(self.sm.width.target);
+        // A glide keeps the room it began with: every new region costs the system some work.
+        let from = self.glide.as_ref().map_or(0.0, |g| g.from);
+        let w = self.sm.width.value.max(self.sm.width.target).max(from);
         let h = self.sm.height.value.max(self.sm.height.target);
         // The minimal bar draws neither badge nor avatars: don't reserve (click-blocking) room.
         let minimal = (self.cfg.style == IslandStyle::Minimal || self.sm.is_line(&self.cfg))
@@ -1308,6 +1334,7 @@ impl WindowInner {
             live: &self.live_info,
             stage: self.stage(),
             anim_t: self.started.elapsed().as_secs_f32(),
+            still: None,
             media: &self.media_snap,
             art: f.art.as_ref(),
             shot: f.shot.as_ref(),
@@ -1385,8 +1412,17 @@ impl WindowInner {
         self.last_badge = crate::ui::shell::voice_badge_visible(&self.cfg, &f.discord);
         self.last_slots = crate::ui::shell::speaker_slots(&self.cfg, &f.discord);
         self.update_region(self.last_badge);
+        // What the last frame drew outside of this one is wiped, or it would show again later.
+        let (now, last) = (self.last_region, self.last_part);
+        let part = (now.0.min(last.0), 0, now.2.max(last.2), now.3.max(last.3));
+        self.last_part = now;
         if self.art_swap_progress() >= 1.0 {
             self.prev_art = None;
+        }
+        if self.draw_rest() {
+            self.set_visible(true);
+            self.count_frame(began, true);
+            return;
         }
         // Only the Tasks tab lists tasks; skip the allocate+sort on every other frame.
         let tasks_tab =
@@ -1395,7 +1431,7 @@ impl WindowInner {
         let mut hits = std::mem::take(&mut self.hits);
         let asked = hits.rest_w;
         let data = self.shell_data(&f, &filtered);
-        self.d2d.begin_draw();
+        self.d2d.begin_part(part);
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, self.canvas_dip().0, &mut hits);
         let rows = (self.focused_input == Some(0) && self.find_rows.is_none())
             .then(|| crate::ui::shell::settings_index(&self.d2d, &self.cfg, &data));
@@ -1424,24 +1460,30 @@ impl WindowInner {
             }
         }
         self.set_visible(true);
-        self.count_frame(began);
+        self.count_frame(began, true);
     }
 
-    fn count_frame(&mut self, began: Instant) {
+    /// `whole`: was all of the island drawn?
+    fn count_frame(&mut self, began: Instant, whole: bool) {
         let Some((n, total, worst, since)) = &mut self.perf else { return };
         let t = began.elapsed();
         *n += 1;
+        self.perf_whole.0 += whole as u32;
+        self.perf_whole.1 += if whole { t } else { Duration::ZERO };
         *total += t;
         *worst = t.max(*worst);
         if since.elapsed() >= Duration::from_secs(5) {
             let ms = |d: Duration| d.as_secs_f64() * 1000.0;
             crate::log::warn(&format!(
-                "perf: {:?} {:.1} fps, frame {:.2} ms average, {:.2} ms longest",
+                "perf: {:?} {:.1} fps, frame {:.2} ms average, {:.2} ms longest; {:.1} fps whole, {:.2} ms each",
                 self.sm.state,
                 *n as f64 / since.elapsed().as_secs_f64(),
                 ms(*total) / *n as f64,
-                ms(*worst)
+                ms(*worst),
+                self.perf_whole.0 as f64 / since.elapsed().as_secs_f64(),
+                ms(self.perf_whole.1) / self.perf_whole.0.max(1) as f64
             ));
+            self.perf_whole = Default::default();
             self.perf = Some((0, Duration::ZERO, Duration::ZERO, Instant::now()));
         }
     }
@@ -1455,7 +1497,13 @@ impl WindowInner {
             return;
         }
         self.refresh_ticker_width();
-        self.paint();
+        if self.rests() {
+            let began = Instant::now();
+            self.step_rest();
+            self.count_frame(began, false);
+        } else {
+            self.paint();
+        }
         // Switches between 30 and 60 fps around lyric line changes.
         self.update_ambient();
         let input_waiting = unsafe { (GetQueueStatus(QS_INPUT) >> 16) != 0 };
@@ -1490,21 +1538,39 @@ impl WindowInner {
         }
     }
 
+    /// Height of the open island if this tab is as tall as its list.
+    fn lists(&self, tab: ExpandedTab) -> Option<f32> {
+        let lists = crate::ui::shell::Lists {
+            live: &self.live_info,
+            tasks: if tab == ExpandedTab::Tasks { self.tasks.filtered(self.task_filter).len() } else { 0 },
+            files: self.shelf.items.len(),
+            clips: self.clipboard.entries.len(),
+            apps: self.app_sessions.len(),
+            bluetooth: self.bt_devices.len(),
+        };
+        crate::ui::shell::list_height(&self.cfg, tab, &lists)
+    }
+
+    fn want_height(&self, tab: ExpandedTab) -> f32 {
+        self.lists(tab).unwrap_or_else(|| {
+            expanded_height_for(&self.cfg, tab, self.media_snap.has_session, self.drawer_open(), self.lists_open())
+        })
+    }
+
     fn tick(&mut self) {
+        self.sm.focus_round = self.timer.running && !self.timer.is_break;
         self.notice_new_peek();
         if self.stowed && self.sm.state != IslandState::Hidden && !self.sm.is_away(&self.cfg) {
             // Frames only run while the window shows.
             self.stowed = false;
             self.set_visible(true);
         }
-        let want_h = expanded_height_for(
-            &self.cfg,
-            self.sm.active_tab,
-            self.media_snap.has_session,
-            self.drawer_open(),
-            self.lists_open(),
-        )
-        .max(self.search_height());
+        let tab = self.sm.active_tab;
+        let mut want_h = self.want_height(tab).max(self.search_height());
+        if self.sm.hover_active && self.sm.state == IslandState::Expanded && self.lists(tab).is_some() {
+            // A list never shrinks away from under the pointer.
+            want_h = want_h.max(self.sm.expanded_h);
+        }
         if (self.sm.expanded_h - want_h).abs() > 0.01 {
             let cfg = self.cfg.clone();
             self.sm.set_expanded_height(want_h, &cfg);
@@ -1855,13 +1921,7 @@ impl WindowInner {
             self.scroll2 = 0;
         }
         let cfg = self.cfg.clone();
-        self.sm.expanded_h = expanded_height_for(
-            &cfg,
-            tab,
-            self.media_snap.has_session,
-            self.drawer_open(),
-            self.lists_open(),
-        );
+        self.sm.expanded_h = self.want_height(tab);
         if self.sm.state != IslandState::Expanded && cfg.on(Flag::UiSounds) {
             crate::os::sounds::open();
         }

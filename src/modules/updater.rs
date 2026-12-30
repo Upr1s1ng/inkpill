@@ -267,10 +267,23 @@ fn remove_leftovers() {
     let _ = std::fs::remove_dir_all(app_data_dir().join("update"));
 }
 
+/// Installed by something that keeps track of the file and has to replace it itself.
+fn managed_by(exe: &str) -> Option<&'static str> {
+    let exe = exe.to_lowercase();
+    [
+        (r"\windowsapps\", "Store installs update via the Store"),
+        (r"\scoop\", "Installed with Scoop: scoop update inkpill"),
+        (r"\winget\", "Installed with winget: winget upgrade inkpill"),
+    ]
+    .into_iter()
+    .find(|(part, _)| exe.contains(part))
+    .map(|(_, how)| how)
+}
+
 fn download_and_swap(exe_url: &str, sums_url: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|_| "Can't locate Inkpill".to_string())?;
-    if exe.to_string_lossy().contains("WindowsApps") {
-        return Err("Store installs update via the Store".into());
+    if let Some(how) = managed_by(&exe.to_string_lossy()) {
+        return Err(how.into());
     }
     let dir = update_dir();
     let (new, sums) = (dir.join("inkpill-new.exe"), dir.join("SHA256SUMS.txt"));
@@ -347,6 +360,14 @@ mod tests {
         let head = include_str!("../../CHANGELOG.md").split("\n## ").nth(1).unwrap();
         assert!(head.starts_with(CURRENT), "add a CHANGELOG section for {CURRENT}");
         assert_eq!(notes_of("# C\n\n## 2\n\n- a\n- b\n\n## 1\n\n- c\n"), ["a", "b"]);
+    }
+
+    #[test]
+    fn package_managers_update_their_own_files() {
+        assert!(managed_by(r"C:\Users\a\scoop\apps\inkpill\current\inkpill.exe").unwrap().contains("scoop update"));
+        assert!(managed_by(r"C:\Users\a\AppData\Local\Microsoft\WinGet\Links\inkpill.exe").unwrap().contains("winget upgrade"));
+        assert!(managed_by(r"C:\Program Files\WindowsApps\Inkpill\inkpill.exe").is_some());
+        assert_eq!(managed_by(r"D:\Tools\Inkpill\inkpill.exe"), None);
     }
 
     #[test]

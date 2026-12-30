@@ -2,6 +2,17 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.88
+
+- Much less processor time while music plays: only the parts of the closed island that move are drawn again. With lyrics it went from 13.4 % to 2.8 % of one core in our test. The open island costs as much as before
+- A short setup on the first run: how the island looks, what it shows, and which extras are on. Every step can be skipped, and Settings > About starts it again
+- Quiet hours start and end when you like, and messages wait while a focus round runs
+- Scripts can ask: `inkpill.exe --ask "Deploy?" --buttons Yes,No` waits for your click and prints the answer
+- Tasks, Shelf and Controls are only as tall as what is in them, and empty lists say what to do. New Home, Tasks and Shelf icons
+- The island goes back to its place after the PC wakes up and after Explorer restarts
+- Fixed: a permission card from an AI agent stayed on the island after the agent had been stopped
+- Copies installed with Scoop or winget say how to update instead of replacing themselves
+
 ## 0.1.87
 
 - Connect your calendar: copy its private iCal link (Google, Outlook, iCloud) and press Paste link in Settings > Integrations. It is stored encrypted and read every 15 minutes

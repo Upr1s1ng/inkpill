@@ -113,6 +113,11 @@ pub fn draw_settings_window(
     hits: &mut UiHitMap,
 ) {
     hits.clear();
+    if data.live.setup > 0 {
+        setup::draw_setup(d2d, cfg, data, w, h, hits);
+        draw_nav(d2d, hits);
+        return;
+    }
     let page = (data.settings_page as usize).min(SETTINGS_PAGES.len() - 1);
     d2d.fill_rect(0.0, 0.0, w, h, rgba(11, 13, 21, 1.0));
     d2d.fill_glow(w * 0.55, 0.0, w * 0.5, 160.0, rgba(132, 118, 255, 0.18));
@@ -345,6 +350,10 @@ pub(super) fn stepper_row(
     d2d.draw_text(value, x0 + bw + 4.0, y0, vw, 30.0, TEXT_PRIMARY, &d2d.font_small, 1);
 }
 
+pub(super) fn clock_of(mins: u16) -> String {
+    format!("{:02}:{:02}", mins / 60, mins % 60)
+}
+
 /// Display text for a knob's current value.
 pub(super) fn knob_text(cfg: &AppConfig, k: Knob) -> String {
     match k {
@@ -356,6 +365,8 @@ pub(super) fn knob_text(cfg: &AppConfig, k: Knob) -> String {
         Knob::BottleSize => format!("{} ml", cfg.bottle_size_ml),
         Knob::FocusMins => format!("{} min", cfg.pomodoro_focus_mins),
         Knob::BreakMins => format!("{} min", cfg.pomodoro_short_break_mins),
+        Knob::QuietFrom => clock_of(cfg.quiet_from),
+        Knob::QuietTo => clock_of(cfg.quiet_to),
         Knob::LyricOffset => format!("{:+.1} s", cfg.lyric_offset_ms as f32 / 1000.0),
     }
 }
@@ -447,8 +458,8 @@ pub(super) fn settings_behaviour(d2d: &D2dRenderer, cfg: &AppConfig, b: Rect, hi
     );
 }
 
-/// The closed island: its three slots with a live preview, auto-hide, and the line over games.
-pub(super) fn settings_island(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+/// A live preview of the closed island, and what its three places show. Returns the last card.
+pub(super) fn slot_editor(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) -> Rect {
     use crate::modules::slots::{Slot, PLACES};
     let edit = (data.live.slot_edit as usize).min(2);
 
@@ -489,6 +500,12 @@ pub(super) fn settings_island(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellDa
         |k| Slot::ALL[k].0 == cfg.slots[edit],
         |k| UiAction::SetSlot(k as u8),
     );
+    r
+}
+
+/// The closed island: its three slots with a live preview, auto-hide, and the line over games.
+pub(super) fn settings_island(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellData<'_>, b: Rect, hits: &mut UiHitMap) {
+    let r = slot_editor(d2d, cfg, data, b, hits);
     let r = Rect::new(b.x, r.y + r.h + 10.0, b.w, 56.0);
     glass(d2d, r, 18.0, 1.0);
     choice_row(d2d, hits, r, "Ring beside the clock", "Fills up during the day", 230.0, &["Water", "Tasks", "Off"], cfg.status_ring.min(2) as usize, |i| {
@@ -1011,9 +1028,15 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellDa
             ),
             (
                 "Quiet hours",
-                "In the quiet window only volume, battery and media peeks show",
+                "Between the times below only volume, battery and media show",
                 cfg.quiet_hours,
                 UiAction::ToggleQuietHours,
+            ),
+            (
+                "Quiet while you focus",
+                "Messages wait until a focus round is over. Timers and tasks still show",
+                cfg.on(Flag::FocusQuiet),
+                UiAction::ToggleFlag(Flag::FocusQuiet),
             ),
             (
                 "Reminder sounds",
@@ -1046,20 +1069,12 @@ pub(super) fn settings_alerts(d2d: &D2dRenderer, cfg: &AppConfig, data: &ShellDa
         "Open",
         UiAction::WindowsAlerts,
     );
-    let qr = Rect::new(b.x, wr.y + wr.h + 10.0, b.w, 56.0);
-    glass(d2d, qr, 18.0, 1.0);
-    choice_row(
-        d2d,
-        hits,
-        qr,
-        "Quiet window",
-        "When quiet hours apply",
-        230.0,
-        &["22–07", "23–08", "00–06"],
-        cfg.quiet_window.min(2) as usize,
-        |i| UiAction::SetQuietWindow(i as u8),
-    );
-    let ly = qr.y + qr.h + 18.0;
+    let qy = wr.y + wr.h + 10.0;
+    let times = [
+        ("Quiet from", "When quiet hours begin", Knob::QuietFrom),
+        ("Quiet until", "When alerts come back", Knob::QuietTo),
+    ];
+    let ly = qy + stepper_card(d2d, hits, cfg, b.x, qy, b.w, &times) + 18.0;
     section_label(d2d, b.x, ly, b.w, "LIVE ON THE ISLAND");
     let lh = toggle_card(
         d2d,
@@ -1712,7 +1727,10 @@ pub(super) fn settings_about(
         0,
     );
 
-    let y3 = y2 + 48.0;
+    button(d2d, hits, Rect::new(b.x, y2 + 38.0, 150.0, 28.0), "Run setup again", Btn::Secondary, UiAction::Setup(1));
+    d2d.draw_text("Look, closed island and extras in three steps", b.x + 162.0, y2 + 38.0, b.w - 162.0, 28.0, TEXT_MUTED, &d2d.font_tiny, 0);
+
+    let y3 = y2 + 86.0;
     section_label(d2d, b.x, y3, b.w, "WHAT'S NEW");
     button(d2d, hits, Rect::new(b.x + b.w - 112.0, y3 - 6.0, 112.0, 26.0), "All versions", Btn::Secondary, UiAction::OpenChangelog);
     let notes = crate::modules::updater::latest_notes();

@@ -275,15 +275,6 @@ pub fn in_quiet_window(now: u32, start: u32, end: u32) -> bool {
     if start <= end { now >= start && now < end } else { now >= start || now < end }
 }
 
-/// Quiet-hours presets as (start, end) minutes since midnight.
-pub fn quiet_bounds(window: u8) -> (u32, u32) {
-    match window {
-        1 => (23 * 60, 8 * 60),
-        2 => (0, 6 * 60),
-        _ => (22 * 60, 7 * 60),
-    }
-}
-
 /// How long a peek stays. The "Alerts stay" setting scales every banner (2.5 s = normal), not the HUDs.
 fn peek_secs(kind: &PeekKind, cfg: &AppConfig) -> f32 {
     let base = match kind {
@@ -391,6 +382,8 @@ pub struct IslandStateMachine {
     away: VecDeque<PeekBanner>,
     /// Windows' Do Not Disturb is on (refreshed from the slow timer).
     pub do_not_disturb: bool,
+    /// A focus round is running (not its break).
+    pub focus_round: bool,
     /// Counts peeks as they appear (drives the optional sound and Narrator).
     pub peek_seq: u32,
     pub pinned_open: bool,
@@ -444,6 +437,7 @@ impl IslandStateMachine {
             queue: Default::default(),
             away: Default::default(),
             do_not_disturb: false,
+            focus_round: false,
             peek_seq: 0,
             pinned_open: false,
             fullscreen_hidden: false,
@@ -714,18 +708,18 @@ impl IslandStateMachine {
         self.queue.retain(keep);
     }
 
-    /// Kept quiet by Windows' Do Not Disturb or by quiet hours.
+    /// Kept quiet by Windows' Do Not Disturb, a focus round or quiet hours.
     pub fn silenced(&self, kind: &PeekKind, cfg: &AppConfig) -> bool {
         if kind.essential() {
             return false;
         }
         // Like Windows itself, let through the alarms people set themselves.
-        if self.do_not_disturb && !matches!(kind, PeekKind::Timer | PeekKind::Task) {
+        let focused = self.focus_round && cfg.on(Flag::FocusQuiet);
+        if (self.do_not_disturb || focused) && !matches!(kind, PeekKind::Timer | PeekKind::Task) {
             return true;
         }
         let t = crate::util::local_now();
-        let (qs, qe) = quiet_bounds(cfg.quiet_window);
-        cfg.quiet_hours && in_quiet_window(t.wHour as u32 * 60 + t.wMinute as u32, qs, qe)
+        cfg.quiet_hours && in_quiet_window(t.wHour as u32 * 60 + t.wMinute as u32, cfg.quiet_from as u32, cfg.quiet_to as u32)
     }
 
     /// Shows a transient peek. A peek of the same kind that is already visible
@@ -1182,11 +1176,16 @@ mod quiet_tests {
         assert!(in_quiet_window(60, 0, 120));
     }
     #[test]
-    fn quiet_presets() {
-        assert_eq!(quiet_bounds(0), (1320, 420));
-        assert_eq!(quiet_bounds(1), (1380, 480));
-        assert_eq!(quiet_bounds(2), (0, 360));
-        assert_eq!(quiet_bounds(9), (1320, 420));
+    fn a_focus_round_keeps_messages_for_later() {
+        let mut cfg = AppConfig::default();
+        let mut sm = IslandStateMachine::new(&cfg);
+        sm.focus_round = true;
+        assert!(sm.silenced(&PeekKind::Message, &cfg));
+        for kind in [PeekKind::Timer, PeekKind::Task, PeekKind::LowBattery(5)] {
+            assert!(!sm.silenced(&kind, &cfg), "{kind:?}");
+        }
+        cfg.set_flag(Flag::FocusQuiet, false);
+        assert!(!sm.silenced(&PeekKind::Message, &cfg));
     }
     #[test]
     fn essentials() {

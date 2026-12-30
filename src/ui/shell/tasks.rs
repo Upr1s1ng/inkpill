@@ -81,8 +81,8 @@ pub(super) fn draw_tasks_tab(d2d: &D2dRenderer, data: &ShellData<'_>, b: Rect, h
     if data.tasks.is_empty() {
         let msg = match data.task_filter {
             TaskFilter::Today => "All clear. Add something above.",
-            TaskFilter::Upcoming => "No timed tasks coming up",
-            TaskFilter::Completed => "Nothing completed yet",
+            TaskFilter::Upcoming => "Nothing has a time yet. Try “Call Alex 15:30”",
+            TaskFilter::Completed => "Ticked tasks wait here until you clear them",
         };
         d2d.draw_text(
             msg,

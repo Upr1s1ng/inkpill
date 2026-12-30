@@ -2,13 +2,6 @@
 
 use super::*;
 
-/// Shown one after another behind the welcome on the first run.
-const TOUR: [(&str, &str); 3] = [
-    ("Search or calculate", ", then try 20 usd to eur"),
-    ("Drop files on it", "They wait on the shelf until you need them"),
-    ("Make it yours", "Right-click the island for Settings"),
-];
-
 fn high_contrast_on() -> bool {
     use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
@@ -126,17 +119,15 @@ impl WindowInner {
         }
         if self.slow_ticks == 3 {
             if let Some((t, sub)) = crate::modules::updater::whats_new_once() {
-                let cfg = self.cfg.clone();
-                let first_run = t == crate::modules::updater::WELCOME;
-                self.sm.show_peek(PeekKind::Info, t, sub, &cfg);
-                if first_run {
-                    let keys = crate::hotkeys::combo(&cfg, crate::hotkeys::SEARCH).text();
-                    for (i, (t, s)) in TOUR.into_iter().enumerate() {
-                        let s = if i == 0 { format!("{keys}{s}") } else { s.to_string() };
-                        self.sm.show_peek(PeekKind::Info, t, s, &cfg);
-                    }
+                self.setup_due = t == crate::modules::updater::WELCOME;
+                if !self.setup_due {
+                    self.sm.show_peek(PeekKind::Info, t, sub, &cfg);
                 }
             }
+        }
+        if self.setup_due && !self.over_fullscreen {
+            self.setup_due = false;
+            self.open_setup();
         }
         if self.slow_ticks.is_multiple_of(2) {
             if let Some(name) = self.audio.refresh_device() {
@@ -255,7 +246,7 @@ impl WindowInner {
         self.drain_lyrics();
         self.update_live_width();
         self.tick();
-        if self.visible {
+        if self.visible && !self.rests() {
             self.paint();
         }
     }

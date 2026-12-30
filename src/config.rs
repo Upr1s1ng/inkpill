@@ -55,7 +55,9 @@ pub struct AppConfig {
     pub hotkey_mods: u8,  // 0 = Ctrl+Alt, 1 = Ctrl+Shift, 2 = Win+Alt
     /// Shortcuts recorded by the user; the others use `hotkey_mods` and their own letter.
     pub hotkeys: crate::hotkeys::Custom,
-    pub quiet_window: u8, // 0 = 22-07, 1 = 23-08, 2 = 00-06
+    /// Quiet hours, in minutes since midnight.
+    pub quiet_from: u16,
+    pub quiet_to: u16,
     /// 0 = follow the album art, 1..=5 = fixed colour (see `ACCENT_THEMES`).
     pub accent_theme: u8,
     /// 0 compact (0.88x), 1 regular, 2 large (1.15x).
@@ -154,11 +156,13 @@ pub enum Flag {
     GameBar,
     /// The shelf offers to put files on a page for the phone. Opens a port while it is used.
     SendToPhone,
+    /// A focus round holds back alerts like Do Not Disturb.
+    FocusQuiet,
 }
 
 impl Flag {
     /// (flag, config key, default)
-    pub const ALL: [(Flag, &'static str, bool); 13] = [
+    pub const ALL: [(Flag, &'static str, bool); 14] = [
         (Flag::MirrorToasts, "mirror_toasts", false),
         (Flag::UiSounds, "ui_sounds", false),
         (Flag::LiveSpectrum, "live_spectrum", false),
@@ -172,6 +176,7 @@ impl Flag {
         (Flag::HideLine, "hide_line", false),
         (Flag::GameBar, "game_bar", false),
         (Flag::SendToPhone, "send_to_phone", false),
+        (Flag::FocusQuiet, "focus_quiet", true),
     ];
 }
 
@@ -234,7 +239,8 @@ impl Default for AppConfig {
             open_click: false,
             hotkey_mods: 0,
             hotkeys: Default::default(),
-            quiet_window: 0,
+            quiet_from: 22 * 60,
+            quiet_to: 7 * 60,
             accent_theme: 0,
             ui_size: 1,
             lyric_size: 1,
@@ -389,12 +395,12 @@ impl AppConfig {
                 self.reminder_alerts = d.reminder_alerts;
                 self.key_alerts = d.key_alerts;
                 self.quiet_hours = d.quiet_hours;
-                self.quiet_window = d.quiet_window;
+                (self.quiet_from, self.quiet_to) = (d.quiet_from, d.quiet_to);
                 self.chimes_enabled = d.chimes_enabled;
                 self.mute_indicator = d.mute_indicator;
                 self.speaker_mode = d.speaker_mode;
                 self.speaker_max = d.speaker_max;
-                &[Flag::MirrorToasts, Flag::RainAlerts, Flag::UiSounds, Flag::CallTimer, Flag::DownloadProgress]
+                &[Flag::MirrorToasts, Flag::RainAlerts, Flag::UiSounds, Flag::CallTimer, Flag::DownloadProgress, Flag::FocusQuiet]
             }
             4 => {
                 self.style = d.style;
@@ -603,8 +609,17 @@ impl AppConfig {
         if let Some(s) = map.get("hotkeys").and_then(JsonVal::as_str) {
             cfg.hotkeys = crate::hotkeys::load(s);
         }
-        if let Some(n) = map.get("quiet_window").and_then(JsonVal::as_f64) {
-            cfg.quiet_window = (n as u8).min(2);
+        // Up to 0.1.87 there were three fixed windows.
+        match map.get("quiet_window").and_then(JsonVal::as_f64) {
+            Some(1.0) => (cfg.quiet_from, cfg.quiet_to) = (23 * 60, 8 * 60),
+            Some(2.0) => (cfg.quiet_from, cfg.quiet_to) = (0, 6 * 60),
+            _ => {}
+        }
+        if let Some(n) = map.get("quiet_from").and_then(JsonVal::as_f64) {
+            cfg.quiet_from = n.clamp(0.0, 1439.0) as u16;
+        }
+        if let Some(n) = map.get("quiet_to").and_then(JsonVal::as_f64) {
+            cfg.quiet_to = n.clamp(0.0, 1439.0) as u16;
         }
         if let Some(n) = map.get("lyric_size").and_then(JsonVal::as_f64) {
             cfg.lyric_size = (n as u8).min(2);
@@ -731,8 +746,12 @@ impl AppConfig {
         map.insert("hotkey_mods".into(), JsonVal::Num(self.hotkey_mods as f64));
         map.insert("hotkeys".into(), JsonVal::Str(crate::hotkeys::save(&self.hotkeys)));
         map.insert(
-            "quiet_window".into(),
-            JsonVal::Num(self.quiet_window as f64),
+            "quiet_from".into(),
+            JsonVal::Num(self.quiet_from as f64),
+        );
+        map.insert(
+            "quiet_to".into(),
+            JsonVal::Num(self.quiet_to as f64),
         );
         map.insert("ui_size".into(), JsonVal::Num(self.ui_size as f64));
         map.insert("lyric_size".into(), JsonVal::Num(self.lyric_size as f64));
@@ -829,6 +848,20 @@ mod tests {
         assert_eq!(c.ui_size, 1);
         assert_eq!(c.theme, 2); // clamped
         assert_eq!(c.peek_duration_ms, 800); // clamped
+    }
+
+    #[test]
+    fn old_quiet_windows_become_times() {
+        let times = |body: &str| {
+            let c = AppConfig::load_from(&tmp("quiet", body));
+            (c.quiet_from, c.quiet_to)
+        };
+        assert_eq!(times("{}"), (1320, 420));
+        assert_eq!(times(r#"{"quiet_window":0}"#), (1320, 420));
+        assert_eq!(times(r#"{"quiet_window":1}"#), (1380, 480));
+        assert_eq!(times(r#"{"quiet_window":2}"#), (0, 360));
+        assert_eq!(times(r#"{"quiet_from":1275,"quiet_to":390}"#), (1275, 390));
+        assert_eq!(times(r#"{"quiet_from":-5,"quiet_to":9999}"#), (0, 1439));
     }
 
     #[test]

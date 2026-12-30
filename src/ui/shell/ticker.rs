@@ -152,6 +152,26 @@ fn karaoke_px(
     d2d.measure_text(text, font)
 }
 
+/// How strong words are that nobody has sung yet.
+pub const UNSUNG: f32 = 0.42;
+/// How far a line travels when it comes and goes, in heights of the island.
+pub const SLIDE: f32 = 0.55;
+
+/// A change of line at `now`: how far the old one has gone (0..1), how strong it still is, and how
+/// strong the new one is, which has that part of its way behind it.
+pub fn slide_at(lines: &[crate::modules::lyrics::LrcLine], idx: usize, now: f64) -> (f32, f32, f32) {
+    const DUR: f64 = 0.38;
+    // Lead slightly so the line lands as it's sung, not after.
+    let pos = now + crate::modules::lyrics::lyric_lead();
+    let p = ((pos - lines[idx].time_secs) / DUR).clamp(0.0, 1.0) as f32;
+    // easeOutCubic
+    let e = 1.0 - (1.0 - p).powi(3);
+    if idx == 0 {
+        return (1.0, 0.0, 1.0);
+    }
+    (e, (1.0 - e * 2.0).max(0.0), ((e - 0.2) / 0.8).clamp(0.0, 1.0))
+}
+
 /// Current synced lyric line, sliding up and crossfading as lines change.
 /// Returns false when there is nothing to show (caller falls back to the title).
 /// `max_w` is the widest text the island will ever grow to fit; lines are trimmed to it (not to
@@ -169,9 +189,6 @@ pub(super) fn draw_lyric_ticker(
         return false;
     }
     let lines = &data.lyrics.synced;
-    // Lead slightly so the line lands as it's sung, not after.
-    let pos = data.media.live_position_secs() + crate::modules::lyrics::lyric_lead();
-    // (active_line_index applies the same lead itself.)
     let Some(idx) = active_line_index(lines, data.media.live_position_secs()) else {
         return false;
     };
@@ -187,11 +204,8 @@ pub(super) fn draw_lyric_ticker(
     };
     // Lines wider than the island wrap onto a second row (the island grows taller).
     let split = |s: &str| wrap_lyric(d2d, s, d2d.lyric_font(), max_w);
-    const DUR: f64 = 0.38;
-    let p = ((pos - lines[idx].time_secs) / DUR).clamp(0.0, 1.0) as f32;
-    // easeOutCubic
-    let e = 1.0 - (1.0 - p).powi(3);
-    let travel = h * 0.55;
+    let (up, gone, a) = slide_at(lines, idx, data.media.live_position_secs());
+    let travel = h * SLIDE;
     let ink = data.accent_text(0.32);
     // The island is resized to fit the line, so centre it; the box is never narrower than the
     // text, which keeps it from being ellipsised while the width is still catching up.
@@ -201,7 +215,7 @@ pub(super) fn draw_lyric_ticker(
         match lit {
             Some(px) => {
                 let tw = d2d.measure_text(text, font);
-                d2d.draw_text(text, bx, ry, bw, rh, with_alpha(col, col.a * 0.42), font, 1);
+                d2d.draw_text(text, bx, ry, bw, rh, with_alpha(col, col.a * UNSUNG), font, 1);
                 let left = bx + (bw - tw) * 0.5;
                 d2d.push_clip(left - 2.0, ry, px + 2.0, rh);
                 d2d.draw_text(text, bx, ry, bw, rh, col, font, 1);
@@ -239,38 +253,81 @@ pub(super) fn draw_lyric_ticker(
         row(text, bx, y + dy, bw, h, col, lit);
     };
     d2d.push_clip(x, y, w, h);
-    if e < 1.0 && idx > 0 {
-        draw_line(
-            &text_of(idx - 1),
-            -travel * e,
-            with_alpha(ink, (1.0 - e * 2.0).max(0.0)),
-            None,
-        );
+    if gone > 0.0 {
+        draw_line(&text_of(idx - 1), -travel * up, with_alpha(ink, gone), None);
     }
-    let a = if idx > 0 { ((e - 0.2) / 0.8).clamp(0.0, 1.0) } else { 1.0 };
     let cur = &text_of(idx);
-    let span = lines
-        .get(idx + 1)
-        .map(|l| l.time_secs - lines[idx].time_secs)
-        .unwrap_or(5.0);
-    // Only real lyric text is "sung"; the title shown in a gap stays solid.
     // Karaoke runs over the whole line (both rows when it wraps), as a fraction of its width.
-    let lit = (!lines[idx].text.trim().is_empty()).then(|| {
-        let font = d2d.lyric_font();
-        let full = fit_text(d2d, cur, font, f32::MAX);
-        let total = d2d.measure_text(&full, font).max(1.0);
-        let px = sung_px(d2d, &lines[idx], &full, font, pos - lines[idx].time_secs, span);
-        let frac = (px / total).clamp(0.0, 1.0);
-        if split(cur).1.is_some() {
-            frac
-        } else {
-            let t1 = split(cur).0;
-            frac * d2d.measure_text(&t1, font)
+    let lit = line_sung(d2d, data.lyrics, data.media.live_position_secs()).map(|frac| {
+        match split(cur) {
+            (_, Some(_)) => frac,
+            (t, None) => frac * d2d.measure_text(&t, d2d.lyric_font()),
         }
     });
     draw_line(cur, travel * (1.0 - a), with_alpha(ink, a), lit);
     d2d.pop_clip();
     true
+}
+
+/// How much of the current line is sung, 0..1. `None` when its text is not sung at all: the title
+/// shown in a gap stays solid.
+fn line_sung(d2d: &D2dRenderer, lyrics: &LyricsResult, now: f64) -> Option<f32> {
+    let lines = &lyrics.synced;
+    let idx = active_line_index(lines, now)?;
+    let line = &lines[idx];
+    let text = line.text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let font = d2d.lyric_font();
+    let span = lines.get(idx + 1).map_or(5.0, |l| l.time_secs - line.time_secs);
+    let t = now + crate::modules::lyrics::lyric_lead() - line.time_secs;
+    let total = d2d.measure_text(text, font).max(1.0);
+    Some((sung_px(d2d, line, text, font, t, span) / total).clamp(0.0, 1.0))
+}
+
+/// One row of the settled line: where its text begins, how wide it is and how much of that is sung.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SungRow {
+    pub x: f32,
+    pub w: f32,
+    pub sung: f32,
+}
+
+/// The current line at rest, for `ShellData::still`: its rows (one or two) and how far the
+/// singing is. `None` when nothing in it moves.
+pub fn sung_rows(d2d: &D2dRenderer, lyrics: &LyricsResult, now: f64, m: &Moving) -> Option<[SungRow; 2]> {
+    let frac = line_sung(d2d, lyrics, now)?;
+    let font = d2d.lyric_font();
+    let (a, b) = wrap_lyric(d2d, lyrics.synced[active_line_index(&lyrics.synced, now)?].text.trim(), font, m.max_w);
+    let w1 = d2d.measure_text(&a, font);
+    let w2 = b.map_or(0.0, |b| d2d.measure_text(&b, font));
+    let px = frac * (w1 + w2);
+    let row = |w: f32, sung: f32| SungRow { x: m.text.cx() - w * 0.5, w, sung: sung.clamp(0.0, w) };
+    Some([row(w1, px), row(w2, px - w1)])
+}
+
+/// A line (or the title) by itself, all of it sung, exactly where the ticker has it.
+pub fn draw_line_alone(d2d: &D2dRenderer, data: &ShellData<'_>, line: Option<usize>, m: &Moving) {
+    let (font, r) = (d2d.lyric_font(), m.text);
+    let Some(idx) = line else {
+        d2d.draw_text(&data.media.title, r.x, r.y, r.w, r.h, TEXT_PRIMARY, font, 1);
+        return;
+    };
+    let ink = data.accent_text(0.32);
+    let text = Some(data.lyrics.synced[idx].text.trim()).filter(|t| !t.is_empty()).unwrap_or(&data.media.title);
+    let (a, b) = wrap_lyric(d2d, text, font, m.max_w);
+    let widest = d2d.measure_text(&a, font).max(b.as_ref().map_or(0.0, |b| d2d.measure_text(b, font)));
+    let bw = (widest + 6.0).max(r.w);
+    let x = r.x + (r.w - bw) * 0.5;
+    match b {
+        Some(b) => {
+            let hh = r.h * 0.5;
+            d2d.draw_text(&a, x, r.y, bw, hh + 2.0, ink, font, 1);
+            d2d.draw_text(&b, x, r.y + hh - 2.0, bw, hh + 2.0, ink, font, 1);
+        }
+        None => d2d.draw_text(&a, x, r.y, bw, r.h, ink, font, 1),
+    }
 }
 
 #[cfg(test)]

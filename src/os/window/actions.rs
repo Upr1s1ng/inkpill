@@ -146,6 +146,7 @@ impl WindowInner {
                 }
             }
             UiAction::AgentAnswer(id, allow) => self.answer_agent(id, allow),
+            UiAction::AnswerQuestion(id, i) => self.answer_question(id, i),
             UiAction::AgentOpen => {
                 if !self.open_agent() && self.sm.state == IslandState::Collapsed {
                     self.sm.toggle_expand(&cfg);
@@ -548,14 +549,7 @@ impl WindowInner {
                     self.scroll = 0;
                     self.spotify.refresh_playlists();
                 }
-                let tab = self.sm.active_tab;
-                self.sm.expanded_h = expanded_height_for(
-                    &self.cfg,
-                    tab,
-                    self.media_snap.has_session,
-                    self.drawer_open(),
-                    self.lists_open(),
-                );
+                self.sm.expanded_h = self.want_height(self.sm.active_tab);
             }
             UiAction::SpPlay(i) => {
                 let rows = crate::modules::spotify::playlist_rows(&self.spotify.snapshot());
@@ -841,10 +835,7 @@ impl WindowInner {
                     self.live_info.key_note = "";
                 }
             }
-            UiAction::SetQuietWindow(i) => {
-                self.cfg.quiet_window = i.min(2);
-                self.cfg.save();
-            }
+            UiAction::Setup(step) => self.go_to_setup(step),
             UiAction::SetUiSize(i) => {
                 self.cfg.ui_size = i.min(2);
                 self.cfg.save();
@@ -945,6 +936,18 @@ impl WindowInner {
                             self.cfg.pomodoro_focus_mins,
                             self.cfg.pomodoro_short_break_mins,
                         );
+                    }
+                    Knob::QuietFrom | Knob::QuietTo => {
+                        // Around the clock, and never equal: that would be no time at all.
+                        let (at, other) = match knob {
+                            Knob::QuietFrom => (&mut self.cfg.quiet_from, self.cfg.quiet_to),
+                            _ => (&mut self.cfg.quiet_to, self.cfg.quiet_from),
+                        };
+                        let turn = |v: u16| ((v as i64 / 15 + d) * 15).rem_euclid(24 * 60) as u16;
+                        *at = turn(*at);
+                        if *at == other {
+                            *at = turn(*at);
+                        }
                     }
                     Knob::LyricOffset => {
                         self.cfg.lyric_offset_ms =

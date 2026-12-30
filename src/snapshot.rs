@@ -38,6 +38,18 @@ fn settle(sm: &mut IslandStateMachine) {
     }
 }
 
+/// What a script asks: the question and its buttons.
+fn question_of(name: &str) -> Option<(&'static str, &'static [&'static str])> {
+    Some(match name {
+        "question" => ("Deploy to production?", &["Yes", "No"]),
+        "question_long" => (
+            "The backup from Friday is still running. Stop it and start the new one, or let it finish first?",
+            &["Stop it", "Let it finish", "Ask me in an hour", "Cancel"],
+        ),
+        _ => return None,
+    })
+}
+
 /// What AI agents are up to in the states that show it.
 fn agents_of(name: &str, d2d: &D2dRenderer) -> AgentsView {
     let mut v = AgentsView::default();
@@ -326,6 +338,9 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             }),
             ..Default::default()
         };
+        if let Some(n) = name.strip_prefix("settings_window_setup") {
+            live.setup = n[..1].parse().unwrap_or(1);
+        }
         if name == "settings_window_p0_keys" {
             // The search shortcut is taken; the first one is being changed.
             live.keys_taken = 1 << crate::hotkeys::SEARCH;
@@ -347,6 +362,15 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             live.download = Some(a);
         }
         live.agents = agents_of(name, &d2d);
+        if let Some((text, buttons)) = question_of(name) {
+            live.question = Some(crate::modules::activity::Card {
+                id: 1,
+                rows: crate::ui::shell::question_rows(&d2d, text),
+                buttons: buttons.iter().map(|b| b.to_string()).collect(),
+                shown: std::time::Instant::now() - Duration::from_secs(5),
+                more: usize::from(name.ends_with("long")),
+            });
+        }
         if name.contains("cmd_find") {
             use crate::modules::finder::{App, FileHit, SettingRow, Sources};
             let apps: Vec<App> = ["Notepad", "Notes", "Calculator"].iter().map(|n| App { name: n.to_string(), id: n.to_string() }).collect();
@@ -399,6 +423,7 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             live: &live,
             stage: activity::stage(&Running::now(&live, media, timer, quick, stopwatch), None),
             anim_t: 1.3,
+            still: None,
             media,
             art: if media.has_track() { art_bmp.as_ref() } else { None },
             shot: if name.contains("image") { art_bmp.as_ref() } else { None },
@@ -460,6 +485,21 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
             sensors: crate::modules::privacy::SensorUse { mic: name.contains("music") || name.contains("idle"), camera: name.contains("idle") },
         };
         let mut resized = sm.clone();
+        if name.ends_with("_empty") && name.starts_with("tab_") {
+            (data.tasks, data.shelf, data.clips, data.app_sessions) = (&[], &[], &[], &[]);
+            (data.open_tasks, data.done_tasks) = (0, 0);
+        }
+        let lists = crate::ui::shell::Lists {
+            live: data.live,
+            tasks: data.tasks.len(),
+            files: data.shelf.len(),
+            clips: data.clips.len(),
+            apps: data.app_sessions.len(),
+            bluetooth: data.bt_devices.len(),
+        };
+        if let (Some(h), IslandState::Expanded) = (crate::ui::shell::list_height(cfg, sm.active_tab, &lists), sm.state) {
+            (resized.expanded_h, resized.height.value, resized.height.target) = (h, h, h);
+        }
         if name.contains("slots") || name == "game_bar" {
             // Nothing else going on.
             (data.discord, data.sensors) = (&no_call, Default::default());
@@ -675,6 +715,13 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         render(&format!("tab_{}", tab.label().to_lowercase()), &sm, &cfg, &media, t, true);
     }
 
+    for tab in [ExpandedTab::Tasks, ExpandedTab::Shelf, ExpandedTab::HUD] {
+        let mut sm = IslandStateMachine::new(&cfg);
+        sm.expand(tab, &cfg);
+        settle(&mut sm);
+        render(&format!("tab_{}_empty", tab.label().to_lowercase()), &sm, &cfg, &media, &stopped, true);
+    }
+
     // Controls with Bluetooth devices connected.
     {
         let mut sm = IslandStateMachine::new(&cfg);
@@ -705,6 +752,12 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         }
         render("settings_window_p3_nav", &sm, &cfg, &media, &stopped, true);
         render("settings_window_p0_keys", &sm, &cfg, &media, &stopped, true);
+        for step in ["settings_window_setup1", "settings_window_setup2", "settings_window_setup3"] {
+            render(step, &sm, &cfg, &media, &stopped, true);
+        }
+        let minimal = AppConfig { style: IslandStyle::Minimal, ..cfg.clone() };
+        render("settings_window_setup1_min", &sm, &minimal, &media, &stopped, true);
+        render("settings_window_setup2_min", &sm, &minimal, &media, &stopped, true);
         render("settings_window_p6_failed", &sm, &cfg, &media, &stopped, true);
         render("settings_window_find", &sm, &cfg, &media, &stopped, true);
     }
@@ -755,6 +808,14 @@ pub fn run(dir: &str) -> windows::core::Result<()> {
         sm.set_live_width(Some(300.0), &cfg);
         settle(&mut sm);
         render(name, &sm, &cfg, &media, &stopped, false);
+    }
+    for (name, style) in [("question", IslandStyle::TopEdge), ("question_long", IslandStyle::FloatingPill)] {
+        let c2 = AppConfig { style, ..cfg.clone() };
+        let rows = question_of(name).map_or(1, |q| crate::ui::shell::question_rows(&d2d, q.0).len());
+        let mut sm = IslandStateMachine::new(&c2);
+        sm.show_ask(1, String::new(), String::new(), crate::ui::shell::question_size(rows), &c2);
+        settle(&mut sm);
+        render(name, &sm, &c2, &none, &stopped, false);
     }
     for (name, style) in [("ask_short", IslandStyle::TopEdge), ("ask_long", IslandStyle::TopEdge), ("ask_tricky", IslandStyle::FloatingPill)] {
         let mut c2 = cfg.clone();

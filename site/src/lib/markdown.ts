@@ -7,6 +7,7 @@ import { shots, light, frame } from './shots';
 /** Where links inside the Markdown lead on this site. Anything else goes to GitHub. */
 const LINKS: Record<string, string> = {
   '#features': '/features/',
+  '#live-activities-push-peeks-from-scripts': '/docs/scripting/',
   '#install': '/docs/install/',
   '#optional-setup': '/docs/',
   '#link-discord': '/docs/discord/',

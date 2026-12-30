@@ -275,7 +275,7 @@ fn draw_mixer(d2d: &D2dRenderer, data: &ShellData<'_>, mr: Rect, hits: &mut UiHi
     hits.scroll_max = data.app_sessions.len().saturating_sub(rows);
     if data.app_sessions.is_empty() {
         d2d.draw_text(
-            "No apps are playing audio",
+            "Apps show up here while they play sound",
             mr.x,
             mr.y + 48.0,
             mr.w,

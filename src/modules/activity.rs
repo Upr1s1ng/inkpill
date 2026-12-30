@@ -128,6 +128,17 @@ impl Activity {
 /// A script that dies without finishing must not pin its progress to the island for good.
 const JOB_STALE: Duration = Duration::from_secs(15 * 60);
 
+/// The question a script asks, as it is on screen.
+#[derive(Debug, Clone)]
+pub struct Card {
+    pub id: u32,
+    pub rows: Vec<String>,
+    pub buttons: Vec<String>,
+    pub shown: Instant,
+    /// Questions waiting behind this one.
+    pub more: usize,
+}
+
 /// Everything the shell shows that is not worth its own field in `ShellData`.
 #[derive(Default)]
 pub struct LiveInfo {
@@ -152,6 +163,8 @@ pub struct LiveInfo {
     pub calendar: crate::modules::agenda::LinkStatus,
     /// The file whose actions are open on the shelf, whether one is running, and how the last went.
     pub shelf_menu: Option<String>,
+    /// Step of the setup in the Settings window, 1-3; 0 = it isn't running.
+    pub setup: u8,
     pub shelf_busy: bool,
     pub shelf_note: &'static str,
     /// The page that is up for the phone.
@@ -169,6 +182,8 @@ pub struct LiveInfo {
     pub key_rec: Option<u8>,
     pub key_note: &'static str,
     pub agents: AgentsView,
+    /// The question of a script that is on screen.
+    pub question: Option<Card>,
     /// Text in the Settings search box.
     pub find: String,
     /// Last lines of the log (About page).

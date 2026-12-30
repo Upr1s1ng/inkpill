@@ -8,9 +8,9 @@
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange)
 ![AI assisted](https://img.shields.io/badge/made%20with-AI%20assistance-8a5cf6)
 
-A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of your screen: now playing with live karaoke lyrics, volume and brightness HUDs, timers, tasks, water reminders, a file shelf, a command bar and more. Written in **pure Rust** with Direct2D and DirectWrite. No Electron, no WebView. At rest with a song playing it uses about 35 MB of memory of its own.
+A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of your screen: now playing with live karaoke lyrics, volume and brightness HUDs, timers, tasks, water reminders, a file shelf, a command bar and more. Written in **pure Rust** with Direct2D and DirectWrite. No Electron, no WebView. Closed, with a song and its lyrics playing, it takes about 3 % of one processor core and 20 MB of memory of its own ([numbers](#how-much-it-uses)).
 
-![Inkpill home tab](docs/screenshots/home.png)
+![Inkpill in use: a song with lyrics, the open island, the command bar and a question from a script](docs/demo.gif)
 
 > **Made with AI.** This project was designed, written and is maintained by **Claude (Anthropic's AI coding agent) working with its human owner**, [@Upr1s1ng](https://github.com/Upr1s1ng). Most of the code, the documentation and the commit history are AI-generated and human-directed. Everything is open source: read it, test it, and file issues like with any other project. See [AI disclosure](#ai-disclosure).
 
@@ -18,7 +18,7 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 
 ## Contents
 
-[Features](#features) · [Install](#install) · [Setup for optional features](#optional-setup) · [Customise](#customise-everything) · [Shortcuts](#controls--shortcuts) · [Build](#build-from-source) · [Privacy](#privacy--network-use) · [Contributing](#contributing) · [AI disclosure](#ai-disclosure)
+[Features](#features) · [How much it uses](#how-much-it-uses) · [Similar apps](docs/COMPARISON.md) · [Install](#install) · [Setup for optional features](#optional-setup) · [Customise](#customise-everything) · [Shortcuts](#controls--shortcuts) · [Build](#build-from-source) · [Privacy](#privacy--network-use) · [Contributing](#contributing) · [AI disclosure](#ai-disclosure)
 
 ## Features
 
@@ -45,14 +45,15 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 - **AI agents (opt-in):** a dot while Claude Code or Codex works, a clear note when it needs you, is done or has failed, and a card to allow or deny what it asks for.
 - **Notifications (opt-in):** Windows notifications on the island with the app's logo, *Open* and per-app mute. One-time codes get a *Copy code* button and stay out of the clipboard history. The bell lists what came in, in memory only. To stop Windows showing its own pop-ups as well, use **Settings > Alerts > Windows' own pop-ups**.
 - **Quick controls:** Wi-Fi, Bluetooth, microphone mute, dark mode, keep the PC awake for a while (a cup on the island shows it), and which speakers and microphone Windows uses.
-- **Live activities:** call timer for meeting apps, browser downloads, and progress sent by your own scripts. Alerts queue up; swipe up or right-click to dismiss. Meetings, notifications, downloads and low battery that arrive while the island is open or hidden are kept and shown together afterwards. Windows' *Do not disturb* is respected.
+- **Live activities:** call timer for meeting apps, browser downloads, and progress sent by your own scripts. Alerts queue up; swipe up or right-click to dismiss. Meetings, notifications, downloads and low battery that arrive while the island is open or hidden are kept and shown together afterwards. Windows' *Do not disturb* is respected, quiet hours start and end when you like, and messages wait while a focus round runs.
+- **Scripts can ask:** `inkpill.exe --ask "Deploy?" --buttons Yes,No` puts a question on the island, waits for your click and prints the answer ([how](#live-activities-push-peeks-from-scripts)).
 - **Keyboard and Narrator:** Tab, arrows, Enter and Esc work in the open island and in Settings; Narrator reads alerts.
 - **Search:** installed apps, files, open windows, copied text, settings and commands in one list. Arrow keys choose, `Enter` opens, `Ctrl+Enter` shows a file in its folder.
 - **Calendar (opt-in):** copy your calendar's private iCal link and press *Paste link* in **Settings > Integrations**. Today's events on Home, a countdown on the closed island, and a *Join* button on the alert.
 - **Tabs:** Home (weather and system cards, in the order you pick; search, now playing, week strip, gauges, quick launch), Music, Tasks (natural times like `Gym 7pm`), Focus (Pomodoro, timer, stopwatch with laps), Water, Shelf & Clipboard (drag files in and out), Controls, Settings.
 - **Clipboard history:** click an entry to paste it into the window you were in, search it, drag text out, pin what should survive a restart, and list programs that are never recorded.
 - **Shelf:** zip files, share them, resize or convert pictures, copy the text in a picture. The original is never changed. With *Send to phone* on (off by default), scan a code to get the files on your phone over your own Wi-Fi ([how it is protected](docs/SEND_TO_PHONE.md)).
-- **Light on memory:** about 35 MB at rest and 40 to 60 MB while open (private memory of v0.1.82 on Windows 11, one 1080p screen at 100%, a song playing). The island is drawn by the processor, which keeps about 100 MB of graphics driver out of memory. **Appearance > Drawing** switches to the graphics card, which uses less processor time while the island is open.
+- **Light:** about 3 % of one processor core and 20 MB of memory while closed with a song playing. See [how much it uses](#how-much-it-uses), including what it costs while open.
 - **Gaming-safe:** hides over fullscreen apps, never steals focus, clicks outside the island pass through. Optional exclusion from screen capture (OBS, Zoom, Teams).
 
 <details>
@@ -80,10 +81,27 @@ A small, fast, hardware-accelerated **Dynamic Island** that lives at the top of 
 
 </details>
 
+## How much it uses
+
+Version 0.1.88 beside 0.1.87, running at the same moment on the same PC (Windows 11, one 1080p screen at 100 %), measured on 30 December 2026. Processor time is a share of **one** core. Memory is private memory, lowest to highest.
+
+| | 0.1.87 | 0.1.88 | 0.1.88, *Graphics card* |
+| --- | --- | --- | --- |
+| Closed, nothing playing | 2.3 %, 15-18 MB | 1.4 %, 12-14 MB | 1.3 %, 19-20 MB |
+| Closed, a song playing | 7.1 %, 24-35 MB | 1.4 %, 19 MB | 3.5 %, 47-171 MB |
+| Closed, a song with lyrics | 13.4 %, 25-38 MB | 2.8 %, 18-20 MB | 6.8 %, 69-176 MB |
+| Open on Home, a song playing | 62 %, 40-45 MB | 62 %, 32-40 MB | 17 %, 136 MB |
+
+The island is drawn by the processor unless you choose **Appearance > Drawing > Graphics card**. That saves about 100 MB of graphics driver and is the cheaper way while the island is closed. A song that switches between one and two rows at every line (large lyric text) took 7.1 %, against 17.6 % before. An open island is costly to draw that way, so if you keep it pinned open, choose the graphics card.
+
+How it was measured: copies running off-screen with an invented song, 60 seconds for each closed state and 40 seconds for the open one, after a pause to settle. The PC was busy with other work at the time, and figures move by a few points from run to run. Yours will differ.
+
 ## Install
 
 1. Download `inkpill.exe`, or the portable zip `inkpill-portable-x64.zip` (extract anywhere and run; settings stay in the `data` folder beside it, delete `portable.txt` to use AppData) from **[Releases](https://github.com/Upr1s1ng/inkpill/releases)**.
-2. Run it. Inkpill sits at the top of the screen; right-click the island or the tray icon for *Start with Windows* and *Quit*.
+2. Run it. Three short steps ask how the island should look, what it shows while closed and which extras you want; skip any of them. Inkpill sits at the top of the screen; right-click the island or the tray icon for *Start with Windows* and *Quit*.
+
+**With Scoop:** `scoop bucket add inkpill https://github.com/Upr1s1ng/inkpill`, then `scoop install inkpill/inkpill`. `scoop update inkpill` updates it.
 
 **Updating.** After the first install Inkpill updates itself: *Settings → Updates* checks the latest GitHub Release (automatically every 12 h unless you turn *Auto-check* off) and **Install & restart** downloads `inkpill.exe`, verifies it against the release's `SHA256SUMS.txt`, swaps it in and relaunches. Nothing installs without your click. Store (MSIX) installs update through the Store.
 
@@ -315,5 +333,14 @@ inkpill.exe --status "Building"
 inkpill.exe --clear
 inkpill.exe --timer 5 "Tea"
 ```
+
+**Ask a question.** `--ask` waits until you click a button on the island and prints its text:
+
+```powershell
+$answer = inkpill.exe --ask "Deploy to production?" --buttons Yes,No --wait 60
+if ($answer -eq "Yes") { .\deploy.ps1 }
+```
+
+One to four buttons (*Yes* and *No* if you give none) and up to 240 letters of text. `--wait` is in seconds, 300 if you leave it out. The exit code is 0 for an answer, 1 when nobody answered or Inkpill isn't running, and 2 for wrong arguments. The question waits while the island is open, hidden or in Do not disturb. PowerShell only waits when the answer is used, as above; batch files always do.
 
 These write one line to the local pipe `\\.\pipe\inkpill` (current user only, no remote clients), so any tool can do the same: `notify <title>|<subtitle>` or `progress <0-100> <label>`.

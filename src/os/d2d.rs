@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1GradientStopCollection,
     ID2D1HwndRenderTarget, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RadialGradientBrush,
-    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_BRUSH_PROPERTIES,
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND,
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
@@ -33,9 +33,12 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{
+    GetDC, ReleaseDC, SetDIBitsToDevice, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA, IWICBitmap,
-    IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapEncoderNoCache,
+    IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapEncoderNoCache, WICBitmapLockRead, WICRect,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -83,12 +86,38 @@ fn pick_family(dwrite: &IDWriteFactory, prefs: &[&'static str]) -> &'static str 
 pub type Bitmap = ID2D1Bitmap;
 pub type TextFormat = IDWriteTextFormat;
 
+/// Height in DIPs of what the closed island and its alerts are drawn into.
+const STRIP: f32 = 96.0;
+
+/// A part of the window: left, top, right, bottom in pixels.
+pub type Part = (i32, i32, i32, i32);
+
+/// Where frames go.
+enum Screen {
+    /// The graphics card draws the whole window.
+    Gpu(ID2D1HwndRenderTarget),
+    /// The processor draws into this bitmap and what it drew is copied to the window. Direct2D's
+    /// own window target in software mode costs more than twice as much per frame. This one has
+    /// only the top `STRIP` of the window, all the closed island needs: each frame moves the
+    /// whole bitmap around. `D2dRenderer::tall` is there while the island is open.
+    Cpu(IWICBitmap),
+    /// A bitmap in memory.
+    Memory,
+}
+
 pub struct D2dRenderer {
     pub factory: ID2D1Factory,
     pub dwrite: IDWriteFactory,
-    pub target: ID2D1RenderTarget,
-    hwnd_target: Option<ID2D1HwndRenderTarget>,
+    target: ID2D1RenderTarget,
+    screen: Screen,
+    /// Bitmap for the whole window, made when something taller than the strip is drawn.
+    tall: RefCell<Option<(ID2D1RenderTarget, IWICBitmap)>>,
+    use_tall: Cell<bool>,
+    /// The outline drawn last: an island needs it two or three times per frame.
+    outline: RefCell<Option<([f32; 6], ID2D1PathGeometry)>>,
     hwnd: HWND,
+    /// The part being drawn.
+    part: Cell<Part>,
     px_size: Cell<(u32, u32)>,
     dpi: Cell<f32>,
     /// Changes every time the device-dependent target is recreated and differs between
@@ -160,14 +189,18 @@ impl D2dRenderer {
         }
     }
 
-    fn create_hwnd_target(
+    fn make_target(
         factory: &ID2D1Factory,
         hwnd: HWND,
-        w: u32,
-        h: u32,
+        (w, h): (u32, u32),
         dpi: f32,
         force_gpu: bool,
-    ) -> windows::core::Result<ID2D1HwndRenderTarget> {
+    ) -> windows::core::Result<(ID2D1RenderTarget, Screen)> {
+        if !force_gpu && !on_gpu() {
+            let strip = (STRIP * dpi / 96.0).ceil() as u32;
+            let (target, bmp, _) = Self::make_bitmap(factory, w, h.min(strip), dpi)?;
+            return Ok((target, Screen::Cpu(bmp)));
+        }
         let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
             hwnd,
             pixelSize: D2D_SIZE_U {
@@ -176,8 +209,28 @@ impl D2dRenderer {
             },
             presentOptions: D2D1_PRESENT_OPTIONS_NONE,
         };
-        let gpu = force_gpu || on_gpu();
-        unsafe { factory.CreateHwndRenderTarget(&Self::rt_props(dpi, !gpu), &hwnd_props) }
+        let t = unsafe { factory.CreateHwndRenderTarget(&Self::rt_props(dpi, false), &hwnd_props)? };
+        Ok((t.cast()?, Screen::Gpu(t)))
+    }
+
+    fn make_bitmap(
+        factory: &ID2D1Factory,
+        w: u32,
+        h: u32,
+        dpi: f32,
+    ) -> windows::core::Result<(ID2D1RenderTarget, IWICBitmap, IWICImagingFactory)> {
+        unsafe {
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let bmp = wic.CreateBitmap(
+                w.max(1),
+                h.max(1),
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapCacheOnLoad,
+            )?;
+            let target = factory.CreateWicBitmapRenderTarget(&bmp, &Self::rt_props(dpi, true))?;
+            Ok((target, bmp, wic))
+        }
     }
 
     /// Creates a renderer bound to a window. `dpi` is the window DPI (96 = 100%);
@@ -193,9 +246,8 @@ impl D2dRenderer {
 
     fn for_window(hwnd: HWND, width_px: u32, height_px: u32, dpi: f32, gpu: bool) -> windows::core::Result<Self> {
         let factory = shared_factory()?;
-        let hwt = Self::create_hwnd_target(&factory, hwnd, width_px, height_px, dpi, gpu)?;
-        let target: ID2D1RenderTarget = hwt.cast()?;
-        let mut me = Self::finish(factory, target, Some(hwt), hwnd, (width_px, height_px), dpi)?;
+        let (target, screen) = Self::make_target(&factory, hwnd, (width_px, height_px), dpi, gpu)?;
+        let mut me = Self::finish(factory, target, screen, hwnd, (width_px, height_px), dpi)?;
         me.force_gpu = gpu;
         Ok(me)
     }
@@ -208,22 +260,11 @@ impl D2dRenderer {
     ) -> windows::core::Result<(Self, IWICBitmap, IWICImagingFactory)> {
         let factory: ID2D1Factory =
             unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
-        let wic: IWICImagingFactory =
-            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
-        let bmp = unsafe {
-            wic.CreateBitmap(
-                width_px,
-                height_px,
-                &GUID_WICPixelFormat32bppPBGRA,
-                WICBitmapCacheOnLoad,
-            )?
-        };
-        let target =
-            unsafe { factory.CreateWicBitmapRenderTarget(&bmp, &Self::rt_props(dpi, true))? };
+        let (target, bmp, wic) = Self::make_bitmap(&factory, width_px, height_px, dpi)?;
         let me = Self::finish(
             factory,
             target,
-            None,
+            Screen::Memory,
             HWND::default(),
             (width_px, height_px),
             dpi,
@@ -234,7 +275,7 @@ impl D2dRenderer {
     fn finish(
         factory: ID2D1Factory,
         target: ID2D1RenderTarget,
-        hwnd_target: Option<ID2D1HwndRenderTarget>,
+        screen: Screen,
         hwnd: HWND,
         px: (u32, u32),
         dpi: f32,
@@ -274,8 +315,12 @@ impl D2dRenderer {
             factory,
             dwrite,
             target,
-            hwnd_target,
+            screen,
+            tall: RefCell::new(None),
+            use_tall: Cell::new(false),
+            outline: RefCell::new(None),
             hwnd,
+            part: Cell::new((0, 0, 0, 0)),
             px_size: Cell::new(px),
             dpi: Cell::new(dpi),
             generation: Cell::new(next_generation()),
@@ -382,34 +427,37 @@ impl D2dRenderer {
     }
 
     /// Resizes the window target (pixels) and updates its DPI.
-    pub fn resize(&self, width_px: u32, height_px: u32, dpi: f32) {
-        self.px_size.set((width_px, height_px));
+    pub fn resize(&mut self, width_px: u32, height_px: u32, dpi: f32) {
+        let same = self.px_size.replace((width_px, height_px)) == (width_px, height_px);
         self.dpi.set(dpi);
-        unsafe {
-            self.target.SetDpi(dpi, dpi);
-            if let Some(h) = &self.hwnd_target {
+        unsafe { self.target.SetDpi(dpi, dpi) };
+        *self.tall.borrow_mut() = None;
+        match &self.screen {
+            Screen::Gpu(h) => unsafe {
                 let _ = h.Resize(&D2D_SIZE_U {
                     width: width_px.max(1),
                     height: height_px.max(1),
                 });
+            },
+            Screen::Cpu(_) if !same => {
+                self.recreate();
             }
+            _ => {}
         }
     }
 
     /// Recreates the GPU target after device loss. Returns true on success.
     pub fn recreate(&mut self) -> bool {
-        if self.hwnd_target.is_none() {
+        if matches!(self.screen, Screen::Memory) {
             return false;
         }
-        let (w, h) = self.px_size.get();
-        match Self::create_hwnd_target(&self.factory, self.hwnd, w, h, self.dpi.get(), self.force_gpu) {
-            Ok(hwt) => {
-                let Ok(rt) = hwt.cast::<ID2D1RenderTarget>() else {
-                    return false;
-                };
+        match Self::make_target(&self.factory, self.hwnd, self.px_size.get(), self.dpi.get(), self.force_gpu) {
+            Ok((rt, screen)) => {
                 unsafe { rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
                 self.target = rt;
-                self.hwnd_target = Some(hwt);
+                self.screen = screen;
+                *self.tall.borrow_mut() = None;
+                self.use_tall.set(false);
                 *self.solid.borrow_mut() = None;
                 self.stops.borrow_mut().clear();
                 self.generation.set(next_generation());
@@ -420,16 +468,144 @@ impl D2dRenderer {
     }
 
     pub fn begin_draw(&self) {
+        let (w, h) = self.px_size.get();
+        self.begin_part((0, 0, w as i32, h as i32));
+    }
+
+    /// The target of the frame being drawn. All of them can use the same brushes and pictures.
+    fn with_target<R>(&self, f: impl FnOnce(&ID2D1RenderTarget) -> R) -> R {
+        match &*self.tall.borrow() {
+            Some((t, _)) if self.use_tall.get() => f(t),
+            _ => f(&self.target),
+        }
+    }
+
+    fn rt(&self) -> ID2D1RenderTarget {
+        self.with_target(Clone::clone)
+    }
+
+    /// Starts a frame that draws only this part of the window. The graphics card always draws
+    /// all of it.
+    pub fn begin_part(&self, px: Part) {
+        let (w, h) = self.px_size.get();
+        let px = (px.0.max(0), px.1.max(0), px.2.min(w as i32), px.3.min(h as i32));
+        self.part.set(px);
+        if self.draws_parts() {
+            let strip = (STRIP * self.dpi.get() / 96.0).ceil() as i32;
+            self.use_tall.set(px.3 > strip);
+            let mut tall = self.tall.borrow_mut();
+            if self.use_tall.get() && tall.is_none() {
+                *tall = Self::make_bitmap(&self.factory, w, h, self.dpi.get()).ok().map(|(t, b, _)| {
+                    unsafe { t.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
+                    (t, b)
+                });
+            }
+        }
+        let rt = self.rt();
         unsafe {
-            self.target.BeginDraw();
-            self.target.SetTransform(&Matrix3x2::identity());
-            self.target.Clear(Some(&D2D1_COLOR_F {
+            rt.BeginDraw();
+            rt.SetTransform(&Matrix3x2::identity());
+            if self.draws_parts() {
+                let k = 96.0 / self.dpi.get();
+                let r = D2D_RECT_F { left: px.0 as f32 * k, top: px.1 as f32 * k, right: px.2 as f32 * k, bottom: px.3 as f32 * k };
+                rt.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED);
+            }
+            rt.Clear(Some(&D2D1_COLOR_F {
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
                 a: 0.0,
             }));
         }
+    }
+
+    /// Does the processor draw? Then a frame can be a part of the window, and be `capture`d.
+    pub fn draws_parts(&self) -> bool {
+        matches!(self.screen, Screen::Cpu(_))
+    }
+
+    /// Lets go of the big bitmap while only the closed island is drawn.
+    pub fn trim(&self) {
+        if !self.use_tall.get() {
+            *self.tall.borrow_mut() = None;
+        }
+    }
+
+    /// Draws a part without showing it and returns its pixels, row by row (premultiplied BGRA).
+    pub fn capture(&self, px: Part, draw: impl FnOnce()) -> Option<Vec<u32>> {
+        self.begin_part(px);
+        draw();
+        self.finish_frame().ok()?;
+        let (l, t, r, b) = self.part.get();
+        let mut out = Vec::with_capacity(((r - l).max(0) * (b - t).max(0)) as usize);
+        self.read_rows(|row| out.extend_from_slice(row)).ok()?;
+        Some(out)
+    }
+
+    /// Puts `area` of `pixels`, a picture of `part`, on the window.
+    pub fn show(&self, area: Part, pixels: &[u32], part: Part) {
+        let stride = part.2 - part.0;
+        let first = ((area.1 - part.1) * stride + area.0 - part.0).max(0) as usize;
+        let last = ((area.3 - 1 - part.1) * stride + area.2 - part.0).max(0) as usize;
+        if area.2 > area.0 && area.3 > area.1 && last <= pixels.len() && first < last {
+            // Safe to read from the start of the first row to the end of the last.
+            self.to_window(area, pixels[(area.1 - part.1) as usize * stride as usize..].as_ptr(), stride, area.0 - part.0);
+        }
+    }
+
+    /// `from_x`: where in each row of `stride` pixels the area begins.
+    fn to_window(&self, area: Part, rows: *const u32, stride: i32, from_x: i32) {
+        let (w, h) = (area.2 - area.0, area.3 - area.1);
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: stride,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        unsafe {
+            let dc = GetDC(Some(self.hwnd));
+            SetDIBitsToDevice(dc, area.0, area.1, w as u32, h as u32, from_x, 0, 0, h as u32, rows as *const _, &info, DIB_RGB_COLORS);
+            ReleaseDC(Some(self.hwnd), dc);
+        }
+    }
+
+    /// Hands out each row of the part just drawn.
+    fn read_rows(&self, mut row: impl FnMut(&[u32])) -> windows::core::Result<()> {
+        let (l, t, r, b) = self.part.get();
+        self.with_pixels(t, b, |bits, stride| {
+            for y in 0..(b - t) as usize {
+                // Inside the rows that are locked.
+                row(unsafe { std::slice::from_raw_parts(bits.add(y * stride + l as usize), (r - l).max(0) as usize) });
+            }
+        })
+    }
+
+    /// Locks the rows `t..b` of the bitmap in use: a pointer to the first and their width.
+    fn with_pixels(&self, t: i32, b: i32, f: impl FnOnce(*const u32, usize)) -> windows::core::Result<()> {
+        let tall = self.tall.borrow();
+        let bmp = match (&*tall, &self.screen) {
+            (Some((_, bmp)), _) if self.use_tall.get() => bmp,
+            (_, Screen::Cpu(bmp)) => bmp,
+            _ => return Ok(()),
+        };
+        unsafe {
+            let (mut w, mut h) = (0, 0);
+            bmp.GetSize(&mut w, &mut h)?;
+            let b = b.min(h as i32);
+            if b <= t {
+                return Ok(());
+            }
+            let lock = bmp.Lock(&WICRect { X: 0, Y: t, Width: w as i32, Height: b - t }, WICBitmapLockRead.0 as u32)?;
+            let (mut len, mut bits) = (0u32, std::ptr::null_mut());
+            lock.GetDataPointer(&mut len, &mut bits)?;
+            f(bits as *const u32, lock.GetStride()? as usize / 4);
+        }
+        Ok(())
     }
 
     /// Waits for the screen's next refresh. The graphics card does that inside `end_draw`; the
@@ -444,9 +620,24 @@ impl D2dRenderer {
 
     /// Ends the frame. Returns `Err(true)` when the target must be recreated.
     pub fn end_draw(&self) -> Result<(), bool> {
-        match unsafe { self.target.EndDraw(None, None) } {
-            Ok(()) => Ok(()),
-            Err(e) => Err(e.code().0 == D2DERR_RECREATE_TARGET),
+        self.finish_frame()?;
+        if self.draws_parts() {
+            let part = self.part.get();
+            let shown = self.with_pixels(part.1, part.3, |bits, stride| {
+                self.to_window(part, bits, stride as i32, part.0);
+            });
+            return shown.map_err(|_| false);
+        }
+        Ok(())
+    }
+
+    fn finish_frame(&self) -> Result<(), bool> {
+        let rt = self.rt();
+        unsafe {
+            if self.draws_parts() {
+                rt.PopAxisAlignedClip();
+            }
+            rt.EndDraw(None, None).map_err(|e| e.code().0 == D2DERR_RECREATE_TARGET)
         }
     }
 
@@ -593,13 +784,13 @@ impl D2dRenderer {
                 radiusX: rx,
                 radiusY: ry,
             };
-            unsafe { self.target.FillEllipse(&ell, &b) };
+            unsafe { self.rt().FillEllipse(&ell, &b) };
         }
     }
 
     pub fn fill_rect(&self, x: f32, y: f32, w: f32, h: f32, color: D2D1_COLOR_F) {
         if let Ok(b) = self.brush(color) {
-            unsafe { self.target.FillRectangle(&rect(x, y, w, h), &b) };
+            unsafe { self.rt().FillRectangle(&rect(x, y, w, h), &b) };
         }
     }
 
@@ -614,7 +805,7 @@ impl D2dRenderer {
                 radiusX: r,
                 radiusY: r,
             };
-            unsafe { self.target.FillRoundedRectangle(&rr, &b) };
+            unsafe { self.rt().FillRoundedRectangle(&rr, &b) };
         }
     }
 
@@ -640,7 +831,7 @@ impl D2dRenderer {
                 radiusX: (r - i).max(0.0),
                 radiusY: (r - i).max(0.0),
             };
-            unsafe { self.target.DrawRoundedRectangle(&rr, &b, stroke, None) };
+            unsafe { self.rt().DrawRoundedRectangle(&rr, &b, stroke, None) };
         }
     }
 
@@ -665,7 +856,7 @@ impl D2dRenderer {
                 radiusX: r,
                 radiusY: r,
             };
-            unsafe { self.target.FillRoundedRectangle(&rr, &b) };
+            unsafe { self.rt().FillRoundedRectangle(&rr, &b) };
         }
     }
 
@@ -690,7 +881,7 @@ impl D2dRenderer {
                 radiusX: r,
                 radiusY: r,
             };
-            unsafe { self.target.FillRoundedRectangle(&rr, &b) };
+            unsafe { self.rt().FillRoundedRectangle(&rr, &b) };
         }
     }
 
@@ -717,7 +908,7 @@ impl D2dRenderer {
                 radiusX: (r - i).max(0.0),
                 radiusY: (r - i).max(0.0),
             };
-            unsafe { self.target.DrawRoundedRectangle(&rr, &b, stroke, None) };
+            unsafe { self.rt().DrawRoundedRectangle(&rr, &b, stroke, None) };
         }
     }
 
@@ -725,7 +916,7 @@ impl D2dRenderer {
     pub fn push_clip_aliased(&self, x: f32, y: f32, w: f32, h: f32) {
         let r = rect(x, y, w.max(1.0), h.max(1.0));
         unsafe {
-            self.target.PushAxisAlignedClip(
+            self.rt().PushAxisAlignedClip(
                 &r,
                 windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED,
             );
@@ -735,13 +926,13 @@ impl D2dRenderer {
     pub fn push_clip(&self, x: f32, y: f32, w: f32, h: f32) {
         let r = rect(x, y, w.max(1.0), h.max(1.0));
         unsafe {
-            self.target
+            self.rt()
                 .PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
     }
 
     pub fn pop_clip(&self) {
-        unsafe { self.target.PopAxisAlignedClip() };
+        unsafe { self.rt().PopAxisAlignedClip() };
     }
 
     /// Pushes a layer that fades everything drawn until `pop_layer`.
@@ -762,12 +953,12 @@ impl D2dRenderer {
             layerOptions: D2D1_LAYER_OPTIONS_NONE,
             ..Default::default()
         };
-        unsafe { self.target.PushLayer(&params, None) };
+        unsafe { self.rt().PushLayer(&params, None) };
         true
     }
 
     pub fn pop_layer(&self) {
-        unsafe { self.target.PopLayer() };
+        unsafe { self.rt().PopLayer() };
     }
 
     /// Translates subsequent drawing (used for slide-in content transitions).
@@ -781,12 +972,12 @@ impl D2dRenderer {
             M31: cx * (1.0 - s),
             M32: cy * (1.0 - s),
         };
-        unsafe { self.target.SetTransform(&m) };
+        unsafe { self.rt().SetTransform(&m) };
     }
 
     pub fn set_offset(&self, dx: f32, dy: f32) {
         unsafe {
-            self.target.SetTransform(&Matrix3x2::translation(dx, dy));
+            self.rt().SetTransform(&Matrix3x2::translation(dx, dy));
         }
     }
 
@@ -801,6 +992,12 @@ impl D2dRenderer {
         bottom_r: f32,
         ear_r: f32,
     ) -> Option<ID2D1PathGeometry> {
+        let key = [x, y, w, h, bottom_r, ear_r];
+        if let Some((k, path)) = &*self.outline.borrow() {
+            if *k == key {
+                return Some(path.clone());
+            }
+        }
         let path: ID2D1PathGeometry = unsafe { self.factory.CreatePathGeometry() }.ok()?;
         let sink = unsafe { path.Open() }.ok()?;
         let ear = ear_r.min(h * 0.45).max(2.0);
@@ -835,6 +1032,7 @@ impl D2dRenderer {
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close().ok()?;
         }
+        *self.outline.borrow_mut() = Some((key, path.clone()));
         Some(path)
     }
 
@@ -854,7 +1052,7 @@ impl D2dRenderer {
                 radiusX: r,
                 radiusY: r,
             };
-            unsafe { self.target.FillRoundedRectangle(&shape, &b) };
+            unsafe { self.rt().FillRoundedRectangle(&shape, &b) };
         }
     }
 
@@ -872,7 +1070,7 @@ impl D2dRenderer {
         let mut clear = color;
         clear.a = 0.0;
         if let Ok(b) = self.radial_gradient(glow.0, glow.1, glow.2, glow.3, color, clear) {
-            unsafe { self.target.FillGeometry(&path, &b, None) };
+            unsafe { self.rt().FillGeometry(&path, &b, None) };
         }
     }
 
@@ -894,11 +1092,11 @@ impl D2dRenderer {
         };
         unsafe {
             if let Ok(grad) = self.linear_gradient(y, y + h, top_col, bot_col) {
-                self.target.FillGeometry(&path, &grad, None);
+                self.rt().FillGeometry(&path, &grad, None);
             }
             if border_col.a > 0.0 {
                 if let Ok(b) = self.brush(border_col) {
-                    self.target.DrawGeometry(&path, &b, 1.0, None);
+                    self.rt().DrawGeometry(&path, &b, 1.0, None);
                 }
             }
         }
@@ -911,7 +1109,7 @@ impl D2dRenderer {
                 radiusX: r,
                 radiusY: r,
             };
-            unsafe { self.target.FillEllipse(&ell, &b) };
+            unsafe { self.rt().FillEllipse(&ell, &b) };
         }
     }
 
@@ -922,14 +1120,14 @@ impl D2dRenderer {
                 radiusX: r,
                 radiusY: r,
             };
-            unsafe { self.target.DrawEllipse(&ell, &b, stroke, None) };
+            unsafe { self.rt().DrawEllipse(&ell, &b, stroke, None) };
         }
     }
 
     pub fn draw_line(&self, x1: f32, y1: f32, x2: f32, y2: f32, color: D2D1_COLOR_F, stroke: f32) {
         if let Ok(b) = self.brush(color) {
             unsafe {
-                self.target
+                self.rt()
                     .DrawLine(pt(x1, y1), pt(x2, y2), &b, stroke, self.round_cap.as_ref());
             }
         }
@@ -985,7 +1183,7 @@ impl D2dRenderer {
             sink.EndFigure(D2D1_FIGURE_END_OPEN);
             let _ = sink.Close();
             if let Ok(b) = self.brush(color) {
-                self.target
+                self.rt()
                     .DrawGeometry(&path, &b, stroke, self.round_cap.as_ref());
             }
         }
@@ -1013,7 +1211,7 @@ impl D2dRenderer {
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             let _ = sink.Close();
             if let Ok(b) = self.brush(color) {
-                self.target.FillGeometry(&path, &b, None);
+                self.rt().FillGeometry(&path, &b, None);
             }
         }
     }
@@ -1038,7 +1236,7 @@ impl D2dRenderer {
             sink.EndFigure(D2D1_FIGURE_END_OPEN);
             let _ = sink.Close();
             if let Ok(b) = self.brush(color) {
-                self.target
+                self.rt()
                     .DrawGeometry(&path, &b, stroke, self.round_cap.as_ref());
             }
         }
@@ -1075,7 +1273,7 @@ impl D2dRenderer {
                 2 => DWRITE_TEXT_ALIGNMENT_TRAILING,
                 _ => DWRITE_TEXT_ALIGNMENT_LEADING,
             });
-            self.target.DrawText(
+            self.rt().DrawText(
                 &wide,
                 fmt,
                 &rect(x, y, w, h.max(1.0)),
@@ -1189,7 +1387,7 @@ impl D2dRenderer {
                 radiusX: r,
                 radiusY: r,
             };
-            self.target.FillRoundedRectangle(&rr, &brush);
+            self.rt().FillRoundedRectangle(&rr, &brush);
         }
     }
 }
