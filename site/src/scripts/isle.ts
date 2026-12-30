@@ -69,7 +69,7 @@ export class Isle extends EventTarget {
     this.next = t + this.x.tick(this.i) - 4;
     const [left, top, w, h] = [0, 1, 2, 3].map((n) => this.x.bound(this.i, n));
     // On a narrow screen the open panel shrinks to fit; the resting island keeps its size.
-    this.fit = Math.min(1, (this.w - 28) / w);
+    this.fit = Math.min(innerHeight > 620 ? Number(this.host.dataset.zoom ?? 1) : 1, (this.w / 2 - 14) / Math.max(FULL / 2 - left, left + w - FULL / 2));
     const px = this.c.canvas.width / this.w * this.fit;
     paint(this.x, this.i, this.c, px, (this.c.canvas.width - FULL * px) / 2);
     const box = [(this.w - FULL * this.fit) / 2 + left * this.fit, top * this.fit, w * this.fit, h * this.fit].map((v) => v.toFixed(1)).join();
@@ -160,6 +160,9 @@ export class Isle extends EventTarget {
     this.wake(true);
   }
   alert(name: string) { this.x.alert(this.i, ALERTS.indexOf(name)); this.wake(true); }
+  /** One moment of the day on the home page. */
+  moment(n: number) { this.x.moment(this.i, n); this.wake(true); }
+  home(on: boolean) { this.x.show_home(this.i, on ? 1 : 0); this.wake(true); }
   tab(name: string) { this.x.hold_tab(this.i, TABS.indexOf(name)); this.wake(true); }
   get current() { return TABS[this.x.tab(this.i)]; }
   get open() { return !!(this.x.flags(this.i) & 8); }

@@ -101,21 +101,45 @@ main:focus { outline: 0; }
 .hero .get { justify-items: start; }
 .hero .get p { font-size: 16px; }
 
-/* Each of these lines is the top of a screen, so that's where the island hangs */
+/* The sea in motion lies over its still picture (scripts/water.ts) */
+.water { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; }
+
+/* A day: the screen stays put while scrolling moves the clock (scripts/day.ts) */
+.stage { --dark: 0; position: relative; isolation: isolate; overflow: clip; min-height: 100svh; display: grid; align-content: end; gap: 28px 60px; padding: 0 var(--gut) clamp(32px, 5.5vh, 64px); color: var(--ink); color-scheme: light; background: #93a7b6; }
+.stage.late { color-scheme: dark; }
+.stage img { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; object-position: 72% 60%; }
+.stage .by-night { opacity: var(--dark); }
+.stage .isle { position: absolute; z-index: 5; inset: 0 0 auto; height: 500px; pointer-events: none; }
+.stage .isle .touch { pointer-events: auto; }
+.moment h2 { font-size: clamp(min(40px, 10.4vw), 5.6vw, 88px); line-height: 1; letter-spacing: -.03em; max-width: 13ch; }
+.moment p { margin-top: 20px; max-width: 45ch; font-size: clamp(18px, 1.35vw, 21px); line-height: 1.5; }
+.times { list-style: none; margin: 0; padding: 0; display: grid; justify-items: end; }
+.times button { min-width: 44px; min-height: 40px; padding: 0; border: 0; background: none; cursor: pointer; text-align: right; font-size: 18px; font-variant-numeric: tabular-nums; }
+.times button:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em; }
+.times button[aria-current] { font-weight: 700; font-size: 26px; }
+@media (scripting: none) { .moment + .moment { margin-top: 44px; } .stage { padding-top: 120px; } .times { display: none; } }
+@media (scripting: enabled) {
+  .day { height: 580svh; }
+  .stage { position: sticky; top: 0; height: 100svh; min-height: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  .moments { display: grid; }
+  .moment { grid-area: 1 / 1; align-self: end; opacity: 0; transition: opacity .3s; }
+  .moment:not(.on) { pointer-events: none; user-select: none; }
+  .moment.on { opacity: 1; transition: opacity .45s .2s; }
+}
+
+/* The line is the top of a screen, so that's where the island hangs */
 .rest { padding: var(--gap) var(--gut) 0; }
 .edge { border-top: 2px solid var(--edge); }
-.rest h2 { max-width: 15ch; margin-bottom: clamp(48px, 6vw, 88px); }
-.rest li { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 0 clamp(24px, 5vw, 80px); min-height: 168px; }
-.rest ul { list-style: none; margin: 0; padding: 0; }
-.rest .words { padding: 22px 0 44px; }
-.rest h3 + p { margin-top: 6px; color: var(--slate); max-width: 40ch; }
-.rest .isle { height: 96px; }
+.rest .edge { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0 clamp(24px, 5vw, 80px); }
+.rest .words { padding-top: 30px; }
+.rest h2 + p { margin-top: 12px; color: var(--slate); }
+.rest .isle { height: 120px; }
 .pick { display: flex; flex-wrap: wrap; gap: 8px; }
 .pick button { min-height: 44px; padding: 0 17px; border: 1px solid var(--ring); border-radius: 22px; background: none; cursor: pointer; font-size: 16px; transition: background-color .15s, color .15s, border-color .15s; }
 .pick button:hover { border-color: var(--ink); }
 .pick button:focus-visible { border-radius: 22px; }
 .pick [aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--mist); }
-.rest .pick { margin-top: 16px; }
+.rest .pick { margin-top: 26px; }
 
 .tour { padding: var(--gap) var(--gut) 0; }
 .tour .head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 60px; align-items: end; margin-bottom: clamp(32px, 4vw, 56px); }
@@ -241,10 +265,10 @@ footer .legal { margin-top: 52px; font-size: 15px; } footer .legal p { max-width
 }
 @media (max-width: 900px) {
   .hero .say { grid-template-columns: minmax(0, 1fr); }
-  .two, .files, .f .wrap, .rest li, .tour .head, .about, .docs, .log section { grid-template-columns: minmax(0, 1fr); }
+  .two, .files, .f .wrap, .rest .edge, .tour .head, .about, .docs, .log section { grid-template-columns: minmax(0, 1fr); }
   /* The island hangs from the line, so it comes first. */
   .rest .isle, .f .pics { order: -1; }
-  .rest .isle { height: 78px; } .rest .words { padding-top: 0; }
+  .rest .isle { height: 104px; } .rest .words { padding-top: 0; }
   .f .stackv { padding-top: 28px; }
   .side { position: static; } .side ul { display: flex; flex-wrap: wrap; gap: 0 22px; }
 }
@@ -252,13 +276,23 @@ footer .legal { margin-top: 52px; font-size: 15px; } footer .legal p { max-width
   body { font-size: 17px; }
   .top { height: 60px; }
   .home .top { margin-top: 46px; }
+  .stage { grid-template-columns: minmax(0, 1fr); }
+  .times { display: flex; justify-content: space-between; align-items: baseline; }
+  .times button, .times button[aria-current] { min-width: 0; min-height: 44px; font-size: 16px; }
   .desk { margin-inline: calc(var(--gut) * -1); border-radius: 0; }
   .desk .isle { height: 292px; } .desk img { object-position: 0 60%; }
   .know dl > div, .list a { grid-template-columns: minmax(0, 1fr); }
   footer .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } footer .cols > :first-child { grid-column: 1 / -1; }
 }
-@media (max-aspect-ratio: 1/1) { .hero .sea { object-position: 58% 39%; } }
-@media (max-width: 760px) and (max-aspect-ratio: 1/1) { .hero .sea { top: -8%; height: 108%; } }
+@media (max-aspect-ratio: 1/1) { .hero .sea, .stage img { object-position: 58% 39%; } }
+@media (max-width: 760px) and (max-aspect-ratio: 1/1) { .hero .sea, .stage img { top: -8%; height: 108%; } }
+/* A phone on its side */
+@media (max-height: 520px) {
+  .stage { grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 12px; }
+  .moment h2 { font-size: 30px; max-width: none; } .moment p { margin-top: 8px; font-size: 16px; max-width: 70ch; }
+  .times { display: flex; gap: 28px; align-items: baseline; }
+  .times button, .times button[aria-current] { min-height: 40px; font-size: 16px; }
+}
 @media (max-width: 600px) {
   .stack thead { display: none; }
   .stack, .stack tbody, .stack tr, .stack td { display: block; }

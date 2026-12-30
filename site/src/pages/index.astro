@@ -9,10 +9,14 @@ import { SITE_URL } from '../../site.config.mjs';
 
 const heroSizes = 'max(100vw, 160vh)';
 const exe = release.assets[0];
-const resting = [
-  ['music', 'Music', 'The title, or the words as they’re sung.'],
-  ['timer', 'A timer', 'Tea, laundry, twenty-five minutes of work.'],
-  ['download', 'A download', 'How far along, how fast, and then it’s gone.'],
+const [day, night] = seas;
+const moments = [
+  ['8:10', 'Headphones on', 'It says they’ve connected and how much battery is left. Then it goes back to the song, and the words light up as they’re sung.'],
+  ['10:30', 'Claude has a question', 'Claude Code and Codex can ask from up there, so you don’t have to go looking for the right window. Go on, press Allow.'],
+  ['13:05', 'There’s your code', 'When a message with a security code reaches Windows, you can copy it straight from the island.'],
+  ['16:00', 'Tea, four minutes', 'Type “t 4m tea” and a countdown appears in the little bubble, right beside the song. Click the bubble and they swap places.'],
+  ['18:45', 'Stop checking the download', 'You can see how far along it is and how fast it’s going, and it tells you when it’s done.'],
+  ['23:20', 'Nothing left to say', 'Then it’s just a pair of eyes, and after a while they doze off.'],
 ];
 const alerts = [['charging', 'Plug in the charger'], ['headphones', 'Connect headphones'], ['message', 'Get a message'], ['volume', 'Turn the volume'], ['offline', 'Lose the internet']];
 const tabs = [
@@ -52,14 +56,23 @@ const data = [
     </div>
   </section>
 
-  <section class="rest"><div class="wrap">
-    <h2>Small until you need it</h2>
-    <ul>
-      {resting.map(([s, t, p]) => <li class="edge"><div class="words"><h3>{t}</h3><p>{p}</p></div><div class="isle" data-scene={s} data-still></div></li>)}
-      <li class="edge"><div class="words"><h3>Something that just happened</h3><p>It tells you once, then gets out of the way.</p>
-        <div class="pick" id="alerts">{alerts.map(([n, t]) => <button type="button" data-alert={n}>{t}</button>)}</div></div>
-        <div class="isle" data-scene="idle" data-still id="peek"></div></li>
-    </ul>
+  <section class="day" id="day" aria-label="A day with it">
+    <div class="stage">
+      {[[day, 'by-day'], [night, 'by-night']].map(([s, name]) => <picture>
+        <source media={UPRIGHT} type="image/avif" srcset={s.tall} sizes={uprightSizes} />
+        <source type="image/avif" srcset={s.wide} sizes={heroSizes} />
+        <img src={s.jpg.src} width={s.jpg.attributes.width} height={s.jpg.attributes.height} alt="" class={name} loading="lazy" />
+      </picture>)}
+      <div class="isle" data-scene="idle" data-zoom="1.3" id="today"></div>
+      <div class="moments">{moments.map(([time, title, text], i) => <article class:list={['moment', { on: i === 0 }]}><h2><span class="sr">{time}, </span>{title}</h2><p>{text}</p></article>)}</div>
+      <ol class="times" aria-label="Time of day">{moments.map(([time, title], i) => <li><button type="button" aria-label={`${time}, ${title}`} aria-current={i === 0 ? 'step' : undefined}>{time}</button></li>)}</ol>
+    </div>
+  </section>
+
+  <section class="rest"><div class="wrap edge">
+    <div class="words"><h2>Make something happen</h2><p>It tells you once, then gets out of the way.</p>
+      <div class="pick" id="alerts">{alerts.map(([n, t]) => <button type="button" data-alert={n}>{t}</button>)}</div></div>
+    <div class="isle" data-scene="idle" data-still data-zoom="1.3" id="peek"></div>
   </div></section>
 
   <section class="tour"><div class="wrap">

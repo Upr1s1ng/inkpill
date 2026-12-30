@@ -19,7 +19,9 @@ Site changes need no app version bump or release tag.
 | `src/engine/inkpill.wasm` | The built engine. Committed, because Cloudflare's build has no Rust |
 | `src/scripts/canvas.ts` | Draws the engine's shapes and text on a canvas |
 | `src/scripts/isle.ts` | One island: pointer, touch, keyboard, typing, pausing off screen |
-| `src/scripts/home.ts` | The home page's buttons |
+| `src/scripts/water.ts` | Moves the sea over its still picture (WebGL): swell, clouds, the lamp, rings under the pointer. Without WebGL, or with reduced motion, the picture stays |
+| `src/scripts/day.ts` | The day on the home page: scrolling moves the clock, the light and the island. The moments themselves are in `Island::moment` in `engine/src/demo.rs`, in the same order as in `index.astro` |
+| `src/scripts/home.ts` | The home page's buttons, and the island opening once by itself |
 | `assets/sea.py` | Paints the sea, by day or with `night`. `src/assets/sea.jpg` and `sea-night.jpg` are 2880 by 1800, the `-tall` ones 1170 by 2535 |
 | `src/styles/site.css` | Grey sea, one ink, by day and by night (`light-dark()`). An island hangs from the top edge of whatever it's on |
 | `src/scripts/theme.ts`, `public/theme.js` | The light and dark switch. The page follows the system until someone picks the other one, and the islands follow the page |

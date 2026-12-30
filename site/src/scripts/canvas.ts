@@ -244,6 +244,8 @@ export interface Engine {
   ask(i: number, len: number): void;
   alert(i: number, n: number): void;
   hold_tab(i: number, n: number): void;
+  moment(i: number, n: number): void;
+  show_home(i: number, on: number): void;
   tab(i: number): number;
   label(i: number): number;
   typed(i: number): number;

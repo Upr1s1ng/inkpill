@@ -12,6 +12,7 @@ use crate::covers;
 use crate::modules::audio::SoundDevice;
 use crate::modules::notifications::{History, Toast};
 use crate::modules::quick::{Awake, Quick, SoundView};
+use crate::modules::agents::{Agent, Ask, Show, Summary, ASK_GUARD};
 use crate::modules::activity::{self, Activity, ActivityKind, Live, LiveInfo, Running, Stage};
 use crate::modules::audio::AppAudioSession;
 use crate::modules::brightness::BrightnessState;
@@ -24,6 +25,7 @@ use crate::modules::lyrics::{active_line_index, LrcLine, LyricsResult};
 use crate::modules::media::{accent_color, ArtImage, MediaSnapshot};
 use crate::modules::shelf::ShelfItem;
 use crate::modules::shortcuts::AppShortcut;
+use crate::modules::slots::Slot;
 use crate::modules::spotify::{playlist_rows, Device, Playlist, QueueItem, SpStatus, SpView, SpotifyState};
 use crate::modules::stopwatch::Stopwatch;
 use crate::modules::sysstats::SysStats;
@@ -107,6 +109,7 @@ const SONGS: [Song; 3] = [
 
 const LOOKAHEAD: f64 = 0.4;
 const SWAP_SECS: f32 = 0.5;
+const CODE: &str = "482913";
 const ACCENT_SECS: f32 = 0.6;
 const DEFAULT_ACCENT: (u8, u8, u8) = (77, 171, 255);
 /// Room around the panel, as in the app's own window.
@@ -511,6 +514,8 @@ impl Island {
         self.sm.set_bubble(stage.side.is_some());
         let w = if matches!(stage.main, Some(Live::Timer | Live::Stopwatch)) {
             Some(250.0)
+        } else if let (Some(Live::Agent), Some(s)) = (stage.main, &self.live.agents.summary) {
+            Some(shell::agent_live_width(&self.d2d, s))
         } else if let Some(a) = stage.main.and_then(|l| self.live.activity(l)) {
             let tw = self.d2d.measure_text(&a.label, &self.d2d.font_small);
             let dw = if a.detail.is_empty() { 44.0 } else { self.d2d.measure_text(&a.detail, &self.d2d.font_semibold) };
@@ -889,6 +894,19 @@ impl Island {
                 self.live.quick.view = SoundView::Apps;
             }
             AwakeOff => self.live.quick.awake = None,
+            CopyCode(_) => {
+                let cfg = self.cfg.clone();
+                self.sm.collapse(&cfg);
+                self.say(PeekKind::Copied, "Copied", CODE);
+            }
+            AgentAnswer(..) => {
+                if self.live.agents.ask.as_ref().is_some_and(|a| a.shown.elapsed() < ASK_GUARD) {
+                    return;
+                }
+                self.end_ask();
+            }
+            // There is no window to bring forward here.
+            AgentOpen => {}
             _ => self.only_in_app("Not on this page"),
         }
         self.update_live_width();
@@ -917,6 +935,83 @@ impl Island {
         let cfg = self.cfg.clone();
         self.sm.collapse(&cfg);
         self.say(k, t, s);
+    }
+
+    /// One moment of the day on the home page (see `day.ts`). Each starts from nothing, so they
+    /// can come in any order.
+    pub fn moment(&mut self, n: u32) {
+        self.focus(None);
+        self.cfg.slots = [Slot::Nothing, Slot::Eyes, Slot::Nothing];
+        self.cfg.mascot_idle_secs = 3;
+        let cfg = self.cfg.clone();
+        self.sm.pinned_open = false;
+        self.sm.collapse(&cfg);
+        self.live.agents = Default::default();
+        self.live.download = None;
+        self.fetching = None;
+        self.quick = TimerState::new_quick();
+        self.swap_live = None;
+        self.show_lyrics = true;
+        match n {
+            0 => {
+                self.play(2, 6.0);
+                self.alert(1);
+            }
+            1 => self.show_ask(),
+            2 => {
+                self.live.toasts.add(Toast { id: 2, app: "Messages".into(), title: "Example Bank".into(), code: Some(CODE.into()), ..Default::default() });
+                self.say(PeekKind::Toast(2), "Example Bank", "Your security code is 482913");
+                // It waits for the reader.
+                if let Some(p) = &mut self.sm.peek {
+                    p.duration_secs = 120.0;
+                }
+            }
+            3 => {
+                self.play(1, 7.0);
+                self.quick.start_quick(240, "Tea");
+                self.focus_mode = FocusMode::Timer;
+            }
+            4 | 5 => {
+                self.media = Default::default();
+                self.art = None;
+                self.lyrics = Default::default();
+                if n == 4 {
+                    self.fetching = Instant::now().checked_sub(Duration::from_secs(9)).or(Some(Instant::now()));
+                }
+            }
+            _ => {}
+        }
+        self.run_download();
+        self.update_live_width();
+        self.dirty = true;
+    }
+
+    fn show_ask(&mut self) {
+        let rows = shell::ask_rows(&self.d2d, "npm install --save-dev vite\nfolder: C:\\Projects\\weather-station");
+        let size = shell::ask_size(rows.len());
+        let (now, hold) = (Instant::now(), Duration::from_secs(60));
+        self.live.agents.ask = Some(Ask {
+            id: 1,
+            agent: Agent::Claude,
+            project: "weather-station".into(),
+            tool: "Bash".into(),
+            rows,
+            top: 0,
+            shown: now,
+            until: now + hold,
+            hold,
+            more: 0,
+        });
+        let cfg = self.cfg.clone();
+        self.sm.show_ask(1, String::new(), String::new(), size, &cfg);
+    }
+
+    /// Answered or out of time: Claude gets on with it.
+    fn end_ask(&mut self) {
+        self.live.agents.ask = None;
+        self.live.agents.summary = Some(Summary { show: Show::Working, count: 1, loud: true, label: "weather-station".into(), detail: "working" });
+        let cfg = self.cfg.clone();
+        self.sm.collapse(&cfg);
     }
 
     /// Shows a tab and keeps the panel open.
@@ -1139,6 +1234,12 @@ impl Island {
     pub fn tick(&mut self) -> u32 {
         self.sample();
         self.run_download();
+        if let Some(a) = &self.live.agents.ask {
+            self.dirty = true;
+            if a.until <= Instant::now() {
+                self.end_ask();
+            }
+        }
         if self.media.is_playing && self.media.live_position_secs() >= self.media.duration_secs - 0.05 {
             self.play(self.song + 1, 0.0);
             self.update_live_width();
@@ -1331,10 +1432,13 @@ pub extern "C" fn flags(i: usize) -> u32 {
     with(i, |s| s.flags())
 }
 
-/// `n`: 0 x, 1 y, 2 width, 3 height.
+/// `n`: 0 x, 1 y, 2 width with the bubble, 3 height.
 #[no_mangle]
 pub extern "C" fn bound(i: usize, n: usize) -> f32 {
-    with(i, |s| s.bounds()[n & 3])
+    with(i, |s| {
+        let bubble = n == 2 && s.sm.state == IslandState::Collapsed && s.stage().side.is_some();
+        s.bounds()[n & 3] + if bubble { shell::BUBBLE } else { 0.0 }
+    })
 }
 
 /// `kind`: 0 move, 1 down, 2 up, 3 leave.
@@ -1366,6 +1470,17 @@ pub extern "C" fn ask(i: usize, len: usize) {
 #[no_mangle]
 pub extern "C" fn alert(i: usize, n: u32) {
     with(i, |s| s.alert(n))
+}
+
+#[no_mangle]
+pub extern "C" fn moment(i: usize, n: u32) {
+    with(i, |s| s.moment(n))
+}
+
+/// Opens it as a click would, or closes it.
+#[no_mangle]
+pub extern "C" fn show_home(i: usize, on: u32) {
+    with(i, |s| if on != 0 { s.select_tab(ExpandedTab::Today) } else { s.close() })
 }
 
 #[no_mangle]
