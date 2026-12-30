@@ -1,14 +1,14 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 
 PackageIdentifier: Upr1s1ng.Inkpill
-PackageVersion: 0.1.87
+PackageVersion: 0.1.88
 MinimumOSVersion: 10.0.17763.0
 InstallerType: portable
 Commands:
 - inkpill
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.87/inkpill.exe
-  InstallerSha256: BA25B6776F84D06D45316EEA02D048B3F810F24A8E4692E93995BE5787D6241C
+  InstallerUrl: https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.88/inkpill.exe
+  InstallerSha256: 99201B90DDAC53125F16253B959C79627EBF99381848621AAD05A6FB570DC0A4
 ManifestType: installer
 ManifestVersion: 1.28.0

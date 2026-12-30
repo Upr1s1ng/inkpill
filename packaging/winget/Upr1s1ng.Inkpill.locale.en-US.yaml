@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 
 PackageIdentifier: Upr1s1ng.Inkpill
-PackageVersion: 0.1.87
+PackageVersion: 0.1.88
 PackageLocale: en-US
 Publisher: Upr1s1ng
 PublisherUrl: https://github.com/Upr1s1ng
@@ -25,6 +25,6 @@ Tags:
 - overlay
 - pomodoro
 - rust
-ReleaseNotesUrl: https://github.com/Upr1s1ng/inkpill/releases/tag/v0.1.87
+ReleaseNotesUrl: https://github.com/Upr1s1ng/inkpill/releases/tag/v0.1.88
 ManifestType: defaultLocale
 ManifestVersion: 1.28.0
