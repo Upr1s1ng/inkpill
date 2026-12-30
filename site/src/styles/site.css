@@ -141,6 +141,13 @@ main:focus { outline: 0; }
 .pick [aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--mist); }
 .rest .pick { margin-top: 26px; }
 
+.yours .edge { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+.slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
+.slots label { display: grid; gap: 6px; font-size: 16px; font-weight: 600; }
+.slots select { width: 100%; min-height: 44px; padding: 0 8px; font: 16px var(--font); color: var(--ink); background: var(--field); border: 1px solid var(--ring); border-radius: 10px; cursor: pointer; }
+.slots select:hover { border-color: var(--ink); }
+.slots + .pick { margin-top: 16px; }
+
 .tour { padding: var(--gap) var(--gut) 0; }
 .tour .head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 60px; align-items: end; margin-bottom: clamp(32px, 4vw, 56px); }
 .desk { position: relative; overflow: clip; border-radius: 14px; background: var(--sky); isolation: isolate; border-top: 2px solid var(--edge); }
@@ -294,6 +301,7 @@ footer .legal { margin-top: 52px; font-size: 15px; } footer .legal p { max-width
   .times button, .times button[aria-current] { min-height: 40px; font-size: 16px; }
 }
 @media (max-width: 600px) {
+  .slots { grid-template-columns: minmax(0, 1fr); gap: 8px; } .slots label { grid-template-columns: 4.5rem minmax(0, 1fr); align-items: center; }
   .stack thead { display: none; }
   .stack, .stack tbody, .stack tr, .stack td { display: block; }
   .stack tr { padding: 14px 0; border-bottom: 1px solid var(--line); }

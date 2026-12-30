@@ -25,9 +25,3 @@ Scoop's own Extras bucket asks for about 100 stars or 50 forks first, so wait wi
 ```powershell
 winget validate --manifest packaging\winget
 ```
-
-**GitHub topics and website link:**
-
-```powershell
-gh repo edit Upr1s1ng/inkpill --homepage https://inkpill.pages.dev --add-topic windows-11,windows-10,notch,live-activities,lyrics,media-controls,clipboard-history,command-palette,pomodoro,claude-code,codex
-```

@@ -1661,7 +1661,6 @@ pub(super) fn settings_about(
             "Pure Rust with Direct2D and DirectWrite. No Electron, no web views.",
             TEXT_SECONDARY,
         ),
-        ("Made with AI assistance (Claude).", TEXT_SECONDARY),
         (
             "Settings and data live in %LOCALAPPDATA%\\Inkpill.",
             TEXT_MUTED,

@@ -1,6 +1,6 @@
 # Contributing to Inkpill
 
-Thanks for helping! Inkpill is a small pure-Rust Windows app, and it is **built with AI assistance** (see the README). Human and AI contributions are equally welcome.
+Thanks for helping! Inkpill is a small pure-Rust Windows app.
 
 ## Setup
 
@@ -24,7 +24,7 @@ Use `$env:CARGO_TARGET_DIR="target-dev"` for dev builds so a running `target\rel
 - Small, focused changes; follow the existing style (`cargo clippy` should not get worse).
 - Add unit tests for parsers and logic; hardware probes go in `#[ignore]`d tests.
 - Commit messages: [Conventional Commits](https://www.conventionalcommits.org) (`feat:`, `fix:`, `docs:`…).
-- If an AI wrote significant parts of your change, say so in the PR description.
+- Understand and test what you send, whatever tools you used to write it.
 
 ## Reporting bugs
 

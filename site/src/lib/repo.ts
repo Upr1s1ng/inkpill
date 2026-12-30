@@ -3,6 +3,10 @@ import changelogMd from '../../../CHANGELOG.md?raw';
 import privacyMd from '../../../PRIVACY.md?raw';
 import contributingMd from '../../../CONTRIBUTING.md?raw';
 import troubleshootingMd from '../../../docs/TROUBLESHOOTING.md?raw';
+import setupMd from '../../../docs/SETUP.md?raw';
+import customiseMd from '../../../docs/CUSTOMISE.md?raw';
+import scriptingMd from '../../../docs/SCRIPTING.md?raw';
+import commandsRaw from '../../../docs/COMMANDS.md?raw';
 import cargo from '../../../Cargo.toml?raw';
 import { section, intro } from './markdown';
 import { REPO } from '../../site.config.mjs';
@@ -27,13 +31,14 @@ export interface Doc {
   shift: number;
 }
 
-const live = section(readme, 'Live Activities');
+const setup = lf(setupMd);
 export const docs: Doc[] = [
   { slug: 'install', title: 'Install', about: 'Download, run, update, and what to do when Windows warns you.', source: 'README.md', md: section(readme, 'Install'), shift: 0 },
-  { slug: 'customise', title: 'Customise', about: 'Tabs, Home cards, island style, and how it behaves over games.', source: 'README.md', md: `${section(readme, 'Customise everything')}\n\n## Games\n\n${section(readme, 'Games')}`, shift: 0 },
-  { slug: 'discord', title: 'Link Discord', about: 'Mute, deafen, leave, and set each person’s volume. About five minutes, once.', source: 'README.md', md: section(readme, 'Link Discord'), shift: -2 },
-  { slug: 'spotify', title: 'Link Spotify', about: 'Spotify’s own volume, shuffle, repeat, like, playlists and queue.', source: 'README.md', md: section(readme, 'Link Spotify'), shift: -2 },
-  { slug: 'scripting', title: 'Scripting', about: 'Show alerts and progress on the island from your own scripts.', source: 'README.md', md: live, shift: 0 },
+  { slug: 'customise', title: 'Customise', about: 'Tabs, Home cards, island style, and how it behaves over games.', source: 'docs/CUSTOMISE.md', md: body(customiseMd), shift: 0 },
+  { slug: 'discord', title: 'Link Discord', about: 'Mute, deafen, leave, and set each person’s volume. About five minutes, once.', source: 'docs/SETUP.md', md: section(setup, 'Link Discord'), shift: -1 },
+  { slug: 'spotify', title: 'Link Spotify', about: 'Spotify’s own volume, shuffle, repeat, like, playlists and queue.', source: 'docs/SETUP.md', md: section(setup, 'Link Spotify'), shift: -1 },
+  { slug: 'agents', title: 'Claude Code and Codex', about: 'See when an agent needs you, and allow or deny what it asks for from the island.', source: 'docs/SETUP.md', md: section(setup, 'Connect an AI agent'), shift: 0 },
+  { slug: 'scripting', title: 'Scripting', about: 'Show alerts and progress on the island from your own scripts.', source: 'docs/SCRIPTING.md', md: body(scriptingMd), shift: 0 },
   {
     slug: 'troubleshooting',
     title: 'Troubleshooting',
@@ -52,10 +57,9 @@ export const versions: Version[] = [...lf(changelogMd).matchAll(/^## (\d+\.\d+\.
 }));
 if (!versions.length) throw new Error('No versions found in CHANGELOG.md');
 
-export const aboutMd = section(readme, 'AI disclosure');
 export const signingMd = section(readme, 'Code signing policy');
 export const buildMd = section(readme, 'Build from source');
 export const shortcutsMd = section(readme, 'Controls & Shortcuts');
-/** The cheat sheet sits in a <details> block, so take the table after its title. */
-export const commandsMd = readme.split('Command bar cheat sheet</b></summary>')[1].split('</details>')[0].trim();
+/** Only the table: the page has its own words above it. */
+export const commandsMd = body(commandsRaw).replace(/^[^|]*/, '');
 export { intro };

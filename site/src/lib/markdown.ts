@@ -7,19 +7,18 @@ import { shots, light, frame } from './shots';
 /** Where links inside the Markdown lead on this site. Anything else goes to GitHub. */
 const LINKS: Record<string, string> = {
   '#features': '/features/',
-  '#live-activities-push-peeks-from-scripts': '/docs/scripting/',
   '#install': '/docs/install/',
   '#optional-setup': '/docs/',
   '#link-discord': '/docs/discord/',
   '#link-spotify': '/docs/spotify/',
   '#build-from-source': '/download/#build',
   '#controls--shortcuts': '/features/#shortcuts',
-  '#privacy--network-use': '/privacy/',
-  '#ai-disclosure': '/about/',
+  '#connect-an-ai-agent': '/docs/agents/',
   '#contributing': '/contributing/',
   'CONTRIBUTING.md': '/contributing/',
   'PRIVACY.md': '/privacy/',
   'CHANGELOG.md': '/changelog/',
+  'SETUP.md#link-discord': '/docs/discord/',
   'docs/TROUBLESHOOTING.md': '/docs/troubleshooting/',
   'https://github.com/Upr1s1ng/inkpill/releases': '/download/',
 };
@@ -103,7 +102,7 @@ function parser(shift: number) {
 /** Renders repository Markdown. `shift` moves heading levels so a page never skips one. */
 export async function render(md: string, shift = 0): Promise<string> {
   let html = await parser(shift).parse(md);
-  for (const m of [...html.matchAll(/<img src="docs\/screenshots\/([\w-]+)\.png" alt="([^"]*)"[^>]*>/g)]) {
+  for (const m of [...html.matchAll(/<img src="(?:docs\/)?screenshots\/([\w-]+)\.png" alt="([^"]*)"[^>]*>/g)]) {
     const { whole, style } = frame(m[1]);
     const pics = await Promise.all(([[light, 'on-light'], [shots, 'on-dark']] as const).map(async ([from, on]) => {
       const img = await getImage({ src: from[m[1]], width: 1000, format: 'webp' });

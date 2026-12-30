@@ -179,10 +179,9 @@ const canvas = {
     const c = document.createElement('canvas');
     Object.assign(c, { width: w, height: h });
     const img = new ImageData(w, h);
-    const src = new Uint8Array(mem.buffer, p, w * h * 4);
-    for (let i = 0; i < src.length; i += 4) {
-      img.data[i] = src[i + 2]; img.data[i + 1] = src[i + 1]; img.data[i + 2] = src[i]; img.data[i + 3] = src[i + 3];
-    }
+    // BGRA to RGBA, a whole pixel at a time.
+    const from = new Uint32Array(mem.buffer.slice(p, p + w * h * 4)), to = new Uint32Array(img.data.buffer);
+    for (let i = 0; i < from.length; i++) { const v = from[i]; to[i] = (v & 0xff00ff00) | ((v >> 16) & 255) | ((v & 255) << 16); }
     c.getContext('2d')!.putImageData(img, 0, 0);
     pictures.set(nextPicture, c);
     return nextPicture++;
@@ -245,6 +244,8 @@ export interface Engine {
   alert(i: number, n: number): void;
   hold_tab(i: number, n: number): void;
   moment(i: number, n: number): void;
+  slot(i: number, place: number, k: number): void;
+  style(i: number, k: number): void;
   show_home(i: number, on: number): void;
   tab(i: number): number;
   label(i: number): number;

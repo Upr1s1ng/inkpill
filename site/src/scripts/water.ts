@@ -49,14 +49,19 @@ void main() {
   gl_FragColor = vec4(c + (hash(gl_FragCoord.xy) - .5) / 200., 1.);
 }`;
 
+import { idle } from './idle';
+
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 export class Water {
   private canvas = document.createElement('canvas');
-  private gl: WebGLRenderingContext | null;
+  private gl: WebGLRenderingContext | null = null;
   private at: Record<string, WebGLUniformLocation | null> = {};
   private tex: (WebGLTexture | null)[] = [null, null];
   private from: string[] = ['', ''];
+  private asked: string[] = ['', ''];
+  private stale = true;
+  private measured?: HTMLImageElement;
   private rings: { x: number; y: number; t: number }[] = [];
   private last = [0, 0];
   private seen = false;
@@ -68,12 +73,21 @@ export class Water {
   constructor(private host: HTMLElement, private pictures: HTMLImageElement[], private dark: () => number) {
     this.canvas.className = 'water';
     this.canvas.setAttribute('aria-hidden', 'true');
-    this.gl = this.canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' });
-    if (!this.gl || !this.build(this.gl)) return;
+    // The still picture is there already, so this can wait for a quiet moment close to being seen.
+    const near = new IntersectionObserver(([e]) => { if (e.isIntersecting) { near.disconnect(); idle(() => this.start()); } }, { rootMargin: '60%' });
+    near.observe(host);
+  }
+
+  private async start() {
+    const { host, pictures } = this;
+    const gl = this.canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, powerPreference: 'low-power' });
+    if (!gl || !(await this.build(gl))) return;
+    this.gl = gl;
+    this.canvas.hidden = true;
     pictures[1].closest('picture')!.after(this.canvas);
     this.canvas.addEventListener('webglcontextlost', () => { this.gl = null; this.canvas.remove(); });
-    pictures.forEach((p) => p.addEventListener('load', () => this.wake()));
-    new ResizeObserver(() => this.wake()).observe(host);
+    pictures.forEach((p) => p.addEventListener('load', () => { this.stale = true; this.wake(); }));
+    new ResizeObserver(() => { this.stale = true; this.wake(); }).observe(host);
     new IntersectionObserver(([e]) => { this.seen = e.isIntersecting; this.wake(); }).observe(host);
     document.addEventListener('visibilitychange', () => this.wake());
     calm.addEventListener('change', () => this.wake());
@@ -82,7 +96,7 @@ export class Water {
     host.addEventListener('pointerdown', touch, { passive: true });
   }
 
-  private build(gl: WebGLRenderingContext) {
+  private async build(gl: WebGLRenderingContext) {
     const program = gl.createProgram()!;
     for (const [kind, code] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]] as const) {
       const s = gl.createShader(kind)!;
@@ -91,6 +105,9 @@ export class Water {
       gl.attachShader(program, s);
     }
     gl.linkProgram(program);
+    // Asking for the result any earlier would hold up the page until the driver is done.
+    const done = gl.getExtension('KHR_parallel_shader_compile');
+    while (done && !gl.isContextLost() && !gl.getProgramParameter(program, done.COMPLETION_STATUS_KHR)) await new Promise((r) => setTimeout(r, 30));
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -104,18 +121,27 @@ export class Water {
     return true;
   }
 
-  /** Puts picture `n` on the graphics card once it has loaded. */
+  /** Whether picture `n` is on the graphics card. Unpacks it in the background if it isn't. */
   private ready(n: number) {
-    const gl = this.gl!, p = this.pictures[n];
+    const p = this.pictures[n], src = p.currentSrc;
     if (!p.complete || !p.naturalWidth) return false;
-    if (this.from[n] === p.currentSrc) return true;
+    if (this.asked[n] !== src) {
+      this.asked[n] = src;
+      // From the file (it is in the cache): unpacking the element itself would hold up the page.
+      fetch(src).then((r) => r.blob()).then((b) => createImageBitmap(b)).then((b) => { if (this.gl && this.asked[n] === src) this.upload(n, b, src); b.close(); this.wake(); }, () => {});
+    }
+    return this.from[n] === src;
+  }
+
+  private upload(n: number, picture: ImageBitmap, src: string) {
+    const gl = this.gl!;
     this.tex[n] ??= gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + n);
     gl.bindTexture(gl.TEXTURE_2D, this.tex[n]);
     for (const [k, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, p);
-    this.from[n] = p.currentSrc;
-    return true;
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    this.from[n] = src;
+    this.stale = true;
   }
 
   private ring(cx: number, cy: number, now: boolean) {
@@ -153,13 +179,22 @@ export class Water {
     const gl = this.gl;
     if (!gl || calm.matches) return;
     const dark = this.dark();
-    // The one that isn't on screen needn't be there, only bound to something.
-    const ok = [0, 1].map((n) => (n ? dark > 0 : dark < 1) ? this.ready(n) : true).every(Boolean);
+    // The one that isn't on screen can still be on its way.
+    const ok = [0, 1].map((n) => this.ready(n) || !(n ? dark > 0 : dark < 1)).every(Boolean);
     this.canvas.hidden = !ok;
     if (!ok) return;
     const p = this.pictures[dark < 1 ? 0 : 1];
+    if ((this.stale || this.measured !== p) && !this.measure(gl, p)) return;
+    gl.uniform1f(this.at.t, (t / 1000) % 4000);
+    gl.uniform1f(this.at.dark, dark);
+    gl.uniform3fv(this.at.rings, [0, 1, 2, 3, 4, 5].flatMap((i) => { const o = this.rings[i]; return o ? [o.x, o.y, Math.max(0, t - o.t) / 1000] : [0, 0, -1]; }));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /** Where everything is. Only changes with the size of the window or the picture. */
+  private measure(gl: WebGLRenderingContext, p: HTMLImageElement) {
     const host = this.host.getBoundingClientRect(), r = p.getBoundingClientRect();
-    if (!r.width || !host.width) return;
+    if (!r.width || !host.width) return false;
     const s = Math.min(devicePixelRatio || 1, 1.5, 2200 / host.width);
     const w = Math.round(host.width * s), h = Math.round(host.height * s);
     if (this.canvas.width !== w || this.canvas.height !== h) Object.assign(this.canvas, { width: w, height: h });
@@ -171,11 +206,10 @@ export class Water {
     gl.uniform4f(this.at.box, ...(this.box.map((v) => v * s) as [number, number, number, number]));
     gl.uniform2f(this.at.size, w, h);
     gl.uniform2f(this.at.lamp, ...((this.upright ? [0.6487, 0.4209] : [0.7354, 0.5833]) as [number, number]));
-    gl.uniform1f(this.at.t, (t / 1000) % 4000);
-    gl.uniform1f(this.at.dark, dark);
     gl.uniform1f(this.at.sea, this.sea);
     gl.uniform1f(this.at.aspect, iw / ih);
-    gl.uniform3fv(this.at.rings, [0, 1, 2, 3, 4, 5].flatMap((i) => { const o = this.rings[i]; return o ? [o.x, o.y, Math.max(0, t - o.t) / 1000] : [0, 0, -1]; }));
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.stale = false;
+    this.measured = p;
+    return true;
   }
 }

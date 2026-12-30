@@ -5,7 +5,10 @@ import { theme } from './theme';
 /** Width of the app's own window in its units; the island sits in the middle of it. */
 const FULL = 668;
 export const TABS = ['home', 'music', 'tasks', 'focus', 'water', 'shelf', 'controls', 'discord'];
-export const SCENES = ['music', 'timer', 'call', 'download', 'idle'];
+export const SCENES = ['music', 'timer', 'call', 'download', 'idle', 'own'];
+/** In the order of `Slot::ALL` in src/modules/slots.rs. */
+const SLOTS = ['clock', 'date', 'battery', 'devices', 'weather', 'event', 'task', 'water', 'focus', 'cpu', 'ram', 'net', 'ailimit', 'eyes', 'nothing'];
+const STYLES = ['edge', 'pill', 'bar'];
 export const ALERTS = ['volume', 'headphones', 'charging', 'download', 'caps', 'message', 'offline', 'water'];
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -49,7 +52,7 @@ export class Isle extends EventTarget {
   }
 
   private size() {
-    const dpr = Math.min(devicePixelRatio || 1, 3), { clientWidth: w, clientHeight: h } = this.host;
+    const dpr = Math.min(devicePixelRatio || 1, 2.5), { clientWidth: w, clientHeight: h } = this.host;
     this.w = w;
     const c = this.c.canvas;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) Object.assign(c, { width: Math.round(w * dpr), height: Math.round(h * dpr) });
@@ -163,6 +166,9 @@ export class Isle extends EventTarget {
   /** One moment of the day on the home page. */
   moment(n: number) { this.x.moment(this.i, n); this.wake(true); }
   home(on: boolean) { this.x.show_home(this.i, on ? 1 : 0); this.wake(true); }
+  /** What it shows at rest: `place` is 0 left, 1 centre, 2 right. */
+  slot(place: number, name: string) { this.x.slot(this.i, place, SLOTS.indexOf(name)); this.wake(true); }
+  style(name: string) { this.x.style(this.i, STYLES.indexOf(name)); this.wake(true); }
   tab(name: string) { this.x.hold_tab(this.i, TABS.indexOf(name)); this.wake(true); }
   get current() { return TABS[this.x.tab(this.i)]; }
   get open() { return !!(this.x.flags(this.i) & 8); }
@@ -184,7 +190,8 @@ function run() {
 }
 document.addEventListener('visibilitychange', run);
 
-export async function islands(root: ParentNode = document): Promise<Map<HTMLElement, Isle>> {
+/** Starts the app's code. What it returns puts an island in `host`. */
+export async function islands(): Promise<(host: HTMLElement) => Isle> {
   const x = await load();
   const motion = () => x.reduced_motion(calm.matches ? 1 : 0);
   motion();
@@ -194,8 +201,9 @@ export async function islands(root: ParentNode = document): Promise<Map<HTMLElem
     x.light(theme() === 'light' ? 1 : 0);
     all.forEach((s) => s.wake(true));
   });
-  const made = new Map<HTMLElement, Isle>();
-  root.querySelectorAll<HTMLElement>('.isle').forEach((h) => made.set(h, new Isle(x, h)));
-  document.fonts.ready.then(() => made.forEach((s) => s.fonts()));
-  return made;
+  return (host) => {
+    const s = new Isle(x, host);
+    document.fonts.ready.then(() => s.fonts());
+    return s;
+  };
 }

@@ -4,7 +4,7 @@
 
 **The island does not show over a game.** By design it hides while a fullscreen app is foreground (Settings > General > *Hide in games*). Exclusive-fullscreen games can also cover it. For a small line over borderless games, turn on *Thin line over games* in Settings > Closed island; if a game isn't recognised, add its program name to the list there.
 
-**Discord controls say "Set up controls".** Follow the Discord guide in the README: create a Discord application, put its client id and secret in `%LOCALAPPDATA%\Inkpill\discord.json`, then press Connect and approve in Discord.
+**Discord controls say "Set up controls".** Follow [the Discord guide](SETUP.md#link-discord): create a Discord application, put its client id and secret in `%LOCALAPPDATA%\Inkpill\discord.json`, then press Connect and approve in Discord.
 
 **Spotify volume / shuffle / like do nothing.** Connect Spotify in Settings > Integrations (needs your own dashboard app and Premium). After an update that adds scopes, press *Reconnect*.
 

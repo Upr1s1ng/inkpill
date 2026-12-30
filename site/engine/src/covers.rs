@@ -139,7 +139,7 @@ pub fn cover(name: &str) -> Option<Arc<CoverImg>> {
     if let Some(c) = DONE.with(|d| d.borrow().get(name).cloned()) {
         return Some(c);
     }
-    const SUB: u32 = 3;
+    const SUB: u32 = 2;
     let mut bgra = Vec::with_capacity((SIZE * SIZE * 4) as usize);
     let step = 1.0 / (SIZE * SUB) as f32;
     for py in 0..SIZE {

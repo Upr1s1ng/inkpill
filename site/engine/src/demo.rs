@@ -34,6 +34,7 @@ use crate::modules::tasks::{TaskFilter, TaskManager};
 use crate::modules::timer::TimerState;
 use crate::modules::updater::UpdateState;
 use crate::modules::water::WaterTracker;
+use crate::modules::weather::Report;
 use crate::os::d2d::{Bitmap, D2dRenderer};
 use crate::state::{ExpandedTab, FocusMode, IslandState, IslandStateMachine, PeekKind};
 use crate::ui::shell::{self, draw_shell, expanded_height_for, lyric_ticker_active, NavItem, ShellData, UiAction, UiHitMap};
@@ -366,6 +367,12 @@ impl Island {
                 self.live.call = Some(a);
             }
             3 => self.fetching = Instant::now().checked_sub(Duration::from_secs(9)).or(Some(Instant::now())),
+            // At rest, with something to tell in every slot (`slot`).
+            5 => {
+                self.cfg.weather_city = "Colombo".into();
+                self.live.weather = Some(Report { name: "Colombo".into(), temp: 29.0, code: 2, wind: 11.0, hours: Vec::new() });
+                self.live.next_event = Some(("Design review".into(), "in 25 min".into()));
+            }
             // Nothing going on.
             _ => {}
         }
@@ -508,6 +515,10 @@ impl Island {
     }
 
     fn update_live_width(&mut self) {
+        if self.cfg.style == IslandStyle::Minimal {
+            let cfg = self.cfg.clone();
+            return self.sm.set_live_width(None, &cfg);
+        }
         let old_idx = self.ticker_idx;
         let mut tall = false;
         let stage = self.stage();
@@ -986,6 +997,33 @@ impl Island {
         self.dirty = true;
     }
 
+    /// What the closed island shows at `place` (0 left, 1 centre, 2 right).
+    pub fn slot(&mut self, place: usize, k: usize) {
+        self.cfg.slots[place.min(2)] = Slot::ALL[k % Slot::ALL.len()].0;
+        self.show_rest();
+    }
+
+    /// 0 on the top edge, 1 a floating pill, 2 a thin bar.
+    pub fn style(&mut self, k: u32) {
+        self.cfg.style = match k {
+            1 => IslandStyle::FloatingPill,
+            2 => IslandStyle::Minimal,
+            _ => IslandStyle::TopEdge,
+        };
+        self.show_rest();
+        let cfg = self.cfg.clone();
+        self.sm.apply_targets(&cfg);
+    }
+
+    /// Back to the closed island, so that a change to it can be seen.
+    fn show_rest(&mut self) {
+        self.focus(None);
+        self.sm.pinned_open = false;
+        let cfg = self.cfg.clone();
+        self.sm.collapse(&cfg);
+        self.dirty = true;
+    }
+
     fn show_ask(&mut self) {
         let rows = shell::ask_rows(&self.d2d, "npm install --save-dev vite\nfolder: C:\\Projects\\weather-station");
         let size = shell::ask_size(rows.len());
@@ -1282,7 +1320,12 @@ impl Island {
                 ExpandedTab::Timer if self.stopwatch.running => 33,
                 _ => 250,
             },
-            _ if main == Some(Live::Music) && lyric_ticker_active(&self.lyrics, self.show_lyrics, true) => 16,
+            _ if main == Some(Live::Music) && lyric_ticker_active(&self.lyrics, self.show_lyrics, true) => {
+                // Smooth while one line makes way for the next; in between only the light moves on.
+                let pos = self.media.live_position_secs();
+                let near = self.lyrics.synced.iter().any(|l| (-0.2..1.0).contains(&(pos - l.time_secs)));
+                if near { 16 } else { 33 }
+            }
             _ if main.is_some() => 50,
             _ => 120,
         }
@@ -1290,6 +1333,7 @@ impl Island {
 
     pub fn draw(&mut self) {
         self.dirty = false;
+        let rest_w = self.hits.rest_w;
         let (swap, power) = (self.swap(), PowerInfo { has_battery: true, pct: 78, charging: false, ac: false });
         if swap >= 1.0 {
             self.prev_art = None;
@@ -1359,6 +1403,11 @@ impl Island {
             task_pop: self.task_pop.map(|(id, t)| (id, t.elapsed().as_secs_f32() / 0.45)).filter(|p| p.1 < 1.0),
         };
         draw_shell(&self.d2d, &self.sm, &self.cfg, &data, self.cfg.expanded_width + PAD, &mut self.hits);
+        // The slots say how much room they want while they are drawn.
+        if self.hits.rest_w != rest_w {
+            self.update_live_width();
+            self.dirty = true;
+        }
     }
 
     /// 1 a hand cursor, 2 a text box has the keyboard, 4 needs drawing, 8 open, 16 playing.
@@ -1475,6 +1524,16 @@ pub extern "C" fn alert(i: usize, n: u32) {
 #[no_mangle]
 pub extern "C" fn moment(i: usize, n: u32) {
     with(i, |s| s.moment(n))
+}
+
+#[no_mangle]
+pub extern "C" fn slot(i: usize, place: usize, k: usize) {
+    with(i, |s| s.slot(place, k))
+}
+
+#[no_mangle]
+pub extern "C" fn style(i: usize, k: u32) {
+    with(i, |s| s.style(k))
 }
 
 /// Opens it as a click would, or closes it.

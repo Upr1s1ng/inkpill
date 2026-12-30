@@ -5,6 +5,7 @@ import Sea from '../components/Sea.astro';
 import { seas, UPRIGHT, uprightSizes } from '../lib/seas';
 import { REPO } from '../lib/repo';
 import { release, mb } from '../lib/release';
+import engine from '../engine/inkpill.wasm?url';
 import { SITE_URL } from '../../site.config.mjs';
 
 const heroSizes = 'max(100vw, 160vh)';
@@ -29,12 +30,16 @@ const tabs = [
   ['controls', 'Controls', 'A slider for every app that’s making noise, and one for the screen.'],
   ['discord', 'Discord', 'Mute, leave, or turn one friend down. It takes a few minutes to link first.'],
 ];
+const slots = [['clock', 'Clock'], ['date', 'Date'], ['battery', 'Battery'], ['devices', 'Headphone battery'], ['weather', 'Weather'], ['event', 'Next event'], ['task', 'Next task'], ['water', 'Water'], ['focus', 'Focus'], ['cpu', 'Processor'], ['ram', 'Memory'], ['net', 'Network'], ['eyes', 'Eyes'], ['nothing', 'Nothing']];
+const places = [['Left', 'clock'], ['Centre', 'eyes'], ['Right', 'weather']];
+const shapes = [['edge', 'On the edge'], ['pill', 'Floating'], ['bar', 'Just a line']];
 const data = [
   { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Inkpill', operatingSystem: 'Windows 10, Windows 11', applicationCategory: 'UtilitiesApplication', softwareVersion: release.version, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, license: 'https://opensource.org/license/mit', downloadUrl: `${REPO}/releases/latest`, ...(SITE_URL && { url: SITE_URL }) },
 ];
 ---
 <Base home title="Inkpill: a small island for the top of your Windows screen" description="Music with lyrics, volume, timers, tasks and quick sums at the top of your screen. Free and open source, for Windows 10 and 11. Try it on the page." data={data}>
   <Fragment slot="head">
+    <link rel="preload" as="fetch" type="application/wasm" href={engine} crossorigin fetchpriority="low" />
     {seas.map(({ theme, wide, tall }) => <>
       <link rel="preload" as="image" type="image/avif" media={`(prefers-color-scheme: ${theme}) and ${UPRIGHT}`} imagesrcset={tall} imagesizes={uprightSizes} fetchpriority="high" />
       <link rel="preload" as="image" type="image/avif" media={`(prefers-color-scheme: ${theme}) and (not ${UPRIGHT})`} imagesrcset={wide} imagesizes={heroSizes} fetchpriority="high" />
@@ -85,6 +90,13 @@ const data = [
     </div>
   </div></section>
 
+  <section class="rest yours"><div class="wrap edge">
+    <div class="isle" data-scene="own" data-zoom="1.3" id="yours"></div>
+    <div class="words"><h2>Make it yours</h2><p>Pick what it shows while nothing’s going on, and how it sits on your screen.</p>
+      <div class="slots" id="slots">{places.map(([place, on]) => <label>{place}<select>{slots.map(([id, t]) => <option value={id} selected={id === on}>{t}</option>)}</select></label>)}</div>
+      <div class="pick" id="shape" role="group" aria-label="Shape">{shapes.map(([id, t], i) => <button type="button" data-shape={id} aria-pressed={i === 0 ? 'true' : 'false'}>{t}</button>)}</div></div>
+  </div></section>
+
   <section class="know"><div class="wrap">
     <h2>Good to know</h2>
     <dl>
@@ -93,7 +105,6 @@ const data = [
       <div><dt>It’s one small file</dt><dd>{exe.size ? mb(exe.size) : 'A couple of megabytes'}, with no installer. It’s written in Rust with no browser hidden inside, so with a song and its lyrics playing it sits at about 20 MB of memory and 3% of one processor core. Opening it costs more while it’s open.</dd></div>
       <div><dt>It keeps out of games</dt><dd>It hides when one goes fullscreen, and never takes the keyboard from it. Anywhere else, if it’s covering a tab or a button, click anyway: it fades and the click goes through.</dd></div>
       <div><dt>Windows will warn you</dt><dd>The file isn’t signed with a paid certificate, so you’ll probably see a blue SmartScreen window the first time. <a href="/download/">Here’s what to do</a>, and how to check the file is the real one.</dd></div>
-      <div><dt>An AI wrote most of it</dt><dd>Claude wrote most of the code, for a person who picks the features, checks the work and runs it every day. <a href="/about/">More about that</a>.</dd></div>
     </dl>
   </div></section>
 

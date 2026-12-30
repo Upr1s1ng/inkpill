@@ -1453,7 +1453,7 @@ mod tests {
         assert!(parse("   ", &[]).is_none());
     }
 
-    /// Every example in the README's command-bar table must actually work.
+    /// Every example in docs/COMMANDS.md must actually work.
     #[test]
     fn readme_examples_all_parse() {
         for q in [

@@ -1,6 +1,6 @@
 # Inkpill website
 
-Static Astro site. Most text comes straight from the repository when the site is built: `README.md`, `CHANGELOG.md`, `PRIVACY.md`, `CONTRIBUTING.md` and `docs/TROUBLESHOOTING.md`. Edit those, not the site. If a heading the site needs is renamed, the build stops and names it.
+Static Astro site. Most text comes straight from the repository when the site is built: `README.md`, `CHANGELOG.md`, `PRIVACY.md`, `CONTRIBUTING.md` and the guides in `docs/`. Edit those, not the site. If a heading the site needs is renamed, the build stops and names it.
 
 ```powershell
 cd site

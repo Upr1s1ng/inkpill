@@ -15,7 +15,6 @@ ShortDescription: A small Dynamic Island for the top of your screen, written in 
 Description: |-
   Shows the song and its lyrics, timers, meetings, volume, batteries and what your scripts and AI agents are up to at the top edge of the screen.
   Opens into music controls, tasks, a focus timer, a file shelf, clipboard history and search.
-  Made with AI assistance (Claude).
 Moniker: inkpill
 Tags:
 - clipboard-history

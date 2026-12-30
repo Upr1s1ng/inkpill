@@ -37,7 +37,7 @@ Its downloads aren't signed yet, it is in no store or package catalogue, it show
 
 ## Sources
 
-The README and the latest release of each project on GitHub: [BrimDeck], [Crest], [QNotch], [Poni], [Island]. Download sizes are those of the smallest complete Windows (x64) download in that release. Inkpill's own numbers are in its [README](../README.md#how-much-it-uses).
+The README and the latest release of each project on GitHub: [BrimDeck], [Crest], [QNotch], [Poni], [Island]. Download sizes are those of the smallest complete Windows (x64) download in that release. Inkpill's own numbers are in its [measurements](PERFORMANCE.md).
 
 [BrimDeck]: https://github.com/MoFeng2223/BrimDeck
 [Crest]: https://github.com/andrealo20/crest
