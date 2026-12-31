@@ -1,12 +1,12 @@
 {
-    "version": "0.1.88",
+    "version": "0.1.89",
     "description": "Ultra-lightweight Dynamic Island for Windows (pure Rust, Direct2D).",
     "homepage": "https://github.com/Upr1s1ng/inkpill",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.88/inkpill-portable-x64.zip",
-            "hash": "f1024f41356409fdabfba1ec9208238e93b0b8f53ffd688a5f9a8310c85627c4"
+            "url": "https://github.com/Upr1s1ng/inkpill/releases/download/v0.1.89/inkpill-portable-x64.zip",
+            "hash": "07217916b3d32c94a229f2594c1e44c7fd08ad98eca775717ea10190dadacb9b"
         }
     },
     "bin": "inkpill.exe",
