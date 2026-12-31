@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use windows::core::{w, PCWSTR};
+use windows::core::{s, w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{
     GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
@@ -29,7 +29,7 @@ use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, Sleep, 
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{
-    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetDpiForWindow, DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey,
@@ -494,7 +494,12 @@ impl IslandWindow {
             carry_over_autostart();
         }
         unsafe {
-            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            // Windows 10 1703 and later; looked up so that older ones can still start Inkpill.
+            type SetDpi = unsafe extern "system" fn(DPI_AWARENESS_CONTEXT) -> BOOL;
+            if let Some(f) = crate::os::system_fn(w!("user32.dll"), s!("SetProcessDpiAwarenessContext")) {
+                let f = std::mem::transmute::<unsafe extern "system" fn() -> isize, SetDpi>(f);
+                let _ = f(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            }
             // OLE (not just COM) so the window can be a drag-and-drop target.
             let _ = OleInitialize(None);
             TASKBAR_CREATED.store(

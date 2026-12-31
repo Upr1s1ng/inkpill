@@ -1,5 +1,7 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = [
+    # No VCRUNTIME140.dll needed: many PCs do not have it.
+    "-C", "target-feature=+crt-static",
     "-C", "link-arg=/MANIFEST:EMBED",
     "-C", "link-arg=/MANIFESTINPUT:app.manifest",
 ]

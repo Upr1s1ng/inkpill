@@ -2,6 +2,11 @@
 
 Newest first. The latest section is shown in Settings > About.
 
+## 0.1.89
+
+- Fixed: Inkpill did not start on Windows 10 before version 1709 ("The procedure entry point UiaRaiseNotificationEvent could not be located")
+- Inkpill no longer needs the Visual C++ runtime (`VCRUNTIME140.dll`), which some PCs lack
+
 ## 0.1.88
 
 - Much less processor time while music plays: only the parts of the closed island that move are drawn again. With lyrics it went from 13.4 % to 2.8 % of one core in our test. The open island costs as much as before

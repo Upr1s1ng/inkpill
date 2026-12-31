@@ -35,6 +35,9 @@ jobs:
           cargo build --release --target x86_64-pc-windows-msvc 2>&1 | Tee-Object -FilePath build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Starts on older Windows 10 too
+        run: python assets/import_check.py target/x86_64-pc-windows-msvc/release/inkpill.exe
+
       - name: Report build errors if failed
         if: failure()
         shell: pwsh

@@ -4,7 +4,7 @@
 
 use std::sync::Mutex;
 
-use windows::core::{implement, Result, BSTR};
+use windows::core::{implement, s, w, Interface, Result, BSTR, HRESULT};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
@@ -62,14 +62,32 @@ pub fn announce(hwnd: HWND, text: &str) {
     n.push_str(text);
     drop(n);
     unsafe {
-        let _ = UiaRaiseNotificationEvent(
-            &provider(hwnd),
-            NotificationKind_Other,
-            NotificationProcessing_MostRecent,
-            &BSTR::from(text),
-            &BSTR::from("inkpill"),
-        );
+        if let Some(raise) = raise_notification() {
+            let (p, text, id) = (provider(hwnd), BSTR::from(text), BSTR::from("inkpill"));
+            let _ = raise(
+                p.as_raw(),
+                NotificationKind_Other,
+                NotificationProcessing_MostRecent,
+                text.as_ptr(),
+                id.as_ptr(),
+            );
+        }
     }
+}
+
+type RaiseNotification = unsafe extern "system" fn(
+    *mut std::ffi::c_void,
+    NotificationKind,
+    NotificationProcessing,
+    *const u16,
+    *const u16,
+) -> HRESULT;
+
+/// `UiaRaiseNotificationEvent` came with Windows 10 1709. Linking to it stops the whole program
+/// from starting on anything older, so it is looked up instead.
+fn raise_notification() -> Option<RaiseNotification> {
+    let f = crate::os::system_fn(w!("uiautomationcore.dll"), s!("UiaRaiseNotificationEvent"))?;
+    Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, RaiseNotification>(f) })
 }
 
 /// Tells UIA the window is going away.
@@ -82,7 +100,22 @@ pub fn shutdown(hwnd: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::core::Interface;
+
+    #[test]
+    fn notification_call_is_found_and_accepted() {
+        let raise = raise_notification().expect("this Windows has it");
+        let (p, t) = (provider(HWND::default()), BSTR::from("test"));
+        let r = unsafe {
+            raise(
+                p.as_raw(),
+                NotificationKind_Other,
+                NotificationProcessing_MostRecent,
+                t.as_ptr(),
+                t.as_ptr(),
+            )
+        };
+        assert!(r.is_ok(), "{r:?}");
+    }
 
     #[test]
     fn provider_reports_its_name() {

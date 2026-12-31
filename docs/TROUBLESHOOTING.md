@@ -1,5 +1,7 @@
 # Troubleshooting
 
+**"The procedure entry point UiaRaiseNotificationEvent could not be located".** That was 0.1.88 and older on an early Windows 10. Download 0.1.89 or later. Music and lyrics need Windows 10 1809 or later, because older versions don't tell programs what is playing. Press Win+R and type `winver` to see yours.
+
 **Windows blocks inkpill.exe (Smart App Control / SmartScreen).** Downloaded unsigned binaries carry a Mark-of-the-Web. Right-click the file, Properties, tick *Unblock*, or run `Unblock-File .\inkpill.exe`. Building locally avoids the mark entirely.
 
 **The island does not show over a game.** By design it hides while a fullscreen app is foreground (Settings > General > *Hide in games*). Exclusive-fullscreen games can also cover it. For a small line over borderless games, turn on *Thin line over games* in Settings > Closed island; if a game isn't recognised, add its program name to the list there.

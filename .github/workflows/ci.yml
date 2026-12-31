@@ -30,6 +30,8 @@ jobs:
           $size = (Get-Item target/x86_64-pc-windows-msvc/release/inkpill.exe).Length
           Write-Host "inkpill.exe: $size bytes"
           if ($size -gt 3MB) { throw "inkpill.exe is over the 3 MB budget" }
+      - name: Starts on older Windows 10 too
+        run: python assets/import_check.py target/x86_64-pc-windows-msvc/release/inkpill.exe
       - name: Render every state at three display scales
         shell: pwsh
         run: |
