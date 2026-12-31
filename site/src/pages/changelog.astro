@@ -8,7 +8,7 @@ const log = await Promise.all(versions.map(async (v) => ({ ...v, html: await ren
 <Page title="Changelog" description="What changed in each version of Inkpill, newest first, with an RSS feed.">
   <p slot="top">Newest first. <a href="/rss.xml">Follow with RSS</a></p>
   <div class="band d1"><div class="wrap">
-    <div class="log">
+    <div class="log" data-log>
       {log.map((v) => (
         <section id={`v${v.version}`}>
           <div><h2><a class="anchor" href={`#v${v.version}`}>{v.version}</a></h2>{v.date && <p class="small" style="margin-top:8px"><time datetime={v.date}>{day(v.date)}</time></p>}</div>
@@ -18,4 +18,5 @@ const log = await Promise.all(versions.map(async (v) => ({ ...v, html: await ren
     </div>
     <p style="margin-top:64px">The changelog starts at {log.at(-1)!.version}. Older versions are on <a href={`${REPO}/releases`}>GitHub Releases</a>.</p>
   </div></div>
+  <script>import '../scripts/release';</script>
 </Page>

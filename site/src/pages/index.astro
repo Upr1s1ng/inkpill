@@ -34,7 +34,7 @@ const slots = [['clock', 'Clock'], ['date', 'Date'], ['battery', 'Battery'], ['d
 const places = [['Left', 'clock'], ['Centre', 'eyes'], ['Right', 'weather']];
 const shapes = [['edge', 'On the edge'], ['pill', 'Floating'], ['bar', 'Just a line']];
 const data = [
-  { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Inkpill', operatingSystem: 'Windows 10, Windows 11', applicationCategory: 'UtilitiesApplication', softwareVersion: release.version, offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, license: 'https://opensource.org/license/mit', downloadUrl: `${REPO}/releases/latest`, ...(SITE_URL && { url: SITE_URL }) },
+  { '@context': 'https://schema.org', '@type': 'SoftwareApplication', name: 'Inkpill', operatingSystem: 'Windows 10, Windows 11', applicationCategory: 'UtilitiesApplication', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, license: 'https://opensource.org/license/mit', downloadUrl: `${REPO}/releases/latest`, ...(SITE_URL && { url: SITE_URL }) },
 ];
 ---
 <Base home title="Inkpill: a small island for the top of your Windows screen" description="Music with lyrics, volume, timers, tasks and quick sums at the top of your screen. Free and open source, for Windows 10 and 11. Try it on the page." data={data}>
@@ -56,7 +56,7 @@ const data = [
       </div>
       <div class="get">
         <a class="btn" href="/download/">Download for Windows</a>
-        <p>Free, version {release.version}{exe.size && `, ${mb(exe.size)}`}.<br />For Windows 10 and 11.</p>
+        <p>Free, version <span data-version>{release.version}</span><span data-file={exe.name}>{exe.size && <>, <span data-size>{mb(exe.size)}</span></>}</span>.<br />For Windows 10 and 11.</p>
       </div>
     </div>
   </section>
@@ -113,5 +113,5 @@ const data = [
     <h2>Put one on your screen</h2>
     <a class="btn" href="/download/">Download for Windows</a>
   </section>
-  <script>import '../scripts/home';</script>
+  <script>import '../scripts/home'; import '../scripts/release';</script>
 </Base>

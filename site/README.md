@@ -26,7 +26,8 @@ Site changes need no app version bump or release tag.
 | `src/styles/site.css` | Grey sea, one ink, by day and by night (`light-dark()`). An island hangs from the top edge of whatever it's on |
 | `src/scripts/theme.ts`, `public/theme.js` | The light and dark switch. The page follows the system until someone picks the other one, and the islands follow the page |
 | `src/lib/markdown.ts`, `src/lib/repo.ts` | Turn the repository's Markdown into pages |
-| `src/lib/release.ts`, `src/scripts/release.ts` | Latest release, at build time and in the browser |
+| `src/lib/release.ts`, `src/scripts/release.ts` | Latest release. The browser asks GitHub for the version, size, hash and new changelog entries each time a page opens, so a release needs no deploy |
+| `public/_redirects` | `/rss.xml` leads to GitHub's own release feed |
 | `src/shots/` | Extra frames from `inkpill.exe --snapshot`, beside `docs/screenshots`. `src/lib/shots.ts` crops each one to the island. `light/` has every frame in the app's light theme, cut by `assets/light_shots.py`: run it again when a screenshot changes, or the build stops |
 | `public/_headers` | Security headers. Scripts and requests to new hosts must be allowed here |
 | `og.html` | Source of `public/og.png`, the picture shown when the site is shared |
@@ -44,7 +45,7 @@ npm run engine
 
 ## Deploy to Cloudflare
 
-The site is at <https://inkpill.pages.dev>, a Cloudflare Pages project called `inkpill`. Pushes don't deploy it; run this from `site/`:
+The site is at <https://inkpill.pages.dev>, a Cloudflare Pages project called `inkpill`. Pushes don't deploy it, and a new app version doesn't need it. After changing the site, the guides or the README, run this from `site/`:
 
 ```powershell
 $env:SITE_URL = 'https://inkpill.pages.dev'

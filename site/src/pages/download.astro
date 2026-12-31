@@ -10,7 +10,7 @@ const info: Record<string, { h: string; p: string; b: string }> = {
 };
 const build = await render(buildMd, 1);
 ---
-<Page title="Download" heading="Download Inkpill" description={`Download Inkpill ${release.version} for Windows 10 and 11: a single exe or a portable zip, with file sizes, SHA-256 checksums and what to do about SmartScreen.`}>
+<Page title="Download" heading="Download Inkpill" description={`Download Inkpill for Windows 10 and 11: a single exe or a portable zip, with file sizes, SHA-256 checksums and what to do about SmartScreen.`}>
   <p slot="top">Version <span data-version>{release.version}</span><span data-date>{release.date && `, released ${day(release.date)}`}</span>. For Windows 10 and 11, 64-bit.</p>
   <div class="band d1"><div class="wrap">
     <div class="files">
@@ -22,9 +22,9 @@ const build = await render(buildMd, 1);
           <dl>
             <dt>File</dt><dd>{a.name}</dd>
             <dt>Size</dt><dd data-size>{a.size ? mb(a.size) : 'Shown on GitHub'}</dd>
-            <dt>SHA-256</dt><dd class="hash" data-hash>{a.sha256 ?? 'In SHA256SUMS.txt on GitHub'}</dd>
+            <dt>SHA-256</dt><dd class="hash" data-hash>In SHA256SUMS.txt on GitHub</dd>
           </dl>
-          <button class="plainbtn" type="button" data-copy={a.sha256 ?? ''} data-say="SHA-256 copied" hidden={!a.sha256}>Copy SHA-256</button>
+          <button class="plainbtn" type="button" data-copy="" data-say="SHA-256 copied" hidden>Copy SHA-256</button>
         </section>
       ))}
     </div>

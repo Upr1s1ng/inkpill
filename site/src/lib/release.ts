@@ -1,7 +1,7 @@
-// The latest GitHub release, read once per build. The Download page reads it again in the browser.
+// The latest GitHub release, read once per build. scripts/release.ts reads it again in the browser.
 import { cargoVersion, REPO } from './repo';
 
-export interface Asset { name: string; url: string; size?: number; sha256?: string }
+export interface Asset { name: string; url: string; size?: number }
 export interface Release { version: string; date?: string; assets: Asset[]; dates: Record<string, string> }
 
 const API = 'https://api.github.com/repos/Upr1s1ng/inkpill/releases?per_page=100';
@@ -26,7 +26,7 @@ async function load(): Promise<Release> {
       dates: Object.fromEntries(all.map((x) => [x.tag_name.replace(/^v/, ''), x.published_at])),
       assets: FILES.map((name) => {
         const a = last.assets.find((x: any) => x.name === name);
-        return { name, url: a?.browser_download_url ?? latestUrl(name), size: a?.size, sha256: a?.digest?.replace(/^sha256:/, '') };
+        return { name, url: latestUrl(name), size: a?.size };
       }),
     };
   } catch (e) {
